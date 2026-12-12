@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { architectureFrom } from "@arkwarden/blastmap-engine/arch-from";
+import { terraformBlocks } from "@arkwarden/blastmap-engine/bind";
 import { diffDocuments } from "@arkwarden/blastmap-engine/diff";
 import { renderHtml } from "@arkwarden/blastmap-engine/html";
 import { importSarif } from "@arkwarden/blastmap-engine/import";
@@ -65,12 +67,37 @@ describe("blastmap import, diff and build", () => {
   });
 });
 
+describe("blastmap arch-from", () => {
+  const model = fileURLToPath(new URL("fixtures/checkout-platform.diagram.json", import.meta.url));
+  cpSync(model, join(scratch, "model.json"));
+
+  it("writes what the engine writes, with the source's Terraform addresses", async () => {
+    const { code, out, err } = await cli("arch-from", "model.json", "--source", "checkout-platform", "-o", "gen.arch.json");
+    assert.equal(code, 0);
+    assert.match(out, /wrote gen\.arch\.json: 9 components, 4 connections\n/);
+    assert.match(err, /note: no component took aws_lb_listener\.http/);
+    const addresses = terraformBlocks(read("checkout-platform/terraform/main.tf")).map((b) => b.address);
+    const { file } = architectureFrom(JSON.parse(read("model.json")), { source: "checkout-platform", addresses });
+    assert.equal(read("gen.arch.json"), `${JSON.stringify(file, null, 2)}\n`);
+    assert.equal((await cli("import", "gen.arch.json", ...sarif("sarif"), "-o", "gen.blast.json")).code, 0);
+  });
+
+  it("names the output after the model and leaves source out without --source", async () => {
+    const { code, out } = await cli("arch-from", "model.json");
+    assert.equal(code, 0);
+    assert.match(out, /wrote model\.arch\.json/);
+    const file = JSON.parse(read("model.arch.json"));
+    assert.equal(file.source, undefined);
+    assert.ok(file.architecture.components.every((c: { match?: unknown }) => c.match === undefined));
+  });
+});
+
 describe("blastmap reports failures with an exit status", () => {
   it("help and version exit 0; no command exits 2", async () => {
     assert.equal((await cli("--help")).code, 0);
     assert.match((await cli("--version")).out, /^\d+\.\d+\.\d+\n$/);
     assert.equal((await cli()).code, 2);
-    for (const command of ["import", "diff", "build"]) {
+    for (const command of ["import", "diff", "build", "arch-from"]) {
       const { code, out } = await cli(command, "--help");
       assert.equal(code, 0);
       assert.match(out, new RegExp(`^Usage: arkwarden-blastmap ${command}`));
@@ -78,7 +105,7 @@ describe("blastmap reports failures with an exit status", () => {
   });
 
   it("bad arguments exit 2 with a pointer to --help", async () => {
-    for (const argv of [["nope"], ["import", "a.json"], ["diff", "a.json"], ["build"], ["build", "--bogus", "x.json"]]) {
+    for (const argv of [["nope"], ["import", "a.json"], ["diff", "a.json"], ["build"], ["build", "--bogus", "x.json"], ["arch-from"], ["arch-from", "a.json", "b.json"]]) {
       const { code, err } = await cli(...argv);
       assert.equal(code, 2, argv.join(" "));
       assert.match(err, /--help` for usage/);
@@ -95,6 +122,9 @@ describe("blastmap reports failures with an exit status", () => {
       [["import", "checkout-platform.arch.json", "empty.json"], /not a SARIF log/],
       [["import", "empty.json", ...sarif("sarif")], /Invalid architecture file/],
       [["build", "checkout-platform.blast.json", "-o", "no/such/dir/x.html"], /cannot write/],
+      [["arch-from", "checkout-platform.blast.json"], /Unsupported input/],
+      [["arch-from", "empty.json"], /Invalid Diagram model/],
+      [["arch-from", "checkout-platform.arch.json", "--source", "no-such-dir"], /cannot read no-such-dir/],
     ];
     for (const [argv, message] of cases) {
       const { code, err } = await cli(...argv);

@@ -4,6 +4,7 @@
 import { DocumentError } from "@arkwarden/blastmap-engine/format";
 
 import pkg from "../package.json" with { type: "json" };
+import { archFrom } from "./commands/arch-from.ts";
 import { build } from "./commands/build.ts";
 import { diff } from "./commands/diff.ts";
 import { importCommand } from "./commands/import.ts";
@@ -16,9 +17,10 @@ const HELP = `arkwarden-blastmap ${VERSION}: security findings on an architectur
 Usage: arkwarden-blastmap <command> [options]
 
 Commands:
-  import  an architecture file and SARIF logs to a blast document
-  diff    two blast documents (a base and a head) to one with every finding marked new, fixed or unchanged
-  build   a blast document to one standalone HTML map
+  import     an architecture file and SARIF logs to a blast document
+  diff       two blast documents (a base and a head) to one with every finding marked new, fixed or unchanged
+  build      a blast document to one standalone HTML map
+  arch-from  a Diagram model or Graph export to a first architecture file
 
 Run \`arkwarden-blastmap <command> --help\` for a command's options.
 Everything here is deterministic and runs offline.
@@ -34,6 +36,7 @@ const COMMANDS: Record<string, (argv: string[], io: Io) => number> = {
   import: importCommand,
   diff,
   build,
+  "arch-from": archFrom,
 };
 
 /** Run the CLI over `argv` (without the node and script paths) and return the exit status. */

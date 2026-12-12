@@ -1,0 +1,29 @@
+{
+  "schema": "arkwarden-import/graph/v1",
+  "run_id": "1b2b9b49-d855-51a2-90c2-f45932897dd0",
+  "generated_at": "2026-11-25T10:15:00Z",
+  "tool": { "name": "arkwarden-graph", "version": "dev" },
+  "cloud": "aws",
+  "nodes": [
+    { "kind": "module", "account": "111111111111", "region": "eu-west-1", "root": "prod", "module_address": "module.network", "source": "other" },
+    { "kind": "resource", "type": "aws_instance", "id": "i-0e3f", "account": "111111111111", "region": "eu-west-1", "address": "aws_instance.app", "root": "prod" },
+    { "kind": "resource", "type": "aws_s3_bucket", "id": "acme-logs", "account": "111111111111", "region": "eu-west-1", "address": "aws_s3_bucket.logs", "root": "prod" },
+    { "kind": "resource", "type": "aws_vpc", "id": "vpc-0a1b", "account": "111111111111", "region": "eu-west-1", "address": "module.network.aws_vpc.main", "root": "prod", "parent": 0 },
+    { "kind": "resource", "type": "aws_subnet", "id": "subnet-0c2d", "account": "111111111111", "region": "eu-west-1", "address": "module.network.aws_subnet.private[0]", "root": "prod", "parent": 0 },
+    { "kind": "resource", "type": "aws_secretsmanager_secret", "id": "db-password", "account": "111111111111", "region": "eu-west-1", "address": "aws_secretsmanager_secret.db", "root": "prod" },
+    { "kind": "resource", "type": "aws_instance", "id": "i-9a8b", "account": "222222222222", "region": "us-east-1", "address": "aws_instance.app", "root": "staging" },
+    { "kind": "resource", "type": "aws_sqs_queue", "id": "jobs", "account": "222222222222", "region": "us-east-1", "address": "aws_sqs_queue.jobs", "root": "staging" },
+    { "kind": "principal", "principal": "public" },
+    { "kind": "principal", "principal": "role", "id": "app-role", "account": "111111111111" }
+  ],
+  "edges": [
+    { "from": 1, "to": 4 },
+    { "from": 4, "to": 3 },
+    { "from": 1, "to": 2 },
+    { "from": 1, "to": 2, "kind": "can_write", "basis": "iam_lens", "confidence": "computed" },
+    { "from": 9, "to": 5, "kind": "can_read", "basis": "iam_lens", "confidence": "computed" },
+    { "from": 8, "to": 2, "kind": "can_read", "basis": "iam_lens_public", "confidence": "computed" },
+    { "from": 6, "to": 7 }
+  ],
+  "redaction": { "ids_hashed": false, "hash_alg": "hmac-sha256", "addresses": "plain" }
+}

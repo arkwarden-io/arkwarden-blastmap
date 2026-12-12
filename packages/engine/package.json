@@ -13,6 +13,7 @@
     "build": "node build.mjs && tsc -p tsconfig.build.json && node rewrite-declarations.mjs"
   },
   "exports": {
+    "./arch-from": "./src/arch-from.ts",
     "./bind": "./src/bind.ts",
     "./diff": "./src/diff.ts",
     "./format": "./src/format.ts",

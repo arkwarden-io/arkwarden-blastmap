@@ -90,6 +90,63 @@ An architecture file is a document without `findings`, plus the extras below. It
 | `accept[]` | Baseline: `{ rule: "<glob>", component?, reason }`. A match sets `accepted` on the finding. |
 | `severity[]` | Overrides, first match wins: `{ tool?, rule: "<glob>", severity }`. Checkov's SARIF carries no severity without a platform key, so every result arrives as `error`. |
 
+### Generating the architecture file
+
+`arkwarden-blastmap arch-from` writes a first architecture file from a document another
+ArkWarden tool produces, so you edit one instead of placing every card by hand:
+
+```sh
+arkwarden-diagram parse infra/ -o model.json
+arkwarden-blastmap arch-from model.json --source . -o app.arch.json
+```
+
+It reads the document's format, not the other tool's code, and checks only the fields it
+uses; anything else in the input is ignored.
+
+- **An ArkWarden Diagram model** (`diagram.model/v1`, written by `arkwarden-diagram parse`).
+  Each node becomes a component with the node's id and label, and each edge a connection,
+  labelled with its access type (`runs as`, `read`, `write`, `admin`, `unscoped`, plus
+  `, conditional`). The model records no Terraform address, so `match.resources` comes from
+  `--source`: every `*.tf` file under it is read the way the importer reads it, and an
+  address goes to the node whose id is built from the same Terraform name (`aws_db_instance.orders`
+  to `postgres-orders`, `aws_s3_bucket_acl.invoices` to `object-storage-invoices`). A block
+  Diagram drew on its own (`aws_security_group alb`) takes its own address. An address no node
+  takes, or more than one could, is listed on stderr and left for you to place.
+- **An ArkWarden Graph export** (`arkwarden-import/graph/v1`). One component per resource,
+  module call and principal, toned by the Terraform resource type, with the export's address
+  as `match.resources` (without the module path and index, as the importer sees the block
+  inside the module). When the export spans more than one account or region, each becomes a
+  `region` boundary. Hashed or dropped addresses give no `match.resources`, and an address
+  in more than one component is given to none.
+
+| Diagram kind (else its category) | `type` | |
+| --- | --- | --- |
+| `internet` | `external` | `entry` |
+| `external`, category `edge` | `external` | |
+| `static-site` | `frontend` | |
+| `app-service`, `containers`, `functions`, `kubernetes`, `virtual-machine`, category `compute` | `backend` | |
+| `queue` | `messagebus` | |
+| `key-vault` | `security` | `asset` |
+| category `identity` (`entra-id`, `project`) | `security` | |
+| category `storage` (`postgres`, `mysql`, `nosql`, `object-storage`, `redis-cache`, `data-warehouse`) | `database` | `asset` |
+| category `network` or `observability` (`load-balancer`, `front-door`, `dns`, `vnet`, `monitoring`) | `cloud` | |
+
+For a Graph export, a public principal is an `external` entry; a role, user, group or
+service account is `security`; a resource type naming a secret or key is a `security` asset,
+IAM and firewall types are `security`, databases, buckets and caches are `database` assets,
+queues and topics `messagebus`, compute `backend`, and anything else `cloud`.
+
+Positions are the model's own when every node has one. Otherwise the cards are laid out in
+columns from left to right, each node one column past the furthest node pointing at it
+(cycles broken in id order), rows ordered by their neighbours, and nodes with no connection
+in a grid underneath; each boundary gets a band of its own. The output is the same for the
+same input, whatever order the input lists things in.
+
+What stays yours: `match.paths` (which code belongs to which component), `severity`
+overrides, `accept` baselines, the title, and any address listed on stderr. Nothing marks an
+entry when the input has no internet node or public principal, so set `entry` on whatever
+faces the internet.
+
 ### What the importer does
 
 1. **Reads** each result: tool, rule, title, CWE, location and any

@@ -1,0 +1,100 @@
+{
+  "schema": "diagram.model/v1",
+  "cloud": "aws",
+  "nodes": [
+    {
+      "id": "internet",
+      "category": "edge",
+      "kind": "internet",
+      "label": "Internet",
+      "flag": null
+    },
+    {
+      "id": "load-balancer-public",
+      "category": "network",
+      "kind": "load-balancer",
+      "label": "Load Balancer",
+      "flag": null
+    },
+    {
+      "id": "postgres-orders",
+      "category": "storage",
+      "kind": "postgres",
+      "label": "PostgreSQL",
+      "flag": null
+    },
+    {
+      "id": "queue-jobs",
+      "category": "network",
+      "kind": "queue",
+      "label": "Message Queue",
+      "flag": null
+    },
+    {
+      "id": "entra-id-worker",
+      "category": "identity",
+      "kind": "entra-id",
+      "label": "Managed Identity",
+      "flag": null
+    },
+    {
+      "id": "object-storage-invoices",
+      "category": "storage",
+      "kind": "object-storage",
+      "label": "Object Storage",
+      "flag": null
+    },
+    {
+      "id": "any-resource",
+      "category": "edge",
+      "kind": "external",
+      "label": "Any resource (*)",
+      "flag": null
+    },
+    {
+      "id": "principal-aws-service",
+      "category": "edge",
+      "kind": "external",
+      "label": "An AWS service",
+      "flag": null
+    },
+    {
+      "id": "external-alb",
+      "category": "edge",
+      "kind": "external",
+      "label": "aws_security_group alb",
+      "flag": {
+        "reason": "No component is built from a aws_security_group yet, so it is drawn on its own: what it holds is not read, only what it points at and what points at it."
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "internet->load-balancer-public",
+      "source": "internet",
+      "target": "load-balancer-public",
+      "origin": "derived"
+    },
+    {
+      "id": "load-balancer-public->external-alb",
+      "source": "load-balancer-public",
+      "target": "external-alb",
+      "origin": "user"
+    },
+    {
+      "id": "principal-aws-service->entra-id-worker",
+      "source": "principal-aws-service",
+      "target": "entra-id-worker",
+      "origin": "user",
+      "access": "runs-as"
+    },
+    {
+      "id": "entra-id-worker->any-resource",
+      "source": "entra-id-worker",
+      "target": "any-resource",
+      "origin": "user",
+      "access": "unscoped"
+    }
+  ],
+  "topology": "manual"
+}

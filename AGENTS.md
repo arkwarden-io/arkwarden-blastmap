@@ -63,7 +63,7 @@ attributes, never `innerHTML`, and the map loads nothing from the network.
 
 ## The CLI: `packages/cli`
 
-`arkwarden-blastmap` (`import`, `diff`, `build`) is a host of the engine.
+`arkwarden-blastmap` (`import`, `diff`, `build`, `arch-from`) is a host of the engine.
 
 - Import only `@arkwarden/blastmap-engine/<subpath>` and `node:` modules (`cli-no-npm-imports`).
 - **Output must equal the engine's.** `tests/cli.test.ts` runs the commands in a scratch copy of

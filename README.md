@@ -25,6 +25,10 @@ node packages/cli/dist/arkwarden-blastmap.mjs import examples/checkout-platform.
 node packages/cli/dist/arkwarden-blastmap.mjs build map.blast.json -o map.html
 ```
 
+No architecture file yet? `arkwarden-blastmap arch-from` generates a first one from an
+ArkWarden Diagram model or an ArkWarden Graph export; see
+[Generating the architecture file](docs/FORMAT.md#generating-the-architecture-file).
+
 Open `map.html`. It makes no network requests. The bundle in `packages/cli/dist`
 is one file with no runtime dependencies, so you can copy it anywhere Node runs.
 

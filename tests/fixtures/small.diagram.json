@@ -1,0 +1,32 @@
+{
+  "schema": "diagram.model/v1",
+  "cloud": "aws",
+  "nodes": [
+    { "id": "internet", "category": "edge", "kind": "internet", "label": "Internet", "flag": null },
+    { "id": "load-balancer-web", "category": "network", "kind": "load-balancer", "label": "Load Balancer", "flag": null },
+    { "id": "app-service-web", "category": "compute", "kind": "app-service", "label": "App Service", "flag": null },
+    { "id": "static-site-docs", "category": "compute", "kind": "static-site", "label": "Static Site", "flag": null },
+    { "id": "functions-worker", "category": "compute", "kind": "functions", "label": "Functions", "flag": null },
+    { "id": "queue", "category": "network", "kind": "queue", "label": "Message Queue", "flag": null },
+    { "id": "postgres-orders", "category": "storage", "kind": "postgres", "label": "PostgreSQL", "flag": null },
+    { "id": "key-vault-app", "category": "identity", "kind": "key-vault", "label": "Secret Store", "flag": null },
+    { "id": "entra-id-app", "category": "identity", "kind": "entra-id", "label": "Managed Identity", "flag": null },
+    { "id": "search-catalog", "category": "storage", "kind": "search", "label": "A kind from a newer Diagram", "flag": null, "attributes": { "Tier": "small" } },
+    { "id": "external-reports", "category": "edge", "kind": "external", "label": "aws_rds_cluster reports", "flag": { "reason": "No component is built from a aws_rds_cluster yet." } },
+    { "id": "external-vpc", "category": "edge", "kind": "external", "label": "module vpc", "flag": { "reason": "This module block was read but its contents cannot be translated." } },
+    { "id": "any-resource", "category": "edge", "kind": "external", "label": "Any resource (*)", "flag": null }
+  ],
+  "edges": [
+    { "id": "internet->load-balancer-web", "source": "internet", "target": "load-balancer-web", "origin": "derived" },
+    { "id": "load-balancer-web->app-service-web", "source": "load-balancer-web", "target": "app-service-web", "origin": "user" },
+    { "id": "app-service-web->queue", "source": "app-service-web", "target": "queue", "origin": "user" },
+    { "id": "queue->functions-worker", "source": "queue", "target": "functions-worker", "origin": "user" },
+    { "id": "functions-worker->app-service-web", "source": "functions-worker", "target": "app-service-web", "origin": "user" },
+    { "id": "app-service-web->entra-id-app", "source": "app-service-web", "target": "entra-id-app", "origin": "user", "access": "runs-as" },
+    { "id": "entra-id-app->postgres-orders", "source": "entra-id-app", "target": "postgres-orders", "origin": "user", "access": "write" },
+    { "id": "entra-id-app->key-vault-app", "source": "entra-id-app", "target": "key-vault-app", "origin": "user", "access": "read", "conditional": true, "unconditional": "read" },
+    { "id": "entra-id-app->any-resource", "source": "entra-id-app", "target": "any-resource", "origin": "user", "access": "unscoped" },
+    { "id": "app-service-web->app-service-web", "source": "app-service-web", "target": "app-service-web", "origin": "user" }
+  ],
+  "topology": "manual"
+}
