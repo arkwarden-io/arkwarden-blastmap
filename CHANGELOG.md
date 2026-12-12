@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.2](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.1.1...v0.1.2) (2026-12-12)
+
+
+### Features
+
+* **action:** add a GitHub Action that compares a pull request's findings ([#14](https://github.com/arkwarden-io/arkwarden-blastmap/issues/14)) ([47454d4](https://github.com/arkwarden-io/arkwarden-blastmap/commit/47454d497a3b2715b3656d98cb15fb9e3080998249794ea47ac17c79fb0518b3))
+* **cli:** generate the architecture file with arch-from ([#13](https://github.com/arkwarden-io/arkwarden-blastmap/issues/13)) ([7f1a58d](https://github.com/arkwarden-io/arkwarden-blastmap/commit/7f1a58d38b230ca7a5fc99e5b84ce3e819aa4071c609774135b7f19a49673826))
+
 ## [0.1.1](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.1.0...v0.1.1) (2026-12-12)
 
 
