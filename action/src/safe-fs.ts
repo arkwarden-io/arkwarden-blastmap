@@ -78,19 +78,17 @@ const MAX_ENTRIES = 200_000;
 
 const GLOB_CHARS = /[*?]/;
 
-/** What `findFiles` found, and whether it stopped at the entry cap before looking everywhere. */
-export type FoundFiles = { files: string[]; truncated: boolean };
-
 /**
  * The regular files under `root` that match any of `patterns` (workspace-relative, `/`
  * separated, `*`, `?` and `**` as in the architecture file's path globs), sorted. A
  * pattern with no glob characters names one file. `.git` is never walked, nor a directory
- * no match can be under. After `maxEntries` entries the walk stops and says so.
+ * no match can be under, so only entries a pattern could reach count toward `maxEntries`.
+ * Past that the run fails: a search that stopped early could miss a SARIF file, import
+ * fewer findings and let the `fail-on` gate pass when it should not.
  */
-export function findFiles(root: string, patterns: readonly string[], maxEntries: number = MAX_ENTRIES): FoundFiles {
+export function findFiles(root: string, patterns: readonly string[], maxEntries: number = MAX_ENTRIES): string[] {
   const found = new Set<string>();
   let seen = 0;
-  let truncated = false;
   for (const raw of patterns) {
     const pattern = raw.replaceAll("\\", "/").replace(/^\.\//, "");
     if (pattern.startsWith("/") || /^[A-Za-z]:/.test(pattern) || pattern.split("/").includes("..")) {
@@ -110,7 +108,7 @@ export function findFiles(root: string, patterns: readonly string[], maxEntries:
     const glob = compileGlob(pattern);
     // Iterative, so a deep tree cannot overflow the stack.
     const pending: [string, string][] = [[start, prefix]];
-    while (pending.length > 0 && !truncated) {
+    while (pending.length > 0) {
       const [dir, rel] = pending.pop() as [string, string];
       let entries: Dirent[];
       try {
@@ -120,8 +118,9 @@ export function findFiles(root: string, patterns: readonly string[], maxEntries:
       }
       for (const entry of entries) {
         if (++seen > maxEntries) {
-          truncated = true;
-          break;
+          throw new ActionError(
+            `the sarif patterns reach more than ${maxEntries} files and folders, so the search stopped before finding every SARIF file. List the SARIF paths more narrowly, or write the SARIF files to a dedicated folder and point the patterns at it`,
+          );
         }
         const path = rel ? `${rel}/${entry.name}` : entry.name;
         if (entry.isSymbolicLink()) continue;
@@ -130,7 +129,6 @@ export function findFiles(root: string, patterns: readonly string[], maxEntries:
         } else if (entry.isFile() && glob.matches(path)) found.add(path);
       }
     }
-    if (truncated) break;
   }
-  return { files: [...found].sort(compareText), truncated };
+  return [...found].sort(compareText);
 }

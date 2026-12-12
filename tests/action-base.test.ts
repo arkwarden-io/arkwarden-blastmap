@@ -10,6 +10,7 @@ import { deflateRawSync } from "node:zlib";
 
 import { type Artifact, documentFromArchive, findBaseDocument, pickArtifact, pickRuns, readCapped, type WorkflowRun, workflowFileOf } from "../action/src/base-artifact.ts";
 import { findFiles } from "../action/src/safe-fs.ts";
+import { ActionError } from "../action/src/workflow.ts";
 import { listZip } from "../action/src/zip.ts";
 
 /**
@@ -260,9 +261,9 @@ describe("the Action's SARIF globs", () => {
   }
 
   it("matches *, ** and plain paths, sorted", () => {
-    assert.deepEqual(findFiles(root, ["out/*.sarif"]).files, ["out/a.sarif"]);
-    assert.deepEqual(findFiles(root, ["out/**/*.sarif"]).files, ["out/a.sarif", "out/deep/b.sarif"]);
-    assert.deepEqual(findFiles(root, ["out/c.json", "out/a.sarif", "out/missing.sarif"]).files, ["out/a.sarif", "out/c.json"]);
+    assert.deepEqual(findFiles(root, ["out/*.sarif"]), ["out/a.sarif"]);
+    assert.deepEqual(findFiles(root, ["out/**/*.sarif"]), ["out/a.sarif", "out/deep/b.sarif"]);
+    assert.deepEqual(findFiles(root, ["out/c.json", "out/a.sarif", "out/missing.sarif"]), ["out/a.sarif", "out/c.json"]);
   });
 
   it("refuses a pattern that leaves the workspace", () => {
@@ -271,7 +272,7 @@ describe("the Action's SARIF globs", () => {
   });
 
   it("never follows a symlink", { skip: !linked }, () => {
-    assert.deepEqual(findFiles(root, ["out/**/*.sarif"]).files, ["out/a.sarif", "out/deep/b.sarif"]);
+    assert.deepEqual(findFiles(root, ["out/**/*.sarif"]), ["out/a.sarif", "out/deep/b.sarif"]);
     assert.throws(() => findFiles(root, ["out/link/*.sarif"]), /symlink/);
   });
 });
@@ -347,12 +348,16 @@ describe("the Action's SARIF walk", () => {
 
   it("does not walk a folder no match can be under", () => {
     // 50 files under node_modules, but out/*.sarif can only match under out/: a cap of 10 entries is enough.
-    assert.deepEqual(findFiles(root, ["out/*.sarif"], 10), { files: ["out/a.sarif"], truncated: false });
-    assert.deepEqual(findFiles(root, ["*/a.sarif"], 10), { files: ["out/a.sarif"], truncated: false });
+    assert.deepEqual(findFiles(root, ["out/*.sarif"], 10), ["out/a.sarif"]);
+    assert.deepEqual(findFiles(root, ["*/a.sarif"], 10), ["out/a.sarif"]);
   });
 
-  it("stops at the entry cap and says so instead of failing", () => {
-    const found = findFiles(root, ["**/*.sarif"], 10);
-    assert.equal(found.truncated, true);
+  it("fails the run at the entry cap instead of importing what it found so far", () => {
+    // A pull request can add files until the walk stops short of the real SARIF; a partial import could pass fail-on.
+    assert.throws(
+      () => findFiles(root, ["**/*.sarif"], 10),
+      (error: unknown) =>
+        error instanceof ActionError && /more than 10 files and folders/.test(error.message) && /more narrowly/.test(error.message) && /dedicated folder/.test(error.message),
+    );
   });
 });

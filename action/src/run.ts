@@ -64,8 +64,7 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   const archPath = resolveInside(root, inputs.architecture, "architecture");
   const arch = parseJson(readRegularFile(root, archPath, inputs.architecture), inputs.architecture);
 
-  const { files: sarifFiles, truncated } = findFiles(root, inputs.sarif);
-  if (truncated) workflow.warning("the sarif patterns cover too many files: the search stopped before looking everywhere, so a SARIF file may be missing; narrow them");
+  const sarifFiles = findFiles(root, inputs.sarif);
   if (sarifFiles.length === 0) throw new ActionError(`no SARIF file matches ${inputs.sarif.map((p) => JSON.stringify(p)).join(", ")}`);
   const logs = sarifFiles.map((file) => parseJson(readRegularFile(root, resolveInside(root, file, "sarif"), file), file));
 

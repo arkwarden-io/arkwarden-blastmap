@@ -21887,7 +21887,6 @@ var GLOB_CHARS = /[*?]/;
 function findFiles(root, patterns, maxEntries = MAX_ENTRIES) {
   const found = /* @__PURE__ */ new Set();
   let seen = 0;
-  let truncated = false;
   for (const raw of patterns) {
     const pattern = raw.replaceAll("\\", "/").replace(/^\.\//, "");
     if (pattern.startsWith("/") || /^[A-Za-z]:/.test(pattern) || pattern.split("/").includes("..")) {
@@ -21906,7 +21905,7 @@ function findFiles(root, patterns, maxEntries = MAX_ENTRIES) {
     assertNoSymlinks(root, start, `sarif "${raw}"`);
     const glob = compileGlob(pattern);
     const pending = [[start, prefix]];
-    while (pending.length > 0 && !truncated) {
+    while (pending.length > 0) {
       const [dir, rel] = pending.pop();
       let entries;
       try {
@@ -21916,8 +21915,9 @@ function findFiles(root, patterns, maxEntries = MAX_ENTRIES) {
       }
       for (const entry of entries) {
         if (++seen > maxEntries) {
-          truncated = true;
-          break;
+          throw new ActionError(
+            `the sarif patterns reach more than ${maxEntries} files and folders, so the search stopped before finding every SARIF file. List the SARIF paths more narrowly, or write the SARIF files to a dedicated folder and point the patterns at it`
+          );
         }
         const path2 = rel ? `${rel}/${entry.name}` : entry.name;
         if (entry.isSymbolicLink()) continue;
@@ -21926,9 +21926,8 @@ function findFiles(root, patterns, maxEntries = MAX_ENTRIES) {
         } else if (entry.isFile() && glob.matches(path2)) found.add(path2);
       }
     }
-    if (truncated) break;
   }
-  return { files: [...found].sort(compareText), truncated };
+  return [...found].sort(compareText);
 }
 
 // src/run.ts
@@ -21964,8 +21963,7 @@ async function execute(host, workflow) {
   const root = host.env.GITHUB_WORKSPACE || host.cwd;
   const archPath = resolveInside(root, inputs.architecture, "architecture");
   const arch = parseJson(readRegularFile(root, archPath, inputs.architecture), inputs.architecture);
-  const { files: sarifFiles, truncated } = findFiles(root, inputs.sarif);
-  if (truncated) workflow.warning("the sarif patterns cover too many files: the search stopped before looking everywhere, so a SARIF file may be missing; narrow them");
+  const sarifFiles = findFiles(root, inputs.sarif);
   if (sarifFiles.length === 0) throw new ActionError(`no SARIF file matches ${inputs.sarif.map((p) => JSON.stringify(p)).join(", ")}`);
   const logs = sarifFiles.map((file2) => parseJson(readRegularFile(root, resolveInside(root, file2, "sarif"), file2), file2));
   const declared = typeof arch === "object" && arch !== null && "source" in arch && typeof arch.source === "string" ? arch.source : void 0;
