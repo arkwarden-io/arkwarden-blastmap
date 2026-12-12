@@ -1,6 +1,6 @@
 <!--
 Thanks for contributing to ArkWarden Blastmap! Keep the diff minimal and scoped to one
-concern. The PR-validation check requires a filled-in description.
+concern. The PR-validation check requires a Conventional Commit title and a filled-in description.
 -->
 
 ## What & why

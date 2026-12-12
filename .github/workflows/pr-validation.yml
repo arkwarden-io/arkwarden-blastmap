@@ -1,10 +1,14 @@
+# Copyright 2026 Gabriel Ignat
+# SPDX-License-Identifier: AGPL-3.0-only
+
 name: PR validation
 
-# Runs `.github/scripts/validate-pr.mjs`: a title that is long enough and not
-# "wip" / "update" / "misc", and a description that isn't an unfilled template.
-# Conventional Commits are the convention here (.github/COMMIT_CONVENTION.md) but
-# are not enforced on the PR title — nothing parses squash-merge titles into a
-# changelog, so a rigid prefix check would buy nothing.
+# Runs `.github/scripts/validate-pr.mjs`: a Conventional Commit title
+# (.github/COMMIT_CONVENTION.md) that is long enough and not "wip" / "update" /
+# "misc", and a description that isn't an unfilled template. The title is
+# enforced because pull requests are squash-merged with it as the commit
+# subject, and release-please parses those subjects on main into the next
+# version and the CHANGELOG.md entry.
 #
 # Runs on `pull_request` (read-only token, no secrets — safe for fork PRs). It
 # checks out the BASE sha so it always runs the trusted base-branch copy of the

@@ -10,7 +10,9 @@
       "changelog-path": "CHANGELOG.md",
       "extra-files": [
         { "type": "json", "path": "packages/cli/package.json", "jsonpath": "$.version" },
-        { "type": "json", "path": "package-lock.json", "jsonpath": "$.packages['packages/cli'].version" }
+        { "type": "json", "path": "package-lock.json", "jsonpath": "$.packages['packages/cli'].version" },
+        { "type": "json", "path": "action/package.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "package-lock.json", "jsonpath": "$.packages['action'].version" }
       ],
       "include-v-in-tag": true,
       "include-component-in-tag": false,

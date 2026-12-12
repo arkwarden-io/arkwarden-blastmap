@@ -194,8 +194,10 @@ bucket, and fixes the public database.
 ```sh
 npm ci
 npm test                 # node --test
-npm run typecheck:all    # tests and scripts, the engine, the viewer and the CLI
+npm run typecheck:all    # tests and scripts, the engine, the viewer, the CLI and the Action
 npm run example          # re-import the example SARIF, diff it, rebuild both maps
+npm run build:action     # rebuild the committed Action bundle, action/dist
+npm run lint:md          # markdownlint
 ```
 
 [CONTRIBUTING.md](CONTRIBUTING.md) lists every gate CI runs, and [AGENTS.md](AGENTS.md)

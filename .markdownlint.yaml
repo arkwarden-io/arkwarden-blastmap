@@ -1,0 +1,14 @@
+# Copyright 2026 Gabriel Ignat
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# markdownlint rules: the rules the Markdown in this repository follows.
+# markdownlint-cli2 (`npm run lint:md`, the "Docs and scripts lint" job in
+# ci.yml) reads it beside .markdownlint-cli2.yaml, which lists the files.
+default: true
+# A paragraph or a list item is one line or is wrapped by hand; editors wrap it.
+MD013: false
+# Bullets are "-".
+MD004:
+  style: dash
+# Tables are written compactly (|---|), not padded into columns.
+MD060: false

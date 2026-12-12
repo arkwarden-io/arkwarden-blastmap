@@ -20,7 +20,7 @@ properties are dropped when a document is read, and `paths`, `impact`,
 validation is refused with every problem listed, such as
 `findings[0].paths[0]: unknown component "x"`.
 
-### Versions
+## Versions
 
 A change that would make a reader refuse a document it used to accept is a new
 version, not an edit. `v2` replaced `v1` before there were any consumers outside
@@ -40,7 +40,7 @@ To move a `v1` architecture file over, change its `schema` (or remove it) and fi
 anything the reader then lists, such as an unknown `type`. A
 `v1` blast document is regenerated from its SARIF with `arkwarden-blastmap import`.
 
-### Ids
+## Ids
 
 Component and finding ids start with a letter, followed by letters, digits and
 `_ . : -`, at most 128 characters: `^[A-Za-z][A-Za-z0-9_.:-]{0,127}# The blast document (`blast.document/v2`)
@@ -62,7 +62,7 @@ One JSON file holds everything the viewer draws. Write it by hand, or let
 . No
 whitespace and no `>`, which joins two ids into a hop.
 
-### Limits
+## Limits
 
 So that a hostile document costs a reader a bounded amount of work:
 

@@ -1,3 +1,6 @@
+# Copyright 2026 Gabriel Ignat
+# SPDX-License-Identifier: AGPL-3.0-only
+
 name: CI
 
 on:
@@ -40,8 +43,8 @@ jobs:
       - name: Typecheck (tests + scripts + engine + viewer + CLI)
         run: npm run typecheck:all
       - name: Unit tests (with coverage floor)
-        # Fails if coverage of the engine and the CLI drops below the floor in
-        # package.json. A drop here means logic lost a test.
+        # Fails if coverage of the engine and the CLI, or of the Action, drops below
+        # its floor in package.json. A drop here means logic lost a test.
         run: npm run test:coverage
 
   # What a user gets rather than what runs from the repo: the generated schemas and
@@ -128,6 +131,46 @@ jobs:
       - run: npm run check:imports
       # Unused files, exports and dependencies (knip.json).
       - run: npm run knip
+
+  # The prose and the glue around the code: markdownlint over the Markdown
+  # (.markdownlint.yaml, files in .markdownlint-cli2.yaml), actionlint over the
+  # workflows and shellcheck over scripts/*.sh. Lint only: nothing here rewrites a file.
+  docs-scripts-lint:
+    name: Docs and scripts lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      # Bump by hand, with the checksum from the release's actionlint_<v>_checksums.txt.
+      ACTIONLINT_VERSION: "1.7.12"
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - name: markdownlint
+        run: npm run lint:md
+      # actionlint also runs shellcheck over every `run:` block, with the runner's
+      # preinstalled shellcheck.
+      - name: actionlint
+        run: |
+          set -euo pipefail
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSLo "$RUNNER_TEMP/$archive" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$archive"
+          echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -version
+          "$RUNNER_TEMP/actionlint"
+      - name: shellcheck
+        run: |
+          shellcheck --version
+          shellcheck scripts/*.sh
 
   # Every file has a copyright and a licence, from its own SPDX header or from
   # REUSE.toml, and every licence used is in LICENSES/ (REUSE spec 3.3).

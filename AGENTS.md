@@ -15,11 +15,14 @@ npm run typecheck:all && npm test && npm run check:imports && npm run knip && np
 
 CI (`.github/workflows/ci.yml`) runs the same set, plus:
 
-- `test:coverage`: the unit suite under c8 with floors (in `package.json`) for the engine and the CLI.
-  `main.ts` is a six-line entry point and `viewer-assets.ts` is generated, so both are excluded.
+- `test:coverage`: the unit suite under c8, then two floors (in `package.json`): one for the engine and the CLI,
+  and a lower one for the Action, set where its coverage stood when it was added (raise it as tests land).
+  The CLI's and the Action's `main.ts` are entry points and `viewer-assets.ts` is generated, so all three are excluded.
 - The **Packages** job: `schemas:check`, `viewer:check`, `build:packages`, `test:packages`, a smoke run
   of the bundle, then `npm run example` and `git diff --exit-code -- examples/`.
 - `lint:lockfile`, `reuse lint`, pinact (SHA-pinned actions) and zizmor (workflow lint).
+- The **Docs and scripts lint** job: markdownlint (`npm run lint:md`; rules in `.markdownlint.yaml`, files
+  in `.markdownlint-cli2.yaml`), actionlint (pinned, checksum-verified) and shellcheck over `scripts/*.sh`.
 - The diff-scoped gates in `security-scan.yml`: Semgrep, Trivy secrets and the dependency-CVE gate
   (`scripts/dep-cve-gate.ts`), each failing only on what the branch adds, plus a daily full scan.
   `examples/` and `rules/` are excluded: the example app is vulnerable on purpose.
@@ -99,6 +102,17 @@ and CI fails if it differs from what the code writes. Regenerate and commit it w
 what the importer, diff or renderer writes. `scripts/scan.sh` and `scripts/scan-base.sh` re-run the
 scanners (Semgrep, Trivy, Checkov) and are run by hand only. The example app is deliberately
 vulnerable; that is its purpose.
+
+## Hand-synced with another repo: change one, change both
+
+No test spans two repositories, so nothing catches a drift in these; change both sides together.
+
+- **Blast documents** (`format.ts`, `schemas/`) <=> the ArkWarden Cloud's ingest of them. Widen the
+  Cloud first: a document carrying a field or value the Cloud's schema does not accept is refused for
+  every user at once, while a Cloud that accepts more than the engine writes fails safe.
+- **`arch-from`** (`packages/engine/src/arch-from.ts`) <=> ArkWarden Diagram's `diagram.model/v1`
+  (`modelDocumentSchema` in arkwarden-diagram) and ArkWarden Graph's `arkwarden-import/graph/v1` export.
+  A new version of either is a new branch in the reader, with a fixture of the real document.
 
 ## Conventions
 

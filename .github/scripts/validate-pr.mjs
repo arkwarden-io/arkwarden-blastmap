@@ -14,6 +14,22 @@ if (/^(update|wip|fix|changes|misc)\.?$/i.test(title)) {
   errors.push(`Title "${title}" is not descriptive — say what changed and where.`);
 }
 
+// Conventional Commits. Pull requests are squash-merged with the PR title as the
+// commit subject, and release-please reads those subjects on main: the type decides
+// the next version (feat/fix a patch, `!` a minor while below 1.0) and which
+// CHANGELOG.md section the change lands in, so a non-conforming title silently
+// vanishes from the release notes. release-please's own PRs ("chore(main): release …")
+// and Dependabot's ("build(deps): …", "ci(deps): …") already conform.
+const CONVENTIONAL =
+  /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9 ,_./-]+\))?!?: .+/i;
+if (!CONVENTIONAL.test(title)) {
+  errors.push(
+    `Title is not a Conventional Commit: "${title}". ` +
+      `Use e.g. "fix(engine): handle an empty SARIF run" — release-please and the changelog depend on it. ` +
+      `Allowed types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert.`,
+  );
+}
+
 // Description must contain real prose — strip HTML comments (template hints),
 // markdown headings, and checkbox lines so an unfilled template counts as empty.
 const meaningful = body

@@ -4,3 +4,6 @@
 paths-ignore:
   - tests
   - examples
+  # The committed Action bundle: esbuild output of action/src and the engine, which
+  # are scanned as source.
+  - action/dist

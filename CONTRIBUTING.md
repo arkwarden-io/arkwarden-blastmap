@@ -7,7 +7,8 @@ Thank you for helping. This page is the process: setting up, checking a change, 
 - Fork the repository (or branch, if you have write access) and open the pull request against `main`.
 - Name the branch after the change's type: `fix/sarif-region`, `feat/gcp-exposure-rules`, `docs/format`.
 - Keep pull requests focused: one logical change each. A bug fix includes a test that fails without the fix.
-- Say in the description what changes and why, and how you tested it. The PR validation check fails on an empty or unfilled template.
+- Title the pull request as a Conventional Commit (see [Commit messages](#commit-messages)): it is squash-merged with the title as the commit subject, which release-please reads.
+- Say in the description what changes and why, and how you tested it. The PR validation check fails on a title that is not a Conventional Commit and on an empty or unfilled template.
 - A pull request merges once every check is green, the [CLA](#contributor-license-agreement) check included.
 
 ## Contributor License Agreement
@@ -34,7 +35,7 @@ Types: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `style`, `ci`, `build`
 
 ## Setting up
 
-ArkWarden Blastmap is a TypeScript monorepo (the engine, the viewer and the CLI). It needs **Node 24** (`engines`, `.nvmrc`) and **npm**, not pnpm:
+ArkWarden Blastmap is a TypeScript monorepo (the engine, the viewer, the CLI and the GitHub Action). It needs **Node 24** (`engines`, `.nvmrc`) and **npm**, not pnpm:
 
 ```bash
 npm ci
@@ -47,7 +48,7 @@ npm ci
 Run the gates CI runs before you push:
 
 ```bash
-npm run typecheck:all      # tests and scripts, the engine, the viewer and the CLI
+npm run typecheck:all      # tests and scripts, the engine, the viewer, the CLI and the Action
 npm test                   # unit tests (node --test)
 npm run lint:ci            # Biome
 npm run lint:ox            # oxlint
@@ -55,9 +56,11 @@ npm run check:imports      # import rules (.dependency-cruiser.cjs)
 npm run knip               # unused files, exports and dependencies
 npm run build:packages     # the CLI bundle
 npm run test:packages      # the schemas and the bundle
+npm run build:action       # the Action bundle, action/dist
+npm run lint:md            # markdownlint
 ```
 
-A change to a document's shape needs `npm run schemas:gen`, a change under `packages/viewer` needs `npm run viewer:gen`, and a change to what the importer writes needs `npm run example`; commit what they write. CI checks all three, and also runs the coverage floor (`npm run test:coverage`), `reuse lint`, pinact and zizmor.
+A change to a document's shape needs `npm run schemas:gen`, a change under `packages/viewer` needs `npm run viewer:gen`, a change to what the importer writes needs `npm run example`, and a change under `action/src` or the engine needs `npm run build:action`; commit what they write. CI checks all four (the Action's through the `action-dist` job, which fails when `action/dist` differs from what the source builds to), and also runs the coverage floor (`npm run test:coverage`: one floor for the engine and the CLI, a lower one for the Action), `reuse lint`, pinact and zizmor. Its **Docs and scripts lint** job runs markdownlint (`npm run lint:md`), actionlint over the workflows and shellcheck over `scripts/*.sh`; it only reports, so fix what it flags by hand.
 
 Never commit credentials, tokens or customer data, in code, tests or fixtures. The example app is deliberately vulnerable; its placeholder values are not secrets, and a new one must not look like a real key.
 
@@ -65,7 +68,7 @@ Never commit credentials, tokens or customer data, in code, tests or fixtures. T
 
 Releases are automated with [release-please](https://github.com/googleapis/release-please) (`.github/workflows/release.yml`). On every push to `main` it keeps a `chore(main): release X.Y.Z` pull request up to date, with the next version derived from the Conventional Commit subjects since the last release and the `CHANGELOG.md` entry they make. Merging that pull request tags `vX.Y.Z`, creates the GitHub release, and attaches the CLI bundle `arkwarden-blastmap.mjs`, its `SHA256SUMS` and a build provenance attestation to it.
 
-Never hand-edit a `version` in a `package.json`, `CHANGELOG.md` or `.release-please-manifest.json`: release-please owns all three, and `release-please-config.json` lists the files it keeps in step. While the version is below 1.0.0, a `feat` or a breaking change bumps the patch.
+Never hand-edit a `version` in a `package.json`, `CHANGELOG.md` or `.release-please-manifest.json`: release-please owns all three, and `release-please-config.json` lists the files it keeps in step. While the version is below 1.0.0, a breaking change bumps the minor and a `feat` or `fix` bumps the patch.
 
 ## Licence headers
 

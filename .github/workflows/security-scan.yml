@@ -49,9 +49,9 @@ name: Security scan
 # Public-repo safe: `pull_request` only (never `pull_request_target`), no secrets are
 # read, and every checkout drops its credentials.
 
+# No `push` trigger: no job runs on a push, and a push to main would join the
+# scheduled full scan's concurrency group (same workflow, same ref) and cancel it.
 on:
-  push:
-    branches: [main]
   pull_request:
   schedule:
     # 07:35 UTC daily, offset from the top of the hour (Actions schedules queue hardest

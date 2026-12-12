@@ -1,30 +1,50 @@
 # Security Policy
 
 ArkWarden Blastmap places security findings from scanners (SARIF) on an architecture map and traces how
-each one spreads. This repository is the engine, the viewer and the command line. It runs no hosted
-service, makes no network requests and needs no credentials. The maps it writes are often shared, and
-they describe weaknesses in someone's system, so we take vulnerabilities in how it reads input and writes
-those maps seriously.
+each one spreads. This repository is the engine, the viewer, the command line and the GitHub Action. It
+runs no hosted service. The engine, the viewer and the CLI make no network requests and need no
+credentials; the Action calls the GitHub API with the job's token. The maps it writes are often shared,
+and they describe weaknesses in someone's system, so we take vulnerabilities in how it reads input,
+handles the token and publishes those maps seriously.
 
 ## Reporting a vulnerability
 
 **Please report privately — do not open a public issue or PR for a suspected vulnerability.**
 
 Use GitHub's private vulnerability reporting for this repository
-(<https://github.com/arkwarden-io/arkwarden-blastmap/security/advisories/new>) or email **security@arkwarden.io** with:
+(<https://github.com/arkwarden-io/arkwarden-blastmap/security/advisories/new>) or email <security@arkwarden.io> with:
 
 - a description of the issue and its impact,
 - steps to reproduce (a proof-of-concept if possible),
-- affected component (engine, viewer, CLI or schema) and version or commit.
+- affected component (engine, viewer, CLI, Action or schema) and version or commit.
 
-We aim to acknowledge within **3 working days** and to agree a remediation timeline after triage. Please give us
-a reasonable window to fix and release before any public disclosure (coordinated disclosure).
+## What to expect
+
+- **Acknowledgement** within 3 working days.
+- **Triage and initial assessment** within 10 working days of the report.
+- **Coordinated disclosure**: a fix in a new release and a GitHub security advisory, with a CVE where one
+  applies, on a timeline agreed with you. Reporters are credited unless they ask not to be.
+
+Once triaged, we aim to ship a fix within:
+
+| Severity | Target |
+| --- | --- |
+| Critical: actively exploited, or exploitable without authentication | 7 days |
+| High | 30 days |
+| Medium | 90 days |
+| Low | the next scheduled release |
+
+These are targets from triage, not guarantees; if we are going to miss one, we tell you rather than let the
+date pass quietly.
+
+How a security fix is released without waiting for the normal cadence is in
+[EMERGENCY-RELEASE.md](EMERGENCY-RELEASE.md).
 
 ## Safe harbour
 
 If you make a good-faith effort to follow this policy while researching a vulnerability, we will not pursue or
 support legal action against you, and we will work with you to understand and resolve the issue quickly. Good
-faith means: only test against your own repositories and files, do not access, modify or retain data that
+faith means: only test against your own repositories, workflows and files, do not access, modify or retain data that
 is not yours, give us reasonable time to fix before public disclosure, and stop as soon as you have enough to
 write the report. If you are unsure whether something is in bounds, ask first at <security@arkwarden.io> —
 asking is always in bounds.
@@ -43,6 +63,22 @@ In scope for this repository:
   accepts and the engine then mishandles.
 - **The CLI** (`packages/cli`): reading a file outside the source root when it looks up the Terraform or
   Kubernetes block a result points at, and path handling when it writes output.
+- **The GitHub Action** (`action/`):
+  - **the token**: the `github-token` input reaching a log, an output, an artifact or any host other than the
+    GitHub API, or a call that needs more than the permissions `action.yml` lists;
+  - **GitHub API calls**: requests built from event or input text that reach an endpoint or repository other
+    than the one intended;
+  - **the base artifact**: a downloaded archive (from another workflow, another repository, or crafted to be
+    oversized or malformed) that the Action trusts, unpacks outside memory or lets exhaust it, and a base
+    document saved from anything but a push to the default branch;
+  - **the pull-request comment**: document text (a title, rule, file or label) that injects markdown, HTML or
+    mentions, and updating or deleting a comment the Action did not write;
+  - **file access**: reading or writing through a symlink or outside the workspace, and workflow-command
+    injection through anything the Action logs;
+  - **public-repository privacy**: on a public repository (or one whose visibility the event does not state)
+    a finding's title, rule, file or component reaching the comment, the job summary, the log or an uploaded
+    artifact without the workflow opting in;
+  - the committed bundle in `action/dist` not matching its source.
 - **The JSON Schemas** (`schemas/`) where a schema accepts a document the engine would treat unsafely.
 
 Out of scope: vulnerabilities in third-party dependencies with no effect on these components (report them
@@ -56,6 +92,10 @@ deliberately vulnerable example app in `examples/checkout-platform`.
   source root.
 - The map is one file. The document is embedded as JSON with `<`, `>`, `&`, U+2028 and U+2029 escaped, the
   viewer writes text with `textContent`, never `innerHTML` from the document, and nothing is fetched.
+- The Action refuses `pull_request_target`, sends the token only to the GitHub API (never to the artifact
+  storage host a download redirects to), reads workspace files only through `safe-fs.ts` (no symlinks, nothing
+  outside the workspace), and only updates a comment a bot or the token's own user wrote. On a public
+  repository it publishes counts only unless the workflow opts in.
 - Every input is validated with zod before it is used. SARIF is read leniently (a field of the wrong type
   reads as absent), and a blast document or architecture file that fails validation is refused.
 

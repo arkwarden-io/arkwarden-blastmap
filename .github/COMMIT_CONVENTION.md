@@ -9,7 +9,7 @@ change them here.
 
 ## Format
 
-```
+```text
 type(scope): description
 
 body
@@ -102,7 +102,7 @@ better as separate commits.
 
 Good:
 
-```
+```text
 fix(guardrails): confine emit-tool output paths to the workspace
 
 terraform_emit_sarif accepted any path the agent supplied, so a
@@ -112,7 +112,7 @@ symlinks — the workspace is the PR's checkout, so a committed symlink
 is attacker-controlled input, not an edge case.
 ```
 
-```
+```text
 feat(mcp)!: require a selected mode before checkout_pr
 
 Runs that skipped select_mode checked out PRs with no write policy
@@ -140,10 +140,14 @@ file, inspects `git diff --cached`, and returns a paste-ready message.
 
 ## This repository
 
-**Types do not cut releases here** — this repo has no release-please setup and
-nothing is published from it yet. Pick the type accurately anyway: it is what makes
-`git log` and `git blame` readable, and it is the only signal of intent a
-reviewer gets before opening the diff.
+**Types cut the CLI's releases here.** release-please reads them on `main`: a
+`feat` or `fix` proposes the next version, `!` or a `BREAKING CHANGE:` footer a
+bigger one (minor while the version is below 1.0), and the visible types become
+the `CHANGELOG.md` entry and the release notes. Pull requests are squash-merged
+with their title as the commit subject, so the PR title is what release-please
+reads, and `pr-validation.yml` checks it is a Conventional Commit. Pick the type
+accurately: it is also what makes `git log` and `git blame` readable, and the
+only signal of intent a reviewer gets before opening the diff.
 
 **Scopes in use:** `action`, `ci`, `cli`, `deps`, `docs`, `engine`, `schemas`, `security`,
 `viewer`

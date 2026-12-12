@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest an improvement to the ArkWarden Blastmap engine, viewer, CLI or schemas.
+description: Suggest an improvement to the ArkWarden Blastmap engine, viewer, CLI, GitHub Action or schemas.
 labels: ["enhancement"]
 body:
   - type: textarea
