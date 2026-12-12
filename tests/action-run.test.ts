@@ -322,12 +322,15 @@ async function runExample(options: {
   runSha?: string;
   /** What the comment API answers to a POST. */
   commentStatus?: number;
+  /** Extra files to write into the workspace, by relative path. */
+  files?: Record<string, string>;
 }) {
   const workspace = freshDir();
   const examples = fileURLToPath(new URL("../examples/", import.meta.url));
   cpSync(join(examples, "checkout-platform.arch.json"), join(workspace, "checkout-platform.arch.json"));
   cpSync(join(examples, "checkout-platform"), join(workspace, "checkout-platform"), { recursive: true });
   cpSync(join(examples, "checkout-platform.base.blast.json"), join(workspace, "base.blast.json"));
+  for (const [file, text] of Object.entries(options.files ?? {})) writeFileSync(join(workspace, file), text);
   const temp = freshDir();
   const event = join(temp, "event.json");
   writeFileSync(event, JSON.stringify(options.payload));
@@ -432,5 +435,16 @@ describe("the Action's run, other paths", () => {
     const invalid = await runExample({ event: "push", payload: {}, inputs: { INPUT_ARCHITECTURE: "base.blast.json" } });
     assert.equal(invalid.code, 1);
     assert.match(invalid.log, /::error::base\.blast\.json: /);
+  });
+
+  it("logs what a SARIF log held that was too long, and fails a scan too big for one document with a clear error", async () => {
+    const sarif = (results: object[]) => JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "Semgrep" } }, results }] });
+    const odd = await runExample({ event: "push", payload: {}, inputs: { INPUT_SARIF: "odd.sarif" }, files: { "odd.sarif": sarif([{ ruleId: "r".repeat(5000) }, { ruleId: "ok" }]) } });
+    assert.equal(odd.code, 0);
+    assert.match(odd.log, /warning: skipped 1 SARIF result\(s\) whose rule id is longer than 4096 characters/);
+    const many = Array.from({ length: 10001 }, (_, i) => ({ ruleId: `r${i}` }));
+    const big = await runExample({ event: "push", payload: {}, inputs: { INPUT_SARIF: "big.sarif" }, files: { "big.sarif": sarif(many) } });
+    assert.equal(big.code, 1);
+    assert.match(big.log, /::error::the SARIF logs hold 10001 findings, and a blast document holds at most 10000/);
   });
 });

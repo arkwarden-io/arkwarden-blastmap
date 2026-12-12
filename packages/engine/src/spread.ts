@@ -52,7 +52,7 @@ export function createGraph(architecture: {
 function trace(prev: Map<string, string | null>, end: string, reverse: boolean): string[] {
   const nodes: string[] = [];
   for (let n: string | null | undefined = end; n != null; n = prev.get(n)) nodes.push(n);
-  return reverse ? nodes.reverse() : nodes;
+  return reverse ? nodes.toReversed() : nodes;
 }
 
 /** The shortest walk from any entry to `target`, as a node list, or null. */

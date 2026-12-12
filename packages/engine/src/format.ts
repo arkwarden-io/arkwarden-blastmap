@@ -54,8 +54,8 @@ const ID_PATTERN = /^[A-Za-z][A-Za-z0-9_.:-]{0,127}$/;
 const id = z.string().regex(ID_PATTERN, "must start with a letter and hold only letters, digits, _ . : - (at most 128)");
 
 /** Bounds on text, so no field can carry an unbounded payload. */
-const LINE = 4096;
-const PROSE = 16384;
+export const LINE = 4096;
+export const PROSE = 16384;
 const line = () => z.string().max(LINE);
 const prose = () => z.string().max(PROSE);
 
@@ -108,6 +108,9 @@ const pathSchema = z.object({
 });
 export type Path = z.infer<typeof pathSchema>;
 
+/** How many other reporters a finding lists under `also`. */
+export const MAX_ALSO = 100;
+
 const reporterSchema = z.object({
   tool: line(),
   rule: line(),
@@ -123,6 +126,11 @@ const findingSchema = z.object({
     .string()
     .regex(FINGERPRINT_PATTERN, "must be letters, digits and _ . : - (at most 128)")
     .describe("Stable across scans, unlike id, and unique within the document. What a comparison matches findings by."),
+  partialDigest: z
+    .string()
+    .regex(/^[0-9a-f]{16}$/, "must be 16 lowercase hex digits")
+    .optional()
+    .describe("FNV-1a 64 of the SARIF partialFingerprints a code finding with no resource was fingerprinted with. A comparison checks it when both sides carry it."),
   severity: z.enum(SEVERITIES),
   tool: line(),
   rule: line().optional(),
@@ -136,7 +144,7 @@ const findingSchema = z.object({
   fix: prose().optional(),
   paths: z.array(pathSchema).max(256).default([]),
   impact: z.array(id).max(MAX_COMPONENTS).default([]).describe("The ids of the assets it puts at risk."),
-  also: z.array(reporterSchema).max(100).optional().describe("Other scanners that reported the same check on the same component."),
+  also: z.array(reporterSchema).max(MAX_ALSO).optional().describe("Other scanners that reported the same check on the same component."),
   accepted: prose().optional().describe("Why the risk is accepted; accepted findings are hidden by default."),
   change: z.enum(CHANGES).optional().describe("Set in a comparison of two scans."),
 });
@@ -150,12 +158,15 @@ const compareSchema = z.object({
   unchanged: z.number().int().min(0),
 });
 
+/** How many findings one document holds. */
+export const MAX_FINDINGS = 10000;
+
 export const blastDocumentSchema = z.object({
   schema: z.literal(DOCUMENT_SCHEMA),
   title: line().optional(),
   subtitle: line().optional(),
   architecture: architectureSchema,
-  findings: z.array(findingSchema).max(10000),
+  findings: z.array(findingSchema).max(MAX_FINDINGS),
   compare: compareSchema.optional().describe("Set by a comparison: each count equals the findings marked so."),
 });
 export type BlastDocument = z.infer<typeof blastDocumentSchema>;
@@ -191,6 +202,15 @@ export const architectureFileSchema = z.object({
 export type ArchitectureFile = z.infer<typeof architectureFileSchema>;
 export type Accept = z.infer<typeof acceptSchema>;
 export type Match = z.infer<typeof matchSchema>;
+
+/**
+ * A scan or a comparison with more findings than one document holds. Not a DocumentError:
+ * the inputs are valid, there are just too many of them, and a host must not read it as a
+ * bad base document and skip the comparison.
+ */
+export class LimitError extends Error {
+  override name = "LimitError";
+}
 
 /** A document that does not hold together. `problems` lists each fault as `where: what`. */
 export class DocumentError extends Error {

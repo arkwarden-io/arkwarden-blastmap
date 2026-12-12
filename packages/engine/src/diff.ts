@@ -11,25 +11,38 @@
  * a check that Trivy reported on one side and Checkov on the other. A fingerprint is a hash
  * anyone can aim at (a pull request controls its file paths and resource names), so a match
  * counts only when the key it hashes (rule, component, subject, and the title where the key
- * uses it) agrees too; a forged collision reads as new.
+ * uses it) agrees too, and so does `partialDigest` when both sides carry one; a forged
+ * collision reads as new. A side without `partialDigest` (written before it existed, or by
+ * hand) is not held to it, so upgrading the engine does not turn every such finding new.
  */
 
 import { fingerprintKey } from "./fingerprint.ts";
-import type { BlastDocument, Change, Finding } from "./format.ts";
+import { type BlastDocument, type Change, type Finding, LimitError, MAX_FINDINGS } from "./format.ts";
 import { parseDocument } from "./validate.ts";
 
 export type DiffLabels = { baseLabel?: string; headLabel?: string };
 
-/** `wanted`, or `wanted-2`, `wanted-3`… whichever is first not in `taken`; adds it to `taken`. Used for ids and fingerprints. */
-function freshId(wanted: string, taken: Set<string>): string {
-  let id = wanted;
-  for (let n = 2; taken.has(id); n++) id = `${wanted}-${n}`;
+/** Ids and fingerprints are at most 128 characters. */
+const MAX_ID = 128;
+
+/** `base` then `suffix`, the base cut short so the whole stays within 128 characters. */
+const suffixed = (base: string, suffix: string) => base.slice(0, MAX_ID - suffix.length) + suffix;
+
+/**
+ * `base` + `suffix`, or with `-2`, `-3`… after it, whichever is first not in `taken`; adds it
+ * to `taken`. Used for ids and fingerprints; the base is cut short to make room, so the result
+ * keeps their pattern whatever their length.
+ */
+function freshId(base: string, suffix: string, taken: Set<string>): string {
+  let id = suffixed(base, suffix);
+  for (let n = 2; taken.has(id); n++) id = suffixed(base, `${suffix}-${n}`);
   taken.add(id);
   return id;
 }
 
 /**
- * Throws a DocumentError when either side is not a valid blast document. The result is read
+ * Throws a DocumentError when either side is not a valid blast document, and a LimitError when
+ * the head's findings and the fixed ones are more than one document holds. The result is read
  * back through `parseDocument`, so a document the engine cannot read again is never returned.
  */
 export function diffDocuments(base: unknown, head: unknown, { baseLabel = "base", headLabel = "head" }: DiffLabels = {}): BlastDocument {
@@ -40,10 +53,20 @@ export function diffDocuments(base: unknown, head: unknown, { baseLabel = "base"
   const pool = new Map(before.findings.map((f) => [f.fingerprint, f]));
   const findings: Finding[] = after.findings.map((f) => {
     const match = pool.get(f.fingerprint);
-    const same = match !== undefined && fingerprintKey(match) === fingerprintKey(f);
+    const same =
+      match !== undefined &&
+      fingerprintKey(match) === fingerprintKey(f) &&
+      (match.partialDigest === undefined || f.partialDigest === undefined || match.partialDigest === f.partialDigest);
     if (same) pool.delete(f.fingerprint);
     return { ...f, change: same ? "unchanged" : "new" };
   });
+
+  // Refused rather than cut: a comparison missing findings would misreport what changed.
+  if (findings.length + pool.size > MAX_FINDINGS) {
+    throw new LimitError(
+      `the comparison holds ${findings.length} head and ${pool.size} fixed findings, and a blast document holds at most ${MAX_FINDINGS}`,
+    );
+  }
 
   // A fixed finding keeps its place only if its component is still drawn.
   const known = new Set(after.architecture.components.map((c) => c.id));
@@ -55,8 +78,8 @@ export function diffDocuments(base: unknown, head: unknown, { baseLabel = "base"
   for (const f of pool.values()) {
     findings.push({
       ...f,
-      id: freshId(`${f.id}-fixed`, ids),
-      fingerprint: freshId(f.fingerprint, fingerprints),
+      id: freshId(f.id, "-fixed", ids),
+      fingerprint: freshId(f.fingerprint, "", fingerprints),
       change: "fixed",
       component: onMap(f.component) ? f.component : null,
       paths: f.paths.filter((p) => p.nodes.every(onMap)),

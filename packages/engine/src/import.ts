@@ -5,7 +5,7 @@
 
 import { compileGlob, createBinder, type SourceReader } from "./bind.ts";
 import { withFingerprints } from "./fingerprint.ts";
-import { type BlastDocument, DOCUMENT_SCHEMA, SEVERITIES, type Severity } from "./format.ts";
+import { type BlastDocument, DOCUMENT_SCHEMA, LINE, LimitError, MAX_FINDINGS, SEVERITIES, type Severity } from "./format.ts";
 import { applyAccepted, type DraftFinding, mergeEquivalent } from "./merge.ts";
 import { readSarif } from "./sarif.ts";
 import { createGraph, spread } from "./spread.ts";
@@ -17,7 +17,7 @@ const RANK = Object.fromEntries(SEVERITIES.map((s, i) => [s, i])) as Record<Seve
 export type ImportOptions = {
   /** Reads a file of the scanned checkout, to find the Terraform or Kubernetes block a result falls in. Without it only path globs bind. */
   readSource?: SourceReader;
-  /** Told what the architecture file held that is not used, such as an Archify diagram's routing. */
+  /** Told what the architecture file held that is not used, such as an Archify diagram's routing, and what a SARIF log held that was too long to keep. */
   onWarning?: (warning: string) => void;
 };
 
@@ -26,9 +26,10 @@ type Draft = DraftFinding & { partialFingerprints?: string };
 
 /**
  * `architectureFile` is an architecture file (docs/FORMAT.md, "Importing SARIF") and `logs`
- * are parsed SARIF documents. Throws a DocumentError for an invalid architecture file and
- * an Error for a log that is not SARIF. The result is read back through `parseDocument`, so a
- * document the engine cannot read again is never returned.
+ * are parsed SARIF documents. Throws a DocumentError for an invalid architecture file, an
+ * Error for a log that is not SARIF, and a LimitError when the findings, once merged, are more
+ * than one document holds. The result is read back through `parseDocument`, so a document the
+ * engine cannot read again is never returned.
  */
 export function importSarif(architectureFile: unknown, logs: readonly unknown[], options: ImportOptions = {}): BlastDocument {
   const arch = parseArchitectureFile(architectureFile, options.onWarning);
@@ -39,7 +40,7 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
 
   const seen = new Set<string>();
   const drafts: Draft[] = [];
-  for (const raw of logs.flatMap((log) => readSarif(log))) {
+  for (const raw of logs.flatMap((log) => readSarif(log, options.onWarning))) {
     const key = [raw.tool, raw.rule, raw.location?.file, raw.location?.line].join("|");
     if (seen.has(key)) continue;
     seen.add(key);
@@ -62,7 +63,8 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
       title: raw.title,
       ...(raw.cwe ? { cwe: raw.cwe } : {}),
       component: component ?? null,
-      ...(resource ? { resource } : {}),
+      // An address longer than a document holds is left out; the component it bound to stays.
+      ...(resource && resource.length <= LINE ? { resource } : {}),
       ...(raw.location ? { location: raw.location } : {}),
       ...(raw.note ? { note: raw.note } : {}),
       ...(raw.fix ? { fix: raw.fix } : {}),
@@ -73,6 +75,10 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
   }
 
   const findings = applyAccepted(mergeEquivalent(drafts), arch.accept);
+  // Refused rather than cut: a finding left out could be the one a gate should fail on.
+  if (findings.length > MAX_FINDINGS) {
+    throw new LimitError(`the SARIF logs hold ${findings.length} findings, and a blast document holds at most ${MAX_FINDINGS}: scan less at once, or with fewer rules`);
+  }
   findings.sort(
     (a, b) =>
       RANK[a.severity] - RANK[b.severity] ||

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 
 import { diffDocuments } from "@arkwarden/blastmap-engine/diff";
-import { type BlastDocument, DocumentError } from "@arkwarden/blastmap-engine/format";
+import { type BlastDocument, DocumentError, LimitError } from "@arkwarden/blastmap-engine/format";
 import { renderHtml } from "@arkwarden/blastmap-engine/html";
 import { importSarif } from "@arkwarden/blastmap-engine/import";
 
@@ -36,7 +36,8 @@ export async function run(host: Host): Promise<number> {
   try {
     return await execute(host, workflow);
   } catch (error) {
-    workflow.error(error instanceof ActionError ? error.message : `unexpected error: ${(error as Error).message ?? String(error)}`);
+    const known = error instanceof ActionError || error instanceof LimitError;
+    workflow.error(known ? error.message : `unexpected error: ${(error as Error).message ?? String(error)}`);
     return 1;
   }
 }
@@ -76,7 +77,9 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
 
   let head: BlastDocument;
   try {
-    head = importSarif(arch, logs, readSource ? { readSource } : {});
+    // Warnings name architecture-file fields and count SARIF values cut short, never a
+    // finding's text; they go to the log, which switches workflow commands off around them.
+    head = importSarif(arch, logs, { ...(readSource ? { readSource } : {}), onWarning: (warning) => workflow.log(`warning: ${warning}`) });
   } catch (error) {
     if (error instanceof DocumentError) throw new ActionError(`${inputs.architecture}: ${error.message}`);
     if (error instanceof Error && error.message.startsWith("not a SARIF log")) throw new ActionError(error.message);

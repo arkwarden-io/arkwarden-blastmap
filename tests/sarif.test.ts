@@ -84,4 +84,26 @@ describe("normalizeUri", () => {
     assert.deepEqual(f?.flow, []);
     assert.doesNotMatch(JSON.stringify(f), /runner/);
   });
+  it("refuses a base that is a filesystem root, so the runner's folders stay out of the path", () => {
+    assert.equal(normalizeUri("/home/runner/x.ts", "/"), undefined);
+    assert.equal(normalizeUri("/home/runner/x.ts", "file:"), undefined);
+    assert.equal(normalizeUri("file:///home/runner/x.ts", "file:///"), undefined);
+    assert.equal(normalizeUri("C:\\Users\\me\\x.ts", "file:///C:/"), undefined);
+    assert.equal(normalizeUri("/scan/x.ts", "/scan/./"), "x.ts");
+  });
+
+  it("drops a path that climbs above where it starts", () => {
+    assert.equal(normalizeUri("../../etc/passwd"), undefined);
+    assert.equal(normalizeUri("a/../../x"), undefined);
+    assert.equal(normalizeUri("/scan/../etc/passwd", "/scan"), undefined);
+    const [f] = readSarif(run([{ ruleId: "r", message: { text: "x" }, locations: [{ physicalLocation: { artifactLocation: { uri: "../../etc/passwd" } } }] }]));
+    assert.equal(f?.location, null);
+  });
+
+  it("collapses ./ and a/../ segments inside a path", () => {
+    assert.equal(normalizeUri("./a/./b.ts"), "a/b.ts");
+    assert.equal(normalizeUri("api/src/../lib/x.ts"), "api/lib/x.ts");
+    assert.equal(normalizeUri("api//x.ts"), "api/x.ts");
+    assert.equal(normalizeUri("/scan/api/../web/x.ts", "/scan"), "web/x.ts");
+  });
 });

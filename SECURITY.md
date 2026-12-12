@@ -77,7 +77,8 @@ In scope for this repository:
     injection through anything the Action logs;
   - **public-repository privacy**: on a public repository (or one whose visibility the event does not state)
     a finding's title, rule, file or component reaching the comment, the job summary, the log or an uploaded
-    artifact without the workflow opting in;
+    artifact without the workflow opting in, other than the base document described under
+    [Design notes](#design-notes);
   - the committed bundle in `action/dist` not matching its source.
 - **The JSON Schemas** (`schemas/`) where a schema accepts a document the engine would treat unsafely.
 
@@ -94,9 +95,20 @@ deliberately vulnerable example app in `examples/checkout-platform`.
   viewer writes text with `textContent`, never `innerHTML` from the document, and nothing is fetched.
 - The Action refuses `pull_request_target`, sends the token only to the GitHub API (never to the artifact
   storage host a download redirects to), reads workspace files only through `safe-fs.ts` (no symlinks, nothing
-  outside the workspace), and only updates a comment a bot or the token's own user wrote. On a public
-  repository it publishes counts only unless the workflow opts in.
-- Every input is validated with zod before it is used. SARIF is read leniently (a field of the wrong type
-  reads as absent), and a blast document or architecture file that fails validation is refused.
+  outside the workspace), and only updates its marked comment when the job token's own account wrote it:
+  `github-actions[bot]` through the GitHub Actions app for the repository token, or, for a personal access
+  token, the login `/user` returns. A comment by any other bot, app or person is left alone.
+- On a public repository (or one whose visibility the event does not state) the comment, the job summary
+  and the log carry counts only, and the HTML map is not uploaded, unless the workflow opts in
+  (`comment: full`, `publish-map: true`). **One exception:** with the default `base: artifact`, a push to
+  the default branch uploads the full blast document (every finding's title, rule, file and component) as
+  the `blastmap-document` artifact, so pull requests have a base to compare with. On a public repository
+  it is kept 7 days, the run logs a notice saying so, and any signed-in GitHub user can download it while
+  it lasts. Set `base: none` (or `base: <path>` to a document you keep elsewhere) to stop saving it.
+- The engine validates every blast document and architecture file with zod, and refuses one that fails.
+  SARIF is read leniently: a field of the wrong type reads as absent, and a value longer than a document
+  holds is cut short or left out rather than failing the run. The Action's inputs and its event payload
+  are checked by hand (`action/src/inputs.ts`, `action/src/event.ts`): each input against its allowed
+  values, each workspace path for containment, and only the payload fields the Action reads.
 
 Please report any deviation from the above.

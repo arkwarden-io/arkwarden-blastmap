@@ -188,6 +188,11 @@
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
             "description": "Stable across scans, unlike id, and unique within the document. What a comparison matches findings by."
           },
+          "partialDigest": {
+            "description": "FNV-1a 64 of the SARIF partialFingerprints a code finding with no resource was fingerprinted with. A comparison checks it when both sides carry it.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$"
+          },
           "severity": {
             "type": "string",
             "enum": [

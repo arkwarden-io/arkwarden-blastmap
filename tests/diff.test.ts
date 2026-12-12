@@ -149,3 +149,78 @@ test("the example comparison: the callback change adds six findings and closes t
   assert.equal(out.findings.find((f) => f.change === "fixed")?.rule, "AWS-0180");
   assert.ok(out.findings.some((f) => f.change === "new" && f.rule?.endsWith("python-ssrf-from-queue-message")));
 });
+
+// Without the scanned checkout no resource is known: the component comes from a path glob.
+const ARCH_BY_PATH = { architecture: { components: [{ id: "buckets", label: "Buckets", pos: [0, 0], size: [100, 60], match: { paths: ["*.tf"] } }] } };
+const scanByPath = (...logs: object[]) => importSarif(ARCH_BY_PATH, logs);
+
+test("two hits of a paired check with no resource: adding one reads as new", () => {
+  const base = scanByPath(sarif("Checkov", "CKV_AWS_20", "S3 Bucket has an ACL defined which allows public READ access.", [3]));
+  const head = scanByPath(sarif("Checkov", "CKV_AWS_20", "S3 Bucket has an ACL defined which allows public READ access.", [3, 40]));
+  assert.equal(head.findings.length, 2, "one finding per hit");
+  assert.deepEqual(diffDocuments(base, head).compare, { base: "base", head: "head", new: 1, fixed: 0, unchanged: 1 });
+});
+
+test("hits of a paired check with no resource read unchanged when their lines move", () => {
+  const base = scanByPath(sarif("Checkov", "CKV_AWS_20", "t", [3, 40]));
+  const head = scanByPath(sarif("Checkov", "CKV_AWS_20", "t", [5, 42]));
+  assert.deepEqual(diffDocuments(base, head).compare, { base: "base", head: "head", new: 0, fixed: 0, unchanged: 2 });
+});
+
+const semgrep = (hits: [number, string][]) => ({
+  version: "2.1.0",
+  runs: [
+    {
+      tool: { driver: { name: "Semgrep", rules: [{ id: "js.xss" }] } },
+      results: hits.map(([line, hash]) => ({
+        ruleId: "js.xss",
+        level: "error",
+        message: { text: "xss" },
+        locations: [{ physicalLocation: { artifactLocation: { uri: "api/a.ts" }, region: { startLine: line } } }],
+        partialFingerprints: { primaryLocationLineHash: hash },
+      })),
+    },
+  ],
+});
+const ARCH_API = { architecture: { components: [{ id: "api", label: "API", pos: [0, 0], size: [100, 60], match: { paths: ["api/**"] } }] } };
+
+test("a fingerprint forged between two hits told apart only by partialFingerprints reads as new", () => {
+  const base = importSarif(ARCH_API, [semgrep([[10, "one"], [30, "two"]])]);
+  const head = structuredClone(base);
+  const [first, second] = base.findings as [Finding, Finding];
+  assert.ok(first.partialDigest && second.partialDigest && first.partialDigest !== second.partialDigest);
+  head.findings = [{ ...structuredClone(second), id: "F98", fingerprint: first.fingerprint }];
+  const out = diffDocuments(base, head);
+  assert.deepEqual(out.compare, { base: "base", head: "head", new: 1, fixed: 2, unchanged: 0 });
+});
+
+test("a side written without partialDigest still matches on its fingerprint", () => {
+  const base = importSarif(ARCH_API, [semgrep([[10, "one"]])]);
+  const head = importSarif(ARCH_API, [semgrep([[12, "one"]])]);
+  for (const f of base.findings) delete f.partialDigest;
+  assert.deepEqual(diffDocuments(base, head).compare, { base: "base", head: "head", new: 0, fixed: 0, unchanged: 1 });
+});
+
+test("a fixed finding's id and fingerprint stay within 128 characters when suffixed", () => {
+  const longId = `F${"x".repeat(127)}`;
+  const fp = "a".repeat(128);
+  const base = doc([]);
+  base.findings = [{ ...doc([{ rule: "R1" }]).findings[0]!, id: longId, fingerprint: fp }];
+  const head = doc([]);
+  head.findings = [{ ...doc([{ rule: "R2" }]).findings[0]!, id: `${longId.slice(0, 122)}-fixed`, fingerprint: fp }];
+  const out = diffDocuments(base, head);
+  assert.deepEqual(
+    out.findings.map((f) => [f.change, f.id.length, f.fingerprint.length]),
+    [
+      ["new", 128, 128],
+      ["fixed", 128, 128],
+    ],
+  );
+  assert.equal(out.findings[1]?.id, `${longId.slice(0, 120)}-fixed-2`);
+  assert.equal(out.findings[1]?.fingerprint, `${fp.slice(0, 126)}-2`);
+});
+
+test("a comparison with more findings than one document holds is refused with a LimitError", () => {
+  const many = (prefix: string) => doc(Array.from({ length: 5001 }, (_, i) => ({ rule: `${prefix}${i}`, location: { file: "a" } })));
+  assert.throws(() => diffDocuments(many("B"), many("H")), { name: "LimitError", message: /holds 5001 head and 5001 fixed findings, and a blast document holds at most 10000$/ });
+});

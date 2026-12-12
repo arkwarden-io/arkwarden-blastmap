@@ -67,3 +67,11 @@ test("one new result renumbers the ids after it but changes no other fingerprint
   for (const fp of was.keys()) assert.ok(now.has(fp), `fingerprint ${fp} kept`);
   assert.ok([...was].some(([fp, id]) => now.get(fp) !== id), "some ids moved");
 });
+
+test("a finding whose key reads its partialFingerprints carries their digest, and only then", () => {
+  const code = { kind: "code" as const, rule: "r", component: "api", title: "t", location: { file: "a.ts", line: 3 }, partial: "primaryLocationLineHash=1" };
+  const [withPartial, configFinding, none] = withFingerprints([code, { ...code, kind: "config" as const }, { ...code, partial: undefined }], (f) => f.partial);
+  assert.equal(withPartial!.partialDigest, fnv1a64("primaryLocationLineHash=1"));
+  assert.equal(configFinding!.partialDigest, undefined);
+  assert.equal(none!.partialDigest, undefined);
+});

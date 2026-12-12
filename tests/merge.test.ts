@@ -83,3 +83,31 @@ test("a finding's subject: its file and resource name, else its file", () => {
   assert.equal(subjectOf({ location: { file: "api/x.ts" } }), "api/x.ts");
   assert.equal(subjectOf({}), "");
 });
+
+test("with no resource, hits of a paired check on different lines stay apart and scanners on one line merge", () => {
+  const at = (line: number) => ({ location: { file: "main.tf", line } });
+  const merged = mergeEquivalent([
+    finding("Checkov", "CKV_AWS_20", "high", "buckets", at(3)),
+    finding("Checkov", "CKV_AWS_20", "high", "buckets", at(40)),
+    finding("Trivy", "AWS-0092", "high", "buckets", at(40)),
+  ]);
+  assert.deepEqual(
+    merged.map((f) => [f.tool, f.location?.line, f.also?.map((a) => a.tool)]),
+    [
+      ["Checkov", 3, undefined],
+      ["Checkov", 40, ["Trivy"]],
+    ],
+  );
+});
+
+test("a group larger than also can list is split, never written over the cap", () => {
+  const hits = Array.from({ length: 150 }, (_, i) =>
+    finding(i % 2 ? "Trivy" : "Checkov", i % 2 ? "AWS-0092" : "CKV_AWS_20", "high", "buckets", { resource: "aws_s3_bucket.a", location: { file: "main.tf", line: i + 1 } }),
+  );
+  const merged = mergeEquivalent(hits);
+  assert.deepEqual(
+    merged.map((f) => f.also?.length),
+    [100, 48],
+  );
+  assert.deepEqual(mergeEquivalent(hits.toReversed()), merged, "the split does not depend on input order");
+});

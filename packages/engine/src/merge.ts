@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * Folds findings that report the same check on the same resource (or file) of the same
- * component into one, so a public bucket flagged by Trivy and Checkov is one finding with two reporters rather than two
- * findings. Then marks the ones the architecture file accepts.
+ * Folds findings that report the same check on the same resource (or, with no resource, the
+ * same line) of the same component into one, so a public bucket flagged by Trivy and Checkov
+ * is one finding with two reporters rather than two findings. Then marks the ones the
+ * architecture file accepts.
  */
 
 import { compileGlob } from "./bind.ts";
-import { type Accept, type Finding, SEVERITIES, type Severity } from "./format.ts";
+import { type Accept, type Finding, MAX_ALSO, SEVERITIES, type Severity } from "./format.ts";
 import { EQUIVALENT_RULES, normalizeRuleId } from "./rules.ts";
 import { mergePaths } from "./spread.ts";
 import { compareText } from "./text.ts";
@@ -43,26 +44,43 @@ export function mergeEquivalent<T extends DraftFinding>(findings: readonly T[]):
   for (const f of findings) {
     const canon = canonicalRule(f.rule ?? "");
     // One check on two resources of one component (two buckets behind one card) is two
-    // findings: merging them would hide the second bucket's change behind the first's.
+    // findings: merging them would hide the second bucket's change behind the first's. With
+    // no resource the line stands in for it, so two hits in one file stay two findings and
+    // an added hit can read as new; only scanners reporting the same line merge.
     const key =
       CANONICAL.has(canon) && f.component
-        ? `${f.component}|${canon}|${subjectOf(f)}`
+        ? `${f.component}|${canon}|${subjectOf(f)}${f.resource ? "" : `|${f.location?.line ?? ""}`}`
         : `${f.tool}|${f.rule}|${f.location?.file}|${f.location?.line}`;
     const group = groups.get(key);
     if (group) group.push(f);
     else groups.set(key, [f]);
   }
-  return [...groups.values()].map((group) => {
-    if (group.length === 1) return group[0] as T;
-    group.sort((a, b) => RANK[a.severity] - RANK[b.severity] || compareText(a.tool, b.tool));
-    const [primary, ...others] = group as [T, ...T[]];
-    return {
-      ...primary,
-      also: others.map((o) => ({ tool: o.tool, rule: o.rule ?? "", ...(o.location ? { location: o.location } : {}) })),
-      paths: mergePaths(group.flatMap((g) => g.paths)),
-      impact: [...new Set(group.flatMap((g) => g.impact))],
-    };
+  // A group larger than one finding can list under `also` is split, in a fixed order, rather
+  // than written over the cap.
+  return [...groups.values()].flatMap((group) => {
+    group.sort(
+      (a, b) =>
+        RANK[a.severity] - RANK[b.severity] ||
+        compareText(a.tool, b.tool) ||
+        (a.location?.line ?? 0) - (b.location?.line ?? 0) ||
+        compareText(a.rule ?? "", b.rule ?? ""),
+    );
+    const chunks: T[][] = [];
+    for (let i = 0; i < group.length; i += MAX_ALSO + 1) chunks.push(group.slice(i, i + MAX_ALSO + 1));
+    return chunks.map(fold);
   });
+}
+
+/** One finding from a group: the first is primary, the rest go under `also`. */
+function fold<T extends DraftFinding>(group: T[]): T {
+  if (group.length === 1) return group[0] as T;
+  const [primary, ...others] = group as [T, ...T[]];
+  return {
+    ...primary,
+    also: others.map((o) => ({ tool: o.tool, rule: o.rule ?? "", ...(o.location ? { location: o.location } : {}) })),
+    paths: mergePaths(group.flatMap((g) => g.paths)),
+    impact: [...new Set(group.flatMap((g) => g.impact))],
+  };
 }
 
 /** Marks findings matched by an `accept` entry. A rule glob matches the finding's own rule or any merged reporter's rule. */

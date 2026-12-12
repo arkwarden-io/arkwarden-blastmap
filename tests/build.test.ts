@@ -41,3 +41,10 @@ test("refuses an invalid document", () => {
   doc.findings[0].component = "missing";
   assert.throws(() => renderHtml(doc), /unknown component "missing"/);
 });
+
+test("the map is a labelled group, not an image, so screen readers reach its focusable cards", () => {
+  const svg = renderHtml(sample()).match(/<svg class="map" id="map"[^>]*>/)?.[0] ?? "";
+  assert.match(svg, /role="group"/);
+  assert.match(svg, /aria-label="Architecture map with findings"/);
+  assert.doesNotMatch(svg, /role="img"/);
+});

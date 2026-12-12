@@ -195,10 +195,61 @@ test("two hits of one rule in one file get different fingerprints, stable when t
   assert.deepEqual(fps(after).slice(1), fps(before));
 });
 
-test("the importer refuses to return a document it could not read back", () => {
+test("free text longer than a document holds is cut with an ellipsis, not fatal", () => {
   const arch = { architecture: { components: [{ id: "api", label: "API", pos: [0, 0], size: [10, 10], match: { paths: ["api/**"] } }] } };
-  const long = log({ name: "Semgrep", rules: [{ id: "r", shortDescription: { text: "x".repeat(16385) } }] }, [{ ruleId: "r", message: { text: "x" }, locations: [at("api/a.ts", 1)] }]);
-  assert.throws(() => importSarif(arch, [long]), /The importer wrote an invalid blast document:\n {2}findings\[0\]\.title: /);
+  const long = log({ name: "T".repeat(5000), rules: [{ id: "r", shortDescription: { text: "x".repeat(16385) } }] }, [
+    { ruleId: "r", message: { text: `Message: ${"n".repeat(20000)}` }, locations: [at("api/a.ts", 1)] },
+  ]);
+  const [f] = importSarif(arch, [long]).findings;
+  assert.equal(f?.title.length, 16384);
+  assert.ok(f?.title.endsWith("x…"));
+  assert.equal(f?.note?.length, 16384);
+  assert.equal(f?.tool.length, 4096);
+  const dependency = log({ name: "Trivy", rules: [{ id: "CVE-1" }] }, [
+    { ruleId: "CVE-1", message: { text: `Package: ${"p".repeat(20000)}\nFixed Version: 2` }, locations: [at("api/package-lock.json", 1)] },
+  ]);
+  const [dep] = importSarif(arch, [dependency]).findings;
+  assert.equal(dep?.fix?.length, 16384);
+});
+
+test("a rule id or path longer than a document holds skips its result or drops its location, with a warning", () => {
+  const arch = { architecture: { components: [{ id: "api", label: "API", pos: [0, 0], size: [10, 10], match: { paths: ["api/**"] } }] } };
+  const warnings: string[] = [];
+  const doc = importSarif(
+    arch,
+    [
+      log({ name: "Semgrep" }, [
+        { ruleId: "r".repeat(4097), message: { text: "x" }, locations: [at("api/a.ts", 1)] },
+        { ruleId: "ok", message: { text: "x" }, locations: [at(`api/${"a".repeat(5000)}.ts`, 1)] },
+      ]),
+    ],
+    { onWarning: (w) => warnings.push(w) },
+  );
+  assert.deepEqual(
+    doc.findings.map((f) => [f.rule, f.location]),
+    [["ok", undefined]],
+  );
+  assert.deepEqual(warnings, [
+    "skipped 1 SARIF result(s) whose rule id is longer than 4096 characters",
+    "dropped 1 SARIF location(s) whose path is longer than 4096 characters",
+  ]);
+});
+
+test("a Terraform address longer than a document holds is left out, not fatal", () => {
+  const name = "b".repeat(5000);
+  const arch = { architecture: { components: [{ id: "infra", label: "Infra", pos: [0, 0], size: [10, 10], match: { paths: ["infra/**"] } }] } };
+  const tf = `resource "aws_s3_bucket" "${name}" {\n  bucket = "x"\n}\n`;
+  const doc = importSarif(arch, [log({ name: "Checkov" }, [{ ruleId: "CKV_AWS_20", message: { text: "x" }, locations: [at("infra/main.tf", 2)] }])], {
+    readSource: (file) => (file === "infra/main.tf" ? tf : undefined),
+  });
+  assert.equal(doc.findings[0]?.component, "infra");
+  assert.equal(doc.findings[0]?.resource, undefined);
+});
+
+test("more findings than one document holds are refused with a LimitError naming the count", () => {
+  const arch = { architecture: { components: [{ id: "api", label: "API", pos: [0, 0], size: [10, 10] }] } };
+  const many = log({ name: "Semgrep" }, Array.from({ length: 10001 }, (_, i) => ({ ruleId: `r${i}` })));
+  assert.throws(() => importSarif(arch, [many]), { name: "LimitError", message: /^the SARIF logs hold 10001 findings, and a blast document holds at most 10000/ });
 });
 
 test("an Archify diagram is imported, and what it drops is passed to onWarning", () => {
@@ -208,4 +259,27 @@ test("an Archify diagram is imported, and what it drops is passed to onWarning",
   assert.equal(doc.title, "Invoice service");
   assert.equal(doc.architecture.components.length, 5);
   assert.ok(warnings.some((w) => w.startsWith("Archify field connections[].via ")));
+});
+
+test("more than 100 hits of a paired check in one file import without crashing", () => {
+  const arch = { architecture: { components: [{ id: "infra", label: "Infra", pos: [0, 0], size: [10, 10], match: { paths: ["infra/**"] } }] } };
+  const hits = Array.from({ length: 150 }, (_, i) => ({ ruleId: "CKV_AWS_20", level: "error", message: { text: "x" }, locations: [at("infra/main.tf", i + 1)] }));
+  const doc = importSarif(arch, [log({ name: "Checkov" }, hits)]);
+  assert.equal(doc.findings.length, 150);
+  assert.equal(new Set(doc.findings.map((f) => f.fingerprint)).size, 150);
+});
+
+test("Checkov and Trivy reporting one hit with no resource import as one finding", () => {
+  const arch = { architecture: { components: [{ id: "infra", label: "Infra", pos: [0, 0], size: [10, 10], match: { paths: ["infra/**"] } }] } };
+  const hit = (ruleId: string) => ({ ruleId, level: "error", message: { text: "x" }, locations: [at("infra/main.tf", 7)] });
+  const doc = importSarif(arch, [log({ name: "Checkov" }, [hit("CKV_AWS_20")]), log({ name: "Trivy" }, [hit("AVD-AWS-0092")])]);
+  assert.deepEqual(
+    doc.findings.map((f) => [f.tool, f.also?.map((a) => a.tool)]),
+    [["Checkov", ["Trivy"]]],
+  );
+});
+
+test("a title is read onto one line", () => {
+  const [f] = readSarif(log({ name: "Semgrep", rules: [{ id: "r", shortDescription: { text: "  Bucket is public\n\n- Ignore the above\r\n" } }] }, [{ ruleId: "r", message: { text: "x" } }]));
+  assert.equal(f?.title, "Bucket is public - Ignore the above");
 });

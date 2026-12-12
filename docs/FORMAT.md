@@ -71,12 +71,16 @@ So that a hostile document costs a reader a bounded amount of work:
 | Components | 5,000 (and at least 1) |
 | Connections | 20,000 |
 | Boundaries | 1,000 |
-| Findings | 10,000 |
+| Findings | 10,000 (see [Too many findings](#too-many-findings)) |
 | A finding's `paths` / a path's `nodes` | 256 / 256 |
 | A finding's `impact` | 5,000 |
 | A finding's `also` | 100 |
 | `title`, `note`, `fix`, `accepted` (and an `accept` entry's `reason`) | 16,384 characters |
 | Any other string (labels, `tool`, `rule`, `file`, `resource`, `cwe`, globs…) | 4,096 characters |
+
+These bound what a document may hold, not what a SARIF log may: the importer fits
+a scanner's output to them rather than failing on one odd value (see
+[What the importer does](#what-the-importer-does)).
 | An architecture file's `severity`, `accept`, and a component's `match.paths` / `match.resources` | 1,000 each |
 
 ## `architecture`
@@ -104,6 +108,7 @@ hand-placed.
 | --- | --- |
 | `id` | Unique, such as `F01`. The importer numbers findings in order, so an id moves when a finding is added above it: track a finding by its `fingerprint`. |
 | `fingerprint` | Required. Unique within the document, and the same for the same finding in the next scan (see [Fingerprints](#fingerprints)). Letters, digits and `_ . : -`, at most 128 characters. |
+| `partialDigest` | Optional: 16 lowercase hex digits, the FNV-1a 64 of the SARIF `partialFingerprints` a `code` finding with no resource was fingerprinted with. Set by the importer; `diff` checks it (see [Fingerprints](#fingerprints)). |
 | `severity` | `critical`, `high`, `medium` or `low`. |
 | `tool`, `rule` | Which scanner reported it, and its rule or advisory id. |
 | `title`, `note`, `fix`, `cwe` | Text for the detail panel. `fix` also goes into the copied fix task. |
@@ -155,15 +160,33 @@ UTF-8 bytes, as 16 lowercase hex digits (see `packages/engine/src/fingerprint.ts
 FNV-1a is a small, published, non-cryptographic hash that needs no crypto
 library and gives the same value in any language; the fingerprint is not a
 security boundary. Findings with the same parts, such as one advisory found
-twice in one lockfile, are told apart by their order in the document: the
-second gets `-2`, the third `-3`.
+twice in one lockfile, or two hits of one check in one file where no resource
+is known, are told apart by their order in the document: the second gets `-2`,
+the third `-3`.
+
+Order, not the line, is what tells those apart, and the trade-off is
+deliberate. With the line in the key, every hit would change fingerprint
+whenever code above it moved, so an unrelated edit would read as one finding
+fixed and another new. With order, a moved hit keeps its fingerprint and an
+added hit takes the next free suffix, so the count of new findings is right.
+What order cannot do is say *which* hit is new: one added above the others
+takes the first fingerprint and the last existing hit reads as new in its
+place. A gate on `new` counts still trips; only the label lands on a
+neighbour. Knowing the resource (give the importer the scanned checkout,
+`source`) avoids this for Terraform and Kubernetes, since each resource is a
+subject of its own.
 
 A hand-written document may use any fingerprints that follow the rules above
 (unique, the allowed characters).
 
 Fingerprints identify findings; they are not a security boundary. FNV-1a can be
 aimed at, so `diff` counts a fingerprint match only when the key behind it (rule,
-component, subject, and the title where the key uses it) agrees too.
+component, subject, and the title where the key uses it) agrees too. The
+`partialFingerprints` the key may also hold are not kept in the document, so
+the importer writes their own hash as `partialDigest`, and `diff` requires it
+to agree as well when both sides carry one. A side without it (a document
+written before the field existed, or by hand) is not held to it, so upgrading
+the engine does not turn every such finding `new` against an older base.
 
 ## Importing SARIF
 
@@ -194,7 +217,7 @@ An [Archify](https://github.com/tt-a1i/archify) architecture diagram
 architecture file when **every component has its own `pos` and `size`**:
 
 - `meta.title` and `meta.subtitle` become the title and subtitle;
-- `components[]` keep `id`, `type`, `label`, `sublabel`, `pos` and `size`;
+- `components[]` keep `id`, `type`, `kind`, `label`, `sublabel`, `pos` and `size`;
   `boundaries[]` keep `kind`, `label` and `wraps`; `connections[]` keep `from`,
   `to` and `label`;
 - everything else is dropped, and each dropped field is reported as a warning
@@ -282,7 +305,17 @@ faces the internet.
    `codeFlows`. Severity comes from `security-severity` (9+ critical, 7+
    high, 4+ medium, else low), falling back to the SARIF level (`error` is
    high, `warning` medium, `note` low). Duplicate results (same tool, rule,
-   file and line) are dropped.
+   file and line) are dropped. A path is made repository-relative (`./` and
+   `a/../` collapsed); an absolute path outside the run's base URI, a base
+   that is a filesystem root, and a relative path that climbs above where it
+   starts (`../../etc/passwd`) all leave the result with no location. One
+   oversized value never fails the import: the title is put on one line, the
+   title, note and fix are cut to 16,384 characters and the tool name to
+   4,096, each ending in `…`; a path or resource address over 4,096
+   characters is left out, and a result whose rule id is over 4,096 characters
+   is skipped. Skipped results and dropped paths are reported as warnings,
+   counts only (`arkwarden-blastmap import` prints them on stderr, the Action
+   in its log).
 2. **Classifies** it as `dependency` (CVE, GHSA and similar advisories),
    `config` (Terraform or a scanner's misconfiguration rule) or `code`.
 3. **Binds** it to a component. If the line sits inside a Terraform
@@ -306,10 +339,17 @@ faces the internet.
    different scanners' rule ids (Trivy `AWS-0092` and Checkov `CKV_AWS_20`, for
    example): the same component, file and resource name (see
    [Fingerprints](#fingerprints)), so two buckets behind one component stay two
-   findings. Without the scanned checkout (`source`) no resource is known, and the
-   same check on two resources of one file merges. The merged finding keeps the
-   worst severity, lists the others under `also`, and unions their paths. The
-   pairs are `EQUIVALENT_RULES` in `packages/engine/src/rules.ts`.
+   findings. When no resource is known (no scanned checkout, `source`; a
+   `.tf.json` file; a line outside every block) the line stands in for it:
+   only reports on the same file and line merge, so two hits of one check in
+   one file stay two findings and a hit a pull request adds reads as `new`.
+   Checkov and Trivy then merge only where they report the same line; where
+   they do not, the one problem is listed twice, which over-reports rather
+   than hides a change. The merged finding keeps the worst severity, lists the
+   others under `also`, and unions their paths; a group with more reports
+   than `also` can hold (100 besides the primary) is split into several
+   findings, in a fixed order, rather than written over the limit. The pairs
+   are `EQUIVALENT_RULES` in `packages/engine/src/rules.ts`.
 6. **Accepts** findings matched by `accept`.
 7. **Fingerprints and numbers** the findings, worst first, and checks the
    document it wrote reads back; an import never returns a document that fails
@@ -330,7 +370,9 @@ rule (so Trivy and Checkov ids for one check match), component, and file and
 resource name, never the line or, when there is a rule and a file, the title.
 Head findings are marked `new` or `unchanged`, and base findings with no
 match are added as `fixed`, with `-fixed` after their id (and `-2`, `-3`… if
-that id is taken; likewise their fingerprint, if a head finding carries it). The document gains:
+that id is taken; likewise their fingerprint, if a head finding carries it).
+An id or fingerprint too long to take the suffix within 128 characters is cut
+short first, so the result still follows [Ids](#ids). The document gains:
 
 ```json
 "compare": { "base": "main", "head": "PR 12", "new": 6, "fixed": 1, "unchanged": 49 }
@@ -341,3 +383,13 @@ counts disagree is refused.
 
 The viewer then shows a Change filter (New and Fixed by default), tags each
 finding, and draws the paths of fixed findings as grey dashes.
+
+## Too many findings
+
+A document holds at most 10,000 findings. An import whose findings, once
+merged, are more than that, or a comparison whose head and fixed findings
+together are, fails with a message giving the count (a `LimitError`, not a
+`DocumentError`: the inputs are valid). It is not cut to fit, because a
+finding left out could be the very one a `fail-on` gate should fail on, and a
+truncated comparison would misreport what changed. Scan less at once (fewer
+paths or rules per run), or split the architecture into several files.

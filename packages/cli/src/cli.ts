@@ -1,7 +1,7 @@
 // Copyright 2026 Gabriel Ignat
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { DocumentError } from "@arkwarden/blastmap-engine/format";
+import { DocumentError, LimitError } from "@arkwarden/blastmap-engine/format";
 
 import pkg from "../package.json" with { type: "json" };
 import { archFrom } from "./commands/arch-from.ts";
@@ -55,7 +55,7 @@ export async function run(argv: string[], io: Io = processIo()): Promise<number>
     if (!handler) throw new UsageError(`unknown command "${command}"`);
     return handler(rest, io);
   } catch (error) {
-    if (error instanceof CommandError || error instanceof DocumentError) {
+    if (error instanceof CommandError || error instanceof DocumentError || error instanceof LimitError) {
       io.err(`arkwarden-blastmap: ${error.message}\n`);
       return 1;
     }

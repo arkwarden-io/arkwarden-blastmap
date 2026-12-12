@@ -7,11 +7,13 @@
  *
  * Only the part of SARIF blastmap uses is read, and every field of it is optional: a log
  * is refused only when it has no `runs` array, and a field of the wrong type is ignored.
+ * Nor does one oversized value refuse it: free text is cut to the document's bounds, a path
+ * too long to keep loses its location, and a rule id too long to keep skips its result.
  */
 
 import { z } from "zod";
 
-import type { FindingKind, Location, Severity } from "./format.ts";
+import { type FindingKind, type Location, LINE as MAX_LINE, PROSE as MAX_PROSE, type Severity } from "./format.ts";
 import { compareText, escapeRegExp } from "./text.ts";
 
 const LEVEL_SEVERITY: ReadonlyMap<string, Severity> = new Map([
@@ -136,27 +138,59 @@ function plainPath(uri: string): string {
 const isAbsolutePath = (path: string) => path.startsWith("/") || /^[a-z]:/.test(path);
 
 /**
+ * `path` with `.` and empty segments dropped and each `..` taking out the segment before
+ * it, keeping a leading `/` or `c:/`; undefined when a `..` would climb above the start.
+ */
+function collapse(path: string): string | undefined {
+  const root = /^(?:[a-z]:)?\//.exec(path)?.[0] ?? "";
+  const out: string[] = [];
+  for (const segment of path.slice(root.length).split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment !== "..") out.push(segment);
+    else if (out.pop() === undefined) return undefined;
+  }
+  return root + out.join("/");
+}
+
+/**
  * SARIF URIs arrive as "api\\src\\x.ts", "./api/x.ts" or "file:///…/x.ts". Relative paths
- * are normalised. An absolute one is made relative to the run's base URI when it lies under
- * it (compared folder by folder, so a base of `/src` does not take `/srcs/x.ts`).
+ * are normalised (`./` and `a/../` collapsed). An absolute one is made relative to the run's
+ * base URI when it lies under it (compared folder by folder, so a base of `/src` does not
+ * take `/srcs/x.ts`).
  *
  * An absolute path no base accounts for returns undefined: which part of it is the
  * repository cannot be told, and copying it would put the scanning machine's directories
- * (a CI runner's workspace, a home folder) into a document that is often shared.
+ * (a CI runner's workspace, a home folder) into a document that is often shared. A base
+ * that is a filesystem root (`/`, `file:`, `C:/`) accounts for nothing, for the same
+ * reason. So does a relative path that climbs above where it starts (`../../etc/passwd`):
+ * it names nothing in the repository.
  */
 export function normalizeUri(uri: string, baseUri?: string): string | undefined {
-  let path = plainPath(uri);
+  let path = collapse(plainPath(uri));
+  if (path === undefined) return undefined;
   if (isAbsolutePath(path)) {
     if (baseUri === undefined) return undefined;
-    let base = plainPath(baseUri);
+    let base = collapse(plainPath(baseUri)) ?? "";
     if (!base.endsWith("/")) base += "/";
+    if (!isAbsolutePath(base) || /^(?:[a-z]:)?\/$/.test(base)) return undefined;
     const drive = /^[a-z]:/.test(base);
     const under = drive ? path.toLowerCase().startsWith(base.toLowerCase()) : path.startsWith(base);
-    if (!isAbsolutePath(base) || !under) return undefined;
+    if (!under) return undefined;
     path = path.slice(base.length);
   }
-  return path.replace(/^(?:\.\/)+/, "");
+  return path;
 }
+
+/** `value` cut to `max` characters, ending in an ellipsis when it was longer; never splits a surrogate pair. */
+function clip(value: string, max: number): string {
+  if (value.length <= max) return value;
+  let end = max - 1;
+  if (/[\ud800-\udbff]/.test(value.charAt(end - 1))) end--;
+  return `${value.slice(0, end)}…`;
+}
+
+/** Runs of whitespace, line breaks included, as one space: for a field shown on one line. */
+const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
 
 function messageField(message: string, field: string): string | undefined {
   return new RegExp(`^${field}:\\s*(.+)$`, "m").exec(message)?.[1]?.trim();
@@ -177,25 +211,34 @@ function classify(tool: string, rule: Rule | undefined, ruleId: string, file: st
   return "code";
 }
 
-function locationOf(physical: z.infer<typeof physicalLocation> | undefined, baseIds: BaseIds): Location | null {
+function locationOf(physical: z.infer<typeof physicalLocation> | undefined, baseIds: BaseIds, tooLong: { paths: number }): Location | null {
   const uri = physical?.artifactLocation?.uri;
   if (!uri) return null;
   const baseId = physical.artifactLocation?.uriBaseId;
   const base = baseId !== undefined && baseIds && Object.hasOwn(baseIds, baseId) ? baseIds[baseId]?.uri : undefined;
   const file = normalizeUri(uri, base);
   if (file === undefined || file === "") return null;
+  if (file.length > MAX_LINE) {
+    tooLong.paths++;
+    return null;
+  }
   const line = physical.region?.startLine;
   return { file, ...(line === undefined ? {} : { line }) };
 }
 
-/** One entry per SARIF result, across every run in the log. Throws when `log` is not SARIF. */
-export function readSarif(log: unknown): RawFinding[] {
+/**
+ * One entry per SARIF result, across every run in the log. Throws when `log` is not SARIF.
+ * `onWarning` hears, as counts, about results skipped or locations dropped for being too long.
+ */
+export function readSarif(log: unknown, onWarning?: (warning: string) => void): RawFinding[] {
   const parsed = sarifSchema.safeParse(log);
   if (!parsed.success) throw new Error("not a SARIF log: missing runs[]");
+  // What was cut short, reported once at the end as counts.
+  const tooLong = { rules: 0, paths: 0 };
   const out: RawFinding[] = [];
   for (const run of parsed.data.runs) {
     const driver = run.tool?.driver;
-    const tool = toolName(driver?.name ?? "unknown");
+    const tool = clip(toolName(driver?.name ?? "unknown"), MAX_LINE);
     const rules = driver?.rules ?? [];
     const byId = new Map(rules.map((r) => [r.id, r]));
     const baseIds = run.originalUriBaseIds;
@@ -203,7 +246,11 @@ export function readSarif(log: unknown): RawFinding[] {
     for (const result of run.results ?? []) {
       const rule = (result.ruleIndex === undefined ? undefined : rules[result.ruleIndex]) ?? byId.get(result.ruleId);
       const ruleId = result.ruleId ?? rule?.id ?? "unknown";
-      const location = locationOf(result.locations?.[0]?.physicalLocation, baseIds);
+      if (ruleId.length > MAX_LINE) {
+        tooLong.rules++;
+        continue;
+      }
+      const location = locationOf(result.locations?.[0]?.physicalLocation, baseIds, tooLong);
       const message = result.message?.text ?? "";
 
       const score = scoreOf(result.properties?.["security-severity"]) ?? scoreOf(rule?.properties?.["security-severity"]);
@@ -224,9 +271,13 @@ export function readSarif(log: unknown): RawFinding[] {
         note = messageField(message, "Message") ?? (firstLine(message) !== title ? firstLine(message) || undefined : undefined);
       }
 
-      const cwe = (rule?.properties?.tags ?? []).map((t) => /CWE-\d+/.exec(t)?.[0]).find((t) => t !== undefined);
+      title = clip(oneLine(title), MAX_PROSE);
+      if (note) note = clip(note, MAX_PROSE);
+      if (fix) fix = clip(fix, MAX_PROSE);
+
+      const cwe = (rule?.properties?.tags ?? []).map((t) => /CWE-\d+/.exec(t)?.[0]).find((t) => t !== undefined && t.length <= MAX_LINE);
       const flow = (result.codeFlows?.[0]?.threadFlows?.[0]?.locations ?? [])
-        .map((l) => locationOf(l.location?.physicalLocation, baseIds))
+        .map((l) => locationOf(l.location?.physicalLocation, baseIds, tooLong))
         .filter((l): l is Location => l !== null);
 
       const partial = Object.entries(result.partialFingerprints ?? {})
@@ -249,5 +300,7 @@ export function readSarif(log: unknown): RawFinding[] {
       });
     }
   }
+  if (tooLong.rules) onWarning?.(`skipped ${tooLong.rules} SARIF result(s) whose rule id is longer than ${MAX_LINE} characters`);
+  if (tooLong.paths) onWarning?.(`dropped ${tooLong.paths} SARIF location(s) whose path is longer than ${MAX_LINE} characters`);
   return out;
 }

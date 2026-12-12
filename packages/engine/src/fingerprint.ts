@@ -8,12 +8,14 @@
  *
  * The key is the canonical rule (so Trivy's and Checkov's ids for one check agree), the
  * component, and what the finding is about: its file plus the name of the resource it sits
- * in (`subjectOf` in merge.ts, the same key merging uses), or its file alone. Lines are left out:
+ * in (`subjectOf` in merge.ts), or its file alone. Lines are left out:
  * they move whenever code above them changes. The title is left out too, because a merged
  * finding takes its title from whichever scanner is primary, and a dependency's title
  * carries the installed version; it is only a tiebreak for a finding with no rule or no
  * location. A code finding with no resource adds the SARIF `partialFingerprints` its
- * scanner gave, which tell apart two hits of one rule in one file without using the line.
+ * scanner gave, which tell apart two hits of one rule in one file without using the line;
+ * the finding then carries `partialDigest`, their own FNV-1a 64, so a comparison can check
+ * them too without the raw values.
  *
  * The fingerprint is FNV-1a 64 of the key's UTF-8 bytes, as 16 hex digits: pure (no
  * crypto module, which the engine may not import), the same in any language, short and
@@ -70,6 +72,11 @@ export function fnv1a64(text: string): string {
   return [h3, h2, h1, h0].map((limb) => limb.toString(16).padStart(4, "0")).join("");
 }
 
+/** Whether the key reads `partial`: only a code finding with no resource does. */
+function usesPartial(f: FingerprintInput, partial: string | undefined): partial is string {
+  return f.kind === "code" && !f.resource && !!partial;
+}
+
 /**
  * The text a fingerprint is the hash of. `partial` is the scanner's SARIF
  * `partialFingerprints`, flattened; it is used only by a code finding with no resource.
@@ -77,7 +84,7 @@ export function fnv1a64(text: string): string {
 export function fingerprintKey(f: FingerprintInput, partial?: string): string {
   const rule = canonicalRule(f.rule ?? "");
   let locus = subjectOf(f);
-  if (f.kind === "code" && !f.resource && partial) locus = `${locus}#${partial}`;
+  if (usesPartial(f, partial)) locus = `${locus}#${partial}`;
   const parts = [rule, f.component ?? "", locus];
   if (!rule || !locus) parts.push(f.title);
   return parts.join("\u0000");
@@ -86,14 +93,19 @@ export function fingerprintKey(f: FingerprintInput, partial?: string): string {
 /**
  * Gives each finding its fingerprint, in list order. Equal keys get `-2`, `-3`… after the
  * first, so every fingerprint in the list is unique. `partial` returns a finding's flattened
- * SARIF `partialFingerprints`, if it had any.
+ * SARIF `partialFingerprints`, if it had any; a finding whose key reads them also gets
+ * `partialDigest`.
  */
-export function withFingerprints<T extends FingerprintInput>(findings: readonly T[], partial: (f: T) => string | undefined = () => undefined): (T & { fingerprint: string })[] {
+export function withFingerprints<T extends FingerprintInput>(
+  findings: readonly T[],
+  partial: (f: T) => string | undefined = () => undefined,
+): (T & { fingerprint: string; partialDigest?: string })[] {
   const seen = new Map<string, number>();
   return findings.map((f) => {
-    const hash = fnv1a64(fingerprintKey(f, partial(f)));
+    const p = partial(f);
+    const hash = fnv1a64(fingerprintKey(f, p));
     const n = (seen.get(hash) ?? 0) + 1;
     seen.set(hash, n);
-    return { ...f, fingerprint: n === 1 ? hash : `${hash}-${n}` };
+    return { ...f, fingerprint: n === 1 ? hash : `${hash}-${n}`, ...(usesPartial(f, p) ? { partialDigest: fnv1a64(p) } : {}) };
   });
 }
