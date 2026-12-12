@@ -82,7 +82,7 @@ jobs:
       - name: Checkov
         run: pipx run checkov -d infra --soft-fail -o sarif --output-file-path sarif/
 
-      - uses: arkwarden-io/arkwarden-blastmap/action@<commit-sha> # pin a full SHA
+      - uses: arkwarden-io/arkwarden-blastmap/action@92c80c0765512c25f91db7373361a079865a2d3c46a567d91638ad7bb06bcb3f # v0.2.0
         with:
           architecture: blastmap.arch.json
           sarif: sarif/*.sarif
