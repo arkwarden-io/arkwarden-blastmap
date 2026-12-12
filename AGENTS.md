@@ -28,6 +28,12 @@ Never run Biome or any formatter with `--write` over the whole tree; format only
 `@arkwarden/blastmap-engine` is imported by subpath (`./import`, `./diff`, `./html`, `./format`, …; the
 `exports` map is its public surface) and ships TypeScript source.
 
+- **Builds.** `npm run build:packages` also writes `packages/engine/dist` (esbuild ESM, zod external,
+  plus `.d.ts` from `tsconfig.build.json`) for hosts that vendor the engine as a library. The
+  `exports` still point at `src/`; they flip to `dist/` when it is published.
+  `tests/engine-dist.test.ts` checks every subpath imports and has a `.d.ts`, and that `dist/`
+  imports nothing but zod and its own files.
+
 - **Pure.** No Node built-ins, no DOM (`types: []` in its tsconfig), no `process.env`, and zod its only
   npm dependency. `check:imports` enforces it (`engine-*` rules in `.dependency-cruiser.cjs`). A new
   dependency goes in its `package.json` and the `engine-npm-allowlist` rule together.

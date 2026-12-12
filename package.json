@@ -8,7 +8,7 @@
     "packages/*"
   ],
   "scripts": {
-    "build:packages": "npm run build -w @arkwarden/blastmap",
+    "build:packages": "npm run build -w @arkwarden/blastmap-engine -w @arkwarden/blastmap",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "typecheck:engine": "tsc -p packages/engine --noEmit",
     "typecheck:viewer": "tsc -p packages/viewer --noEmit",
@@ -19,7 +19,7 @@
     "lint:ox": "oxlint",
     "lint:lockfile": "lockfile-lint --path package-lock.json --type npm --allowed-hosts npm --validate-https --validate-integrity --validate-package-names",
     "test": "node --test \"tests/**/*.test.ts\"",
-    "test:packages": "node --test tests/schemas.test.ts tests/cli-bundle.test.ts",
+    "test:packages": "node --test tests/schemas.test.ts tests/cli-bundle.test.ts tests/engine-dist.test.ts",
     "test:coverage": "c8 --all --src packages/engine/src --src packages/cli/src --include \"packages/engine/src/**\" --include \"packages/cli/src/**\" --exclude packages/cli/src/main.ts --exclude packages/engine/src/viewer-assets.ts --check-coverage --lines 95 --statements 95 --branches 85 --functions 95 --reporter text --reporter text-summary node --test \"tests/**/*.test.ts\"",
     "schemas:gen": "node scripts/gen-schemas.ts",
     "schemas:check": "node scripts/gen-schemas.ts --check",

@@ -7,8 +7,8 @@
       "ignoreDependencies": ["@swc/core", "lefthook"]
     },
     "packages/engine": {
-      "entry": ["src/*.ts"],
-      "project": ["src/**/*.ts"],
+      "entry": ["src/*.ts", "build.mjs", "rewrite-declarations.mjs"],
+      "project": ["src/**/*.ts", "*.mjs"],
       "includeEntryExports": true
     },
     "packages/viewer": {
