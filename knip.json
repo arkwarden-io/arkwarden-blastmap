@@ -18,6 +18,10 @@
     "packages/cli": {
       "entry": [],
       "project": ["src/**/*.ts", "*.mjs"]
+    },
+    "action": {
+      "entry": ["src/main.ts"],
+      "project": ["src/**/*.ts", "*.mjs"]
     }
   },
   "exclude": ["nsExports", "nsTypes", "enumMembers", "duplicates"]

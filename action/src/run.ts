@@ -1,0 +1,209 @@
+// Copyright 2026 Gabriel Ignat
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative, sep } from "node:path";
+
+import { diffDocuments } from "@arkwarden/blastmap-engine/diff";
+import { type BlastDocument, DocumentError } from "@arkwarden/blastmap-engine/format";
+import { renderHtml } from "@arkwarden/blastmap-engine/html";
+import { importSarif } from "@arkwarden/blastmap-engine/import";
+
+import { DOCUMENT_ARTIFACT, findBaseDocument, workflowFileOf } from "./base-artifact.ts";
+import { stickyMarker, upsertStickyComment } from "./comment.ts";
+import { isDefaultBranchPush, pullRequestOf, readPayload, visibilityOf } from "./event.ts";
+import { type GitHub, GitHubApiError, REPOSITORY } from "./github.ts";
+import { readInputs, resolveInside } from "./inputs.ts";
+import { resolvePrivacy } from "./privacy.ts";
+import { type BaseState, countFindings, evaluateFailOn, renderComment, renderSummary } from "./report.ts";
+import { findFiles, readRegularFile, safeSourceReader } from "./safe-fs.ts";
+import { ActionError, createWorkflow, type Host, type Workflow } from "./workflow.ts";
+
+/** The files the Action writes, under `RUNNER_TEMP`: outside the workspace, so a later step that commits the checkout does not pick them up. */
+const OUTPUT_DIR = "arkwarden-blastmap";
+const HEAD_FILE = "blastmap.blast.json";
+const DIFF_FILE = "blastmap.diff.json";
+const MAP_FILE = "blastmap.html";
+
+/**
+ * Run the Action and return the process exit status: 0, or 1 when the step failed (`fail-on`
+ * tripped, or anything the Action could not do). Outputs are written before it fails, so the
+ * artifact steps after it still run.
+ */
+export async function run(host: Host): Promise<number> {
+  const workflow = createWorkflow(host);
+  try {
+    return await execute(host, workflow);
+  } catch (error) {
+    workflow.error(error instanceof ActionError ? error.message : `unexpected error: ${(error as Error).message ?? String(error)}`);
+    return 1;
+  }
+}
+
+function parseJson(text: string, label: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new ActionError(`${label} is not JSON: ${(error as Error).message}`);
+  }
+}
+
+const toPosix = (path: string) => path.split(sep).join("/");
+
+async function execute(host: Host, workflow: Workflow): Promise<number> {
+  const inputs = readInputs(host.env);
+  const eventName = host.env.GITHUB_EVENT_NAME ?? "";
+  if (eventName === "pull_request_target") {
+    throw new ActionError(
+      "this Action must not run under pull_request_target: that trigger gives a pull request's files a token with write access. Use pull_request.",
+    );
+  }
+
+  const root = host.env.GITHUB_WORKSPACE || host.cwd;
+  const archPath = resolveInside(root, inputs.architecture, "architecture");
+  const arch = parseJson(readRegularFile(root, archPath, inputs.architecture), inputs.architecture);
+
+  const sarifFiles = findFiles(root, inputs.sarif);
+  if (sarifFiles.length === 0) throw new ActionError(`no SARIF file matches ${inputs.sarif.map((p) => JSON.stringify(p)).join(", ")}`);
+  const logs = sarifFiles.map((file) => parseJson(readRegularFile(root, resolveInside(root, file, "sarif"), file), file));
+
+  // The checkout the scanners read, to find the resource block a result falls in: the
+  // input, else the architecture file's own `source`, relative to that file.
+  const declared = typeof arch === "object" && arch !== null && "source" in arch && typeof arch.source === "string" ? arch.source : undefined;
+  const sourceText = inputs.source ?? (declared === undefined ? undefined : join(relative(root, dirname(archPath)), declared));
+  const readSource = sourceText === undefined ? undefined : safeSourceReader(root, resolveInside(root, sourceText, "source"));
+
+  let head: BlastDocument;
+  try {
+    head = importSarif(arch, logs, readSource ? { readSource } : {});
+  } catch (error) {
+    if (error instanceof DocumentError) throw new ActionError(`${inputs.architecture}: ${error.message}`);
+    if (error instanceof Error && error.message.startsWith("not a SARIF log")) throw new ActionError(error.message);
+    throw error;
+  }
+  workflow.log(`imported ${sarifFiles.length} SARIF file(s): ${head.findings.length} finding(s)`);
+
+  const payload = readPayload(host.env.GITHUB_EVENT_PATH);
+  const visibility = visibilityOf(payload);
+  const privacy = resolvePrivacy(visibility, inputs.comment, inputs.publishMap);
+  const pr = pullRequestOf(eventName, payload);
+  const repository = host.env.GITHUB_REPOSITORY ?? "";
+  const github: GitHub | null =
+    inputs.githubToken && REPOSITORY.test(repository)
+      ? { fetch: host.fetch, apiUrl: host.env.GITHUB_API_URL || "https://api.github.com", token: inputs.githubToken, repository }
+      : null;
+
+  // The base to compare against.
+  let base: BaseState = { compared: false, detail: "Not a pull request: the findings of this commit, with nothing to compare against." };
+  let baseDocument: unknown;
+  let baseLabel = "base";
+  if (inputs.base.from === "file") {
+    baseDocument = parseJson(readRegularFile(root, resolveInside(root, inputs.base.path, "base"), inputs.base.path), inputs.base.path);
+    base = { compared: true, detail: `Compared with the base document ${inputs.base.path}.` };
+  } else if (pr && inputs.base.from === "artifact") {
+    baseLabel = pr.baseRef;
+    const workflowFile = workflowFileOf(host.env.GITHUB_WORKFLOW_REF, repository);
+    const lookup = !github
+      ? { found: false as const, reason: "no github-token, or GITHUB_REPOSITORY is not set" }
+      : !workflowFile
+        ? { found: false as const, reason: "GITHUB_WORKFLOW_REF does not name a workflow file of this repository" }
+        : await findBaseDocument(github, workflowFile, pr.baseRef);
+    if (lookup.found) {
+      baseDocument = lookup.document;
+      base = { compared: true, detail: `Compared with ${pr.baseRef} as of its latest successful run with a base document (run ${lookup.runNumber ?? lookup.runId}).` };
+    } else {
+      workflow.warning(`no base document to compare with: ${lookup.reason}`);
+      base = { compared: false, detail: `No base document to compare with (${lookup.reason}), so this is the pull request's findings alone.` };
+    }
+  } else if (pr) {
+    base = { compared: false, detail: "Base comparison is off (base: none): the pull request's findings alone." };
+  }
+
+  let doc = head;
+  if (baseDocument !== undefined) {
+    try {
+      doc = diffDocuments(baseDocument, head, { baseLabel, headLabel: pr ? `#${pr.number}` : "head" });
+    } catch (error) {
+      if (!(error instanceof DocumentError)) throw error;
+      if (inputs.base.from === "file") throw new ActionError(`${inputs.base.path}: ${error.message}`);
+      workflow.warning("the base document is not a valid blast document; comparing nothing");
+      base = { compared: false, detail: "The base document is not a valid blast document, so this is the pull request's findings alone." };
+    }
+  }
+
+  const counts = countFindings(doc);
+  workflow.summary(renderSummary(doc, counts, base, privacy.details));
+
+  const outDir = join(host.env.RUNNER_TEMP || tmpdir(), OUTPUT_DIR);
+  rmSync(outDir, { recursive: true, force: true });
+  mkdirSync(outDir, { recursive: true });
+  const headFile = join(outDir, HEAD_FILE);
+  writeFileSync(headFile, `${JSON.stringify(head, null, 2)}\n`);
+  const documentFile = doc === head ? headFile : join(outDir, DIFF_FILE);
+  if (doc !== head) writeFileSync(documentFile, `${JSON.stringify(doc, null, 2)}\n`);
+  const mapFile = join(outDir, MAP_FILE);
+  writeFileSync(mapFile, renderHtml(doc));
+
+  // The base document is saved only from a push to the default branch: the one place a
+  // document is the merged state of the code. (A Cloud upload, when it comes, is gated the
+  // same way.)
+  const saveDocument = inputs.base.from === "artifact" && isDefaultBranchPush(eventName, payload);
+
+  workflow.setOutput("findings", String(counts.findings));
+  workflow.setOutput("new", String(counts.new));
+  workflow.setOutput("fixed", String(counts.fixed));
+  workflow.setOutput("unchanged", String(counts.unchanged));
+  workflow.setOutput("compared", String(counts.compared));
+  workflow.setOutput("comment", pr ? privacy.comment : "off");
+  workflow.setOutput("details", String(privacy.details));
+  workflow.setOutput("document-path", documentFile);
+  workflow.setOutput("map-path", mapFile);
+  workflow.setOutput("publish-map", String(privacy.publishMap));
+  workflow.setOutput("save-document", String(saveDocument));
+  workflow.setOutput("head-document-path", headFile);
+  workflow.setOutput("document-retention-days", privacy.documentRetentionDays === null ? "" : String(privacy.documentRetentionDays));
+  workflow.log(
+    counts.compared
+      ? `${counts.findings} finding(s): ${counts.new} new, ${counts.fixed} fixed, ${counts.unchanged} unchanged`
+      : `${counts.findings} finding(s), not compared with a base`,
+  );
+  if (saveDocument && privacy.documentRetentionDays !== null) {
+    workflow.notice(
+      `the ${DOCUMENT_ARTIFACT} artifact is kept ${privacy.documentRetentionDays} days: on a public repository any signed-in GitHub user can download it. Set base: none to stop saving it.`,
+    );
+  }
+
+  if (pr && privacy.comment !== "off") {
+    const marker = stickyMarker(toPosix(relative(root, archPath)));
+    await postComment(workflow, github, pr.number, renderComment(doc, counts, base, privacy.comment, privacy.details, marker), marker);
+  }
+
+  const verdict = evaluateFailOn(counts, inputs.failOn);
+  if (inputs.failOn !== "none" && !verdict.evaluated) {
+    workflow.warning(`fail-on ${inputs.failOn} was not evaluated: there was no base document to compare with`);
+  }
+  if (verdict.failed) {
+    workflow.error(`fail-on ${inputs.failOn}: this change introduces ${verdict.count} finding(s) at or above that severity`);
+    return 1;
+  }
+  return 0;
+}
+
+async function postComment(workflow: Workflow, github: GitHub | null, issueNumber: number, body: string, marker: string): Promise<void> {
+  if (!github) {
+    workflow.warning("the pull-request comment was skipped: no github-token, or GITHUB_REPOSITORY is not set");
+    return;
+  }
+  try {
+    const result = await upsertStickyComment(github, issueNumber, body, marker);
+    workflow.log(`${result.action} the pull-request comment`);
+  } catch (error) {
+    // A comment is a courtesy: a fork's read-only token or a missing scope must not hide the result.
+    const hint =
+      error instanceof GitHubApiError && (error.status === 403 || error.status === 404)
+        ? " (the job needs pull-requests: write, and a fork's pull request has a read-only token)"
+        : "";
+    workflow.warning(`the pull-request comment could not be posted: ${(error as Error).message}${hint}`);
+  }
+}

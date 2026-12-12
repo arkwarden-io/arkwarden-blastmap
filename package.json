@@ -5,15 +5,18 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "action"
   ],
   "scripts": {
     "build:packages": "npm run build -w @arkwarden/blastmap-engine -w @arkwarden/blastmap",
+    "build:action": "npm run build -w @arkwarden/blastmap-action",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "typecheck:engine": "tsc -p packages/engine --noEmit",
     "typecheck:viewer": "tsc -p packages/viewer --noEmit",
     "typecheck:cli": "tsc -p packages/cli --noEmit",
-    "typecheck:all": "npm run typecheck && npm run typecheck:engine && npm run typecheck:viewer && npm run typecheck:cli",
+    "typecheck:action": "tsc -p action --noEmit",
+    "typecheck:all": "npm run typecheck && npm run typecheck:engine && npm run typecheck:viewer && npm run typecheck:cli && npm run typecheck:action",
     "lint": "biome check .",
     "lint:ci": "biome ci .",
     "lint:ox": "oxlint",
@@ -25,7 +28,7 @@
     "schemas:check": "node scripts/gen-schemas.ts --check",
     "viewer:gen": "node scripts/gen-viewer.ts",
     "viewer:check": "node scripts/gen-viewer.ts --check",
-    "check:imports": "depcruise packages/engine/src packages/viewer/src packages/cli/src --output-type err-long",
+    "check:imports": "depcruise packages/engine/src packages/viewer/src packages/cli/src action/src --output-type err-long",
     "knip": "knip",
     "example:import": "node packages/cli/src/main.ts import examples/checkout-platform.arch.json examples/checkout-platform/sarif/semgrep.sarif examples/checkout-platform/sarif/trivy.sarif examples/checkout-platform/sarif/checkov.sarif",
     "example:import-base": "node packages/cli/src/main.ts import examples/checkout-platform.arch.json examples/checkout-platform/sarif-base/semgrep.sarif examples/checkout-platform/sarif-base/trivy.sarif examples/checkout-platform/sarif-base/checkov.sarif -o examples/checkout-platform.base.blast.json",

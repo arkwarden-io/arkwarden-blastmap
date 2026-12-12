@@ -1,0 +1,79 @@
+// Copyright 2026 Gabriel Ignat
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { isAbsolute, relative, resolve } from "node:path";
+
+import type { CommentInput, PublishMapInput } from "./privacy.ts";
+import { ActionError } from "./workflow.ts";
+
+export type FailOn = "none" | "new-critical" | "new-high";
+
+/**
+ * Where the base document comes from: the latest successful run of this workflow on the
+ * pull request's base branch (`artifact`), nowhere (`none`), or a blast document an earlier
+ * step wrote into the workspace (a path).
+ */
+type BaseInput = { from: "artifact" } | { from: "none" } | { from: "file"; path: string };
+
+export type Inputs = {
+  architecture: string;
+  /** Globs over workspace-relative paths, one per line. */
+  sarif: string[];
+  source: string | undefined;
+  base: BaseInput;
+  comment: CommentInput;
+  publishMap: PublishMapInput;
+  githubToken: string | undefined;
+  failOn: FailOn;
+};
+
+/**
+ * action.yml hands each input to the bundle as `INPUT_<NAME>`, upper-cased with hyphens
+ * turned into underscores (a composite action's steps get no `INPUT_*` of their own).
+ */
+function input(env: Readonly<Record<string, string | undefined>>, name: string): string | undefined {
+  const value = env[`INPUT_${name.replaceAll(/[ -]/g, "_").toUpperCase()}`]?.trim();
+  return value ? value : undefined;
+}
+
+function oneOf<T extends string>(name: string, value: string, allowed: readonly T[]): T {
+  if (!(allowed as readonly string[]).includes(value)) {
+    throw new ActionError(`input ${name} must be ${allowed.map((a) => `"${a}"`).join(", ")} (got "${value}")`);
+  }
+  return value as T;
+}
+
+export function readInputs(env: Readonly<Record<string, string | undefined>>): Inputs {
+  const architecture = input(env, "architecture");
+  if (!architecture) throw new ActionError("input architecture is required: the path to the architecture file");
+  const sarif = (input(env, "sarif") ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  if (sarif.length === 0) throw new ActionError("input sarif is required: one or more globs of SARIF files, one per line");
+  const baseText = input(env, "base") ?? "artifact";
+  const base: BaseInput = baseText === "artifact" || baseText === "none" ? { from: baseText } : { from: "file", path: baseText };
+  return {
+    architecture,
+    sarif,
+    source: input(env, "source"),
+    base,
+    comment: oneOf("comment", input(env, "comment") ?? "auto", ["auto", "full", "summary", "off"] as const),
+    publishMap: oneOf("publish-map", input(env, "publish-map") ?? "auto", ["auto", "true", "false"] as const),
+    githubToken: input(env, "github-token"),
+    failOn: oneOf("fail-on", input(env, "fail-on") ?? "none", ["none", "new-critical", "new-high"] as const),
+  };
+}
+
+/**
+ * Resolve a path the workflow gave us against the workspace, refusing one that leaves it:
+ * the Action reads only inside the checked-out repository.
+ */
+export function resolveInside(root: string, path: string, what: string): string {
+  const target = resolve(root, path);
+  const rel = relative(root, target);
+  if (rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || isAbsolute(rel)) {
+    throw new ActionError(`${what} "${path}" is outside the workspace`);
+  }
+  return target;
+}

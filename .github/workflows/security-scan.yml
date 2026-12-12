@@ -18,8 +18,8 @@ name: Security scan
 # examples/checkout-platform/ is a DELIBERATELY vulnerable app, committed with the real
 # scanner output it produces (sarif/, sarif-base/), and rules/blastmap.yml holds the custom
 # Semgrep rules that find those vulnerabilities. Scanning either would fail every run on
-# purpose-built findings, so neither is in scope: Semgrep scans only the packages' source
-# and scripts/, and every Trivy pass skips examples/ and rules/.
+# purpose-built findings, so neither is in scope: Semgrep scans only the packages' and the
+# Action's source and scripts/, and every Trivy pass skips examples/ and rules/.
 #
 # ── GATING ──────────────────────────────────────────────────────────────────
 #
@@ -103,7 +103,7 @@ jobs:
         # (see SCOPE above).
         run: |
           set -euo pipefail
-          semgrep scan --config auto packages/engine/src packages/viewer/src packages/cli/src scripts \
+          semgrep scan --config auto packages/engine/src packages/viewer/src packages/cli/src action/src scripts \
             --baseline-commit "$BASE_SHA" \
             --error \
             --sarif --output semgrep.sarif
@@ -233,8 +233,8 @@ jobs:
           set -euo pipefail
           # Full SARIF first (every severity, never fails), then the gate on errors only,
           # so code scanning keeps the warnings while only errors fail the run.
-          semgrep scan --config auto packages/engine/src packages/viewer/src packages/cli/src scripts --sarif --output semgrep.sarif
-          semgrep scan --config auto packages/engine/src packages/viewer/src packages/cli/src scripts --severity ERROR --error --quiet
+          semgrep scan --config auto packages/engine/src packages/viewer/src packages/cli/src action/src scripts --sarif --output semgrep.sarif
+          semgrep scan --config auto packages/engine/src packages/viewer/src packages/cli/src action/src scripts --severity ERROR --error --quiet
       - name: Upload Semgrep SARIF
         if: always() && hashFiles('semgrep.sarif') != ''
         continue-on-error: true

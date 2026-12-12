@@ -1,0 +1,117 @@
+# Copyright 2026 Gabriel Ignat
+# SPDX-License-Identifier: AGPL-3.0-only
+
+name: Action self-test
+
+# Runs the Action from this checkout (`uses: ./action`) over the example: its architecture
+# file and the committed Semgrep, Trivy and Checkov SARIF. The first step takes every
+# default, so on this public repository it proves the privacy defaults (counts only, no
+# map), that the base-artifact lookup finds nothing for a workflow with no push runs and
+# says so, and that a comment the token may not post degrades to a warning. The second
+# compares with the committed base document and publishes the map; the third proves
+# fail-on fails the step. The Action runs from its committed bundle, so there is no
+# install here; ci.yml's `action-dist` job proves the bundle is what the source builds to.
+#
+# Only a change to the Action, the engine it bundles, the example or this file can move
+# the result, so only those run it.
+
+on:
+  pull_request:
+    paths:
+      - action/**
+      - packages/**
+      - examples/**
+      - .github/workflows/action-selftest.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  selftest:
+    name: The Action on the example
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # The base-artifact lookup. No pull-requests: write, on purpose: the comment must
+      # fail softly.
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Defaults
+        id: defaults
+        uses: ./action
+        with:
+          architecture: examples/checkout-platform.arch.json
+          sarif: examples/checkout-platform/sarif/*.sarif
+
+      - name: Expect counts only, no base and no map
+        env:
+          FINDINGS: ${{ steps.defaults.outputs.findings }}
+          COMPARED: ${{ steps.defaults.outputs.compared }}
+          COMMENT: ${{ steps.defaults.outputs.comment }}
+          DETAILS: ${{ steps.defaults.outputs.details }}
+          MAP_ID: ${{ steps.defaults.outputs.map-artifact-id }}
+          DOCUMENT: ${{ steps.defaults.outputs.document-path }}
+          MAP: ${{ steps.defaults.outputs.map-path }}
+        run: |
+          test "$FINDINGS" = "52"
+          test "$COMPARED" = "false"
+          test "$COMMENT" = "summary"
+          test "$DETAILS" = "false"
+          test -z "$MAP_ID"
+          test -f "$DOCUMENT"
+          test -f "$MAP"
+
+      - name: Compare with the base document and publish the map
+        id: compare
+        uses: ./action
+        with:
+          architecture: examples/checkout-platform.arch.json
+          sarif: |
+            examples/checkout-platform/sarif/semgrep.sarif
+            examples/checkout-platform/sarif/trivy.sarif
+            examples/checkout-platform/sarif/checkov.sarif
+          base: examples/checkout-platform.base.blast.json
+          comment: "off"
+          publish-map: "true"
+          # The example's change adds a high finding but no critical one.
+          fail-on: new-critical
+
+      - name: Expect the example's comparison and a map artifact
+        env:
+          NEW: ${{ steps.compare.outputs.new }}
+          FIXED: ${{ steps.compare.outputs.fixed }}
+          UNCHANGED: ${{ steps.compare.outputs.unchanged }}
+          COMPARED: ${{ steps.compare.outputs.compared }}
+          MAP_ID: ${{ steps.compare.outputs.map-artifact-id }}
+          DOCUMENT: ${{ steps.compare.outputs.document-path }}
+        run: |
+          test "$COMPARED" = "true"
+          test "$NEW" = "6"
+          test "$FIXED" = "1"
+          test "$UNCHANGED" = "46"
+          test -n "$MAP_ID"
+          grep -q '"compare"' "$DOCUMENT"
+
+      - name: A new high finding trips fail-on new-high
+        id: gate
+        continue-on-error: true
+        uses: ./action
+        with:
+          architecture: examples/checkout-platform.arch.json
+          sarif: examples/checkout-platform/sarif/*.sarif
+          base: examples/checkout-platform.base.blast.json
+          comment: "off"
+          fail-on: new-high
+
+      - name: Expect the gate to fail
+        env:
+          OUTCOME: ${{ steps.gate.outcome }}
+        run: test "$OUTCOME" = "failure"

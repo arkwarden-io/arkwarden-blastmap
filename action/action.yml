@@ -1,0 +1,139 @@
+# Copyright 2026 Gabriel Ignat
+# SPDX-License-Identifier: AGPL-3.0-only
+
+name: ArkWarden Blastmap
+description: Put a pull request's SARIF findings on an architecture map, compare them with the base branch, and report what the change introduces and fixes.
+author: arkwarden-io
+
+branding:
+  icon: map
+  color: orange
+
+# Permissions the job needs:
+#   contents: read        the checkout
+#   actions: read         base: artifact on a pull request (finding the base branch's run and downloading its artifact)
+#   pull-requests: write  the pull-request comment (a fork's pull request gets a read-only token; the comment is then skipped with a warning)
+#
+# On a PUBLIC repository anyone can read a pull-request comment and a run's job summary, and any
+# signed-in GitHub user can download its artifacts. The defaults therefore publish counts only
+# there: see the comment and publish-map inputs, and README.md, "GitHub Action".
+
+inputs:
+  architecture:
+    description: Path to the architecture file (blast.architecture/v1), relative to the workspace.
+    required: true
+  sarif:
+    description: >-
+      SARIF files the earlier steps of the job wrote, relative to the workspace: one path or glob per
+      line (`*`, `?` and `**`). The Action runs no scanner itself.
+    required: true
+  source:
+    description: >-
+      The scanned checkout, relative to the workspace, to find the Terraform or Kubernetes block a
+      result falls in. Defaults to the architecture file's own `source`.
+    required: false
+  base:
+    description: >-
+      Where the base document comes from. `artifact`: on a pull request, the blastmap-document artifact
+      of this workflow's latest successful push run on the base branch, and on a push to the default
+      branch, save that artifact. `none`: compare with nothing and save nothing. Anything else is the
+      path of a blast document an earlier step wrote into the workspace.
+    required: false
+    default: artifact
+  comment:
+    description: >-
+      The sticky pull-request comment. `full` lists the new and fixed findings with their files;
+      `summary` posts the counts only; `off` posts nothing. `auto` is `full` on a private or internal
+      repository and `summary` on a public one. On a public repository the job summary also carries
+      counts only, unless this is set to `full`.
+    required: false
+    default: auto
+  publish-map:
+    description: >-
+      Upload the standalone HTML map as the blastmap-map artifact. `auto` uploads it on a private or
+      internal repository only.
+    required: false
+    default: auto
+  fail-on:
+    description: >-
+      Fail the step when the comparison with the base introduces a finding at or above a severity:
+      `none`, `new-critical` or `new-high`. Not evaluated (a warning) when there is no base to compare with.
+    required: false
+    default: none
+  github-token:
+    description: Token for the GitHub API (the base artifact and the comment). The default job token needs the permissions listed above.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  findings:
+    description: Findings in the head, accepted risks left out.
+    value: ${{ steps.blastmap.outputs.findings }}
+  new:
+    description: Findings the change introduces (0 when there was no base to compare with).
+    value: ${{ steps.blastmap.outputs.new }}
+  fixed:
+    description: Findings the change removes (0 when there was no base to compare with).
+    value: ${{ steps.blastmap.outputs.fixed }}
+  unchanged:
+    description: Findings both sides have.
+    value: ${{ steps.blastmap.outputs.unchanged }}
+  compared:
+    description: "true when a base document was found and compared with; otherwise false."
+    value: ${{ steps.blastmap.outputs.compared }}
+  comment:
+    description: "What the pull-request comment carried: full, summary or off (always off outside a pull request)."
+    value: ${{ steps.blastmap.outputs.comment }}
+  details:
+    description: "true when the job summary and comment may name findings; false when they carry counts only."
+    value: ${{ steps.blastmap.outputs.details }}
+  document-path:
+    description: Absolute path (under RUNNER_TEMP) of the blast document written, the comparison when there was a base.
+    value: ${{ steps.blastmap.outputs.document-path }}
+  map-path:
+    description: Absolute path (under RUNNER_TEMP) of the standalone HTML map of that document.
+    value: ${{ steps.blastmap.outputs.map-path }}
+  map-artifact-id:
+    description: The id of the blastmap-map artifact; empty when the map was not published.
+    value: ${{ steps.map.outputs.artifact-id }}
+
+runs:
+  using: composite
+  steps:
+    # The engine runs in-process from the committed bundle (no install, no network but the
+    # GitHub API). Inputs reach it through the environment, never through the script text.
+    - id: blastmap
+      shell: bash
+      env:
+        INPUT_ARCHITECTURE: ${{ inputs.architecture }}
+        INPUT_SARIF: ${{ inputs.sarif }}
+        INPUT_SOURCE: ${{ inputs.source }}
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_COMMENT: ${{ inputs.comment }}
+        INPUT_PUBLISH_MAP: ${{ inputs.publish-map }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: node "$GITHUB_ACTION_PATH/dist/index.mjs"
+
+    # Artifacts go through the official action rather than a hand-made client of the runner's
+    # artifact service. They run after a fail-on failure too, so the map of a failing change
+    # is still there; an earlier failure leaves their outputs empty and skips them.
+    - name: Save the blast document for later pull requests
+      if: ${{ !cancelled() && steps.blastmap.outputs.save-document == 'true' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: blastmap-document
+        path: ${{ steps.blastmap.outputs.head-document-path }}
+        retention-days: ${{ steps.blastmap.outputs.document-retention-days }}
+        if-no-files-found: error
+        overwrite: true
+
+    - name: Publish the HTML map
+      id: map
+      if: ${{ !cancelled() && steps.blastmap.outputs.publish-map == 'true' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: blastmap-map
+        path: ${{ steps.blastmap.outputs.map-path }}
+        if-no-files-found: error
+        overwrite: true

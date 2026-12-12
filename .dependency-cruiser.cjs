@@ -35,7 +35,7 @@ module.exports = {
         "so a binding can be read before it is initialised. Move the shared piece into a module " +
         "both sides import.",
       severity: "error",
-      from: { path: "^packages/(engine|viewer|cli)/src/" },
+      from: { path: "^(packages/(engine|viewer|cli)|action)/src/" },
       to: { circular: true },
     },
     {
@@ -89,6 +89,17 @@ module.exports = {
         "anything else would have to be bundled too. Take it from the engine or from node:.",
       severity: "error",
       from: { path: "^packages/cli/src/" },
+      to: { dependencyTypes: NPM },
+    },
+    {
+      name: "action-no-npm-imports",
+      comment:
+        "action/ imports an npm package. Its bundle has no runtime dependencies and the runner " +
+        "does not run `npm ci`: the engine (a workspace, which dependency-cruiser sees as a " +
+        "local path) is bundled in, and anything else would have to be bundled too. Use the " +
+        "engine's exports or node:, or add the package here deliberately.",
+      severity: "error",
+      from: { path: "^action/src/" },
       to: { dependencyTypes: NPM },
     },
   ],

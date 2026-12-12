@@ -1,0 +1,178 @@
+// Copyright 2026 Gabriel Ignat
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { type BlastDocument, type Finding, SEVERITIES, type Severity } from "@arkwarden/blastmap-engine/format";
+import { compareText } from "@arkwarden/blastmap-engine/text";
+
+import type { FailOn } from "./inputs.ts";
+
+/**
+ * The job summary and the pull-request comment, from a blast document (a comparison when
+ * there was a base, the head alone when there was not).
+ *
+ * Every string from a document (titles, rules, paths, component labels) is written by a
+ * scanner reading the pull request's code, or by the pull request itself, so it reaches the
+ * markdown through `md`: no table breaks, no links or images, no HTML and no @-mentions.
+ * Accepted risks are left out of every count and list, as the map hides them by default.
+ */
+
+/** How the base was found, or why there was none; `detail` is plain text and gets escaped here. */
+export type BaseState = { compared: boolean; detail: string };
+
+type BySeverity = Record<Severity, number>;
+
+export type Counts = {
+  compared: boolean;
+  /** Findings the head has (new and unchanged when compared), by severity. */
+  open: BySeverity;
+  newBySeverity: BySeverity;
+  fixedBySeverity: BySeverity;
+  findings: number;
+  new: number;
+  fixed: number;
+  unchanged: number;
+  accepted: number;
+};
+
+const zero = (): BySeverity => Object.fromEntries(SEVERITIES.map((s) => [s, 0])) as BySeverity;
+const sum = (by: BySeverity) => SEVERITIES.reduce((n, s) => n + by[s], 0);
+
+export function countFindings(doc: BlastDocument): Counts {
+  const counts: Counts = {
+    compared: doc.compare !== undefined,
+    open: zero(),
+    newBySeverity: zero(),
+    fixedBySeverity: zero(),
+    findings: 0,
+    new: 0,
+    fixed: 0,
+    unchanged: 0,
+    accepted: 0,
+  };
+  for (const f of doc.findings) {
+    if (f.accepted !== undefined) {
+      counts.accepted++;
+      continue;
+    }
+    if (f.change === "fixed") {
+      counts.fixedBySeverity[f.severity]++;
+      continue;
+    }
+    counts.open[f.severity]++;
+    if (f.change === "new") counts.newBySeverity[f.severity]++;
+    if (f.change === "unchanged") counts.unchanged++;
+  }
+  counts.findings = sum(counts.open);
+  counts.new = sum(counts.newBySeverity);
+  counts.fixed = sum(counts.fixedBySeverity);
+  return counts;
+}
+
+const THRESHOLD: Record<Exclude<FailOn, "none">, readonly Severity[]> = {
+  "new-critical": ["critical"],
+  "new-high": ["critical", "high"],
+};
+
+/**
+ * What `fail-on` decides. Without a comparison nothing is new, so it is not evaluated
+ * (`evaluated: false`) rather than failing every finding of a first run.
+ */
+export function evaluateFailOn(counts: Counts, failOn: FailOn): { evaluated: boolean; count: number; failed: boolean } {
+  if (failOn === "none" || !counts.compared) return { evaluated: false, count: 0, failed: false };
+  const count = THRESHOLD[failOn].reduce((n, s) => n + counts.newBySeverity[s], 0);
+  return { evaluated: true, count, failed: count > 0 };
+}
+
+const ENTITY = new Set(["&", "<", ">", '"', "'", "|", "@"]);
+const PUNCTUATION = new Set(["\\", "`", "*", "_", "{", "}", "[", "]", "(", ")", "#", "+", "-", ".", "!", "~", ":", "="]);
+
+/**
+ * Untrusted text as inert markdown for one table cell or line: whitespace runs (newlines
+ * included) become one space, the text is cut to `max` characters, characters that open
+ * HTML, a mention or a table cell become entities, and markdown punctuation is
+ * backslash-escaped. One pass, so an escape is never escaped again.
+ */
+export function md(text: string, max = 160): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  const chars = [...flat];
+  const cut = chars.length > max ? [...chars.slice(0, max - 1), "…"] : chars;
+  return cut.map((ch) => (ENTITY.has(ch) ? `&#${ch.codePointAt(0)};` : PUNCTUATION.has(ch) ? `\\${ch}` : ch)).join("");
+}
+
+const RANK = Object.fromEntries(SEVERITIES.map((s, i) => [s, i])) as Record<Severity, number>;
+
+function worstFirst(findings: readonly Finding[]): Finding[] {
+  return [...findings].sort((a, b) => RANK[a.severity] - RANK[b.severity] || compareText(a.title, b.title) || compareText(a.id, b.id));
+}
+
+function where(f: Finding): string {
+  if (f.location) return md(f.location.line === undefined ? f.location.file : `${f.location.file}:${f.location.line}`);
+  return f.resource ? md(f.resource) : "";
+}
+
+function findingTable(doc: BlastDocument, findings: readonly Finding[], limit: number): string[] {
+  const labels = new Map(doc.architecture.components.map((c) => [c.id, c.label || c.id]));
+  const shown = worstFirst(findings).slice(0, limit);
+  const lines = ["| Severity | Finding | Rule | Where | Component |", "| --- | --- | --- | --- | --- |"];
+  for (const f of shown) {
+    const rule = f.rule ? `${md(f.rule, 80)} (${md(f.tool, 40)})` : md(f.tool, 40);
+    const component = f.component ? md(labels.get(f.component) ?? f.component, 80) : "not on the map";
+    lines.push(`| ${f.severity} | ${md(f.title)} | ${rule} | ${where(f)} | ${component} |`);
+  }
+  if (findings.length > shown.length) lines.push("", `…and ${findings.length - shown.length} more.`);
+  return lines;
+}
+
+const listed = (doc: BlastDocument, change: "new" | "fixed" | "open") =>
+  doc.findings.filter((f) => f.accepted === undefined && (change === "open" ? f.change !== "fixed" : f.change === change));
+
+const WITHHELD =
+  "_Finding details are withheld: this repository is public, and anyone can read a public run's job summary. " +
+  "Set the Action's `comment` input to `full` to publish them._";
+
+/** The job summary. With `details` false it carries counts only. */
+export function renderSummary(doc: BlastDocument, counts: Counts, base: BaseState, details: boolean): string {
+  const out = ["## ArkWarden Blastmap", "", md(base.detail, 400), ""];
+  out.push(counts.compared ? "| Severity | Findings | New | Fixed |" : "| Severity | Findings |");
+  out.push(counts.compared ? "| --- | ---: | ---: | ---: |" : "| --- | ---: |");
+  for (const s of SEVERITIES) {
+    out.push(counts.compared ? `| ${s} | ${counts.open[s]} | ${counts.newBySeverity[s]} | ${counts.fixedBySeverity[s]} |` : `| ${s} | ${counts.open[s]} |`);
+  }
+  out.push(counts.compared ? `| **total** | ${counts.findings} | ${counts.new} | ${counts.fixed} |` : `| **total** | ${counts.findings} |`);
+  if (counts.accepted > 0) out.push("", `${counts.accepted} accepted risk(s) are not counted.`);
+  out.push("");
+  if (!details) {
+    out.push(WITHHELD);
+  } else if (counts.compared) {
+    const added = listed(doc, "new");
+    out.push("### New findings", "", ...(added.length ? findingTable(doc, added, 10) : ["None."]));
+    const fixed = listed(doc, "fixed");
+    if (fixed.length) out.push("", "### Fixed findings", "", ...findingTable(doc, fixed, 10));
+  } else {
+    const open = listed(doc, "open");
+    out.push("### Top findings", "", ...(open.length ? findingTable(doc, open, 10) : ["None."]));
+  }
+  return out.join("\n");
+}
+
+/** The pull-request comment: `marker` first, then the findings (`full`) or counts only (`summary`). */
+export function renderComment(doc: BlastDocument, counts: Counts, base: BaseState, mode: "full" | "summary", details: boolean, marker: string): string {
+  const tally = counts.compared ? `${counts.new} new, ${counts.fixed} fixed` : `${counts.findings} finding(s), with no base to compare against`;
+  if (mode === "summary") {
+    const pointer = details
+      ? "details are in the job summary for people with access."
+      : "details are withheld because this repository is public (see the Action's `comment` input).";
+    return `${marker}\n**ArkWarden Blastmap ran:** ${tally}. Finding ${pointer}\n`;
+  }
+  const out = [marker, "## ArkWarden Blastmap", "", md(base.detail, 400), "", `**${tally}.**`, ""];
+  if (counts.compared) {
+    const added = listed(doc, "new");
+    out.push("### New findings", "", ...(added.length ? findingTable(doc, added, 20) : ["None."]));
+    const fixed = listed(doc, "fixed");
+    if (fixed.length) out.push("", "### Fixed findings", "", ...findingTable(doc, fixed, 20));
+  } else {
+    const open = listed(doc, "open");
+    out.push("### Top findings", "", ...(open.length ? findingTable(doc, open, 20) : ["None."]));
+  }
+  return `${out.join("\n")}\n`;
+}

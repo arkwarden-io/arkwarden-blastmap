@@ -1,0 +1,17 @@
+{
+  "name": "@arkwarden/blastmap-action",
+  "version": "0.1.0",
+  "description": "A GitHub Action that imports SARIF onto an architecture, compares a pull request with its base branch and reports what it introduces. One committed bundle, no runtime dependencies.",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@arkwarden/blastmap-engine": "*"
+  }
+}

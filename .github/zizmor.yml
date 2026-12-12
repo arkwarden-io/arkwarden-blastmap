@@ -25,3 +25,10 @@ rules:
   unpinned-tools:
     ignore:
       - security-scan.yml
+
+  # action-selftest.yml runs this pull request's own copy of the Action with
+  # `uses: ./action`, which is the point of the test: it must exercise the code
+  # under review, not a published ref. Scoped to that one workflow.
+  self-repository:
+    ignore:
+      - action-selftest.yml

@@ -14,5 +14,5 @@
     "oxc/no-map-spread": "off",
     "eslint/no-await-in-loop": "off"
   },
-  "ignorePatterns": ["node_modules", "packages/*/dist", "packages/engine/src/viewer-assets.ts"]
+  "ignorePatterns": ["node_modules", "packages/*/dist", "action/dist", "packages/engine/src/viewer-assets.ts"]
 }

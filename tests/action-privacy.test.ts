@@ -1,0 +1,89 @@
+// Copyright 2026 Gabriel Ignat
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { isDefaultBranchPush, pullRequestOf, visibilityOf } from "../action/src/event.ts";
+import { readInputs } from "../action/src/inputs.ts";
+import { PUBLIC_DOCUMENT_RETENTION_DAYS, resolvePrivacy } from "../action/src/privacy.ts";
+
+describe("the Action's privacy defaults", () => {
+  it("publishes counts only on a public repository", () => {
+    assert.deepEqual(resolvePrivacy("public", "auto", "auto"), {
+      comment: "summary",
+      details: false,
+      publishMap: false,
+      documentRetentionDays: PUBLIC_DOCUMENT_RETENTION_DAYS,
+    });
+  });
+
+  it("publishes everything on a private or internal repository", () => {
+    for (const visibility of ["private", "internal"] as const) {
+      assert.deepEqual(resolvePrivacy(visibility, "auto", "auto"), { comment: "full", details: true, publishMap: true, documentRetentionDays: null });
+    }
+  });
+
+  it("names findings on a public repository only when comment: full is explicit", () => {
+    assert.equal(resolvePrivacy("public", "full", "auto").details, true);
+    assert.equal(resolvePrivacy("public", "full", "auto").comment, "full");
+    assert.equal(resolvePrivacy("public", "summary", "auto").details, false);
+    assert.equal(resolvePrivacy("public", "off", "auto").details, false);
+    // A private repository keeps its detailed job summary whatever the comment says.
+    assert.equal(resolvePrivacy("private", "off", "auto").details, true);
+  });
+
+  it("follows an explicit publish-map either way", () => {
+    assert.equal(resolvePrivacy("public", "auto", "true").publishMap, true);
+    assert.equal(resolvePrivacy("private", "auto", "false").publishMap, false);
+  });
+
+  it("reads visibility from the payload and treats an unknown one as public", () => {
+    assert.equal(visibilityOf({ repository: { visibility: "internal" } }), "internal");
+    assert.equal(visibilityOf({ repository: { private: true } }), "private");
+    assert.equal(visibilityOf({ repository: { private: false } }), "public");
+    assert.equal(visibilityOf({ repository: { visibility: "secret" } }), "public");
+    assert.equal(visibilityOf({}), "public");
+    assert.equal(visibilityOf(null), "public");
+  });
+});
+
+describe("the Action's event", () => {
+  it("saves the base document only from a push to the default branch", () => {
+    const payload = (ref: string) => ({ ref, repository: { default_branch: "main" } });
+    assert.equal(isDefaultBranchPush("push", payload("refs/heads/main")), true);
+    assert.equal(isDefaultBranchPush("push", payload("refs/tags/main")), false);
+    assert.equal(isDefaultBranchPush("push", payload("refs/heads/feature")), false);
+    assert.equal(isDefaultBranchPush("pull_request", payload("refs/heads/main")), false);
+    assert.equal(isDefaultBranchPush("push", { ref: "refs/heads/main" }), false);
+  });
+
+  it("reads the pull request's number and base branch", () => {
+    const payload = { pull_request: { number: 7, base: { ref: "main" } } };
+    assert.deepEqual(pullRequestOf("pull_request", payload), { number: 7, baseRef: "main" });
+    assert.equal(pullRequestOf("push", payload), null);
+    assert.equal(pullRequestOf("pull_request", { pull_request: { number: "7", base: { ref: "main" } } }), null);
+  });
+});
+
+describe("the Action's inputs", () => {
+  const env = (extra: Record<string, string>) => ({ INPUT_ARCHITECTURE: "arch.json", INPUT_SARIF: "a.sarif\n\n  out/*.sarif \n", ...extra });
+
+  it("splits the sarif globs by line and defaults the rest", () => {
+    const inputs = readInputs(env({}));
+    assert.deepEqual(inputs.sarif, ["a.sarif", "out/*.sarif"]);
+    assert.deepEqual(inputs.base, { from: "artifact" });
+    assert.equal(inputs.comment, "auto");
+    assert.equal(inputs.publishMap, "auto");
+    assert.equal(inputs.failOn, "none");
+  });
+
+  it("takes a base path, and refuses values it does not know", () => {
+    assert.deepEqual(readInputs(env({ INPUT_BASE: "base.blast.json" })).base, { from: "file", path: "base.blast.json" });
+    assert.deepEqual(readInputs(env({ INPUT_BASE: "none" })).base, { from: "none" });
+    assert.throws(() => readInputs(env({ INPUT_COMMENT: "yes" })), /input comment must be/);
+    assert.throws(() => readInputs(env({ INPUT_FAIL_ON: "new-medium" })), /input fail-on must be/);
+    assert.throws(() => readInputs(env({ INPUT_PUBLISH_MAP: "maybe" })), /input publish-map must be/);
+    assert.throws(() => readInputs({ INPUT_ARCHITECTURE: "arch.json" }), /input sarif is required/);
+  });
+});

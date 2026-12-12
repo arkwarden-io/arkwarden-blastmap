@@ -1,0 +1,61 @@
+// Copyright 2026 Gabriel Ignat
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { readFileSync } from "node:fs";
+
+import type { Visibility } from "./privacy.ts";
+
+/**
+ * What the Action reads from the event payload the runner wrote (`GITHUB_EVENT_PATH`).
+ * A payload that cannot be read says nothing, and every answer then falls to the safe side:
+ * the repository is public, the run is no pull request and the push is not to the default
+ * branch.
+ */
+
+type Payload = {
+  ref?: unknown;
+  repository?: { visibility?: unknown; private?: unknown; default_branch?: unknown } | null;
+  pull_request?: { number?: unknown; base?: { ref?: unknown } | null } | null;
+};
+
+export function readPayload(path: string | undefined): Payload | null {
+  if (!path) return null;
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+    return typeof parsed === "object" && parsed !== null ? (parsed as Payload) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function visibilityOf(payload: Payload | null): Visibility {
+  const repository = payload?.repository;
+  const visibility = repository?.visibility;
+  if (visibility === "public" || visibility === "private" || visibility === "internal") return visibility;
+  if (repository?.private === true) return "private";
+  return "public";
+}
+
+/** The pull request a `pull_request` run belongs to. */
+export type PullRequest = { number: number; baseRef: string };
+
+export function pullRequestOf(eventName: string, payload: Payload | null): PullRequest | null {
+  if (eventName !== "pull_request") return null;
+  const pr = payload?.pull_request;
+  const baseRef = pr?.base?.ref;
+  if (typeof pr?.number !== "number" || typeof baseRef !== "string" || baseRef === "") return null;
+  return { number: pr.number, baseRef };
+}
+
+/**
+ * Whether a run is a push to the repository's default branch, the one place a base
+ * document is saved from. The branch name and the pushed ref both come from the payload,
+ * so a ref named like the default branch under another prefix (`refs/tags/main`) is not
+ * mistaken for it.
+ */
+export function isDefaultBranchPush(eventName: string, payload: Payload | null): boolean {
+  if (eventName !== "push") return false;
+  const ref = payload?.ref;
+  const defaultBranch = payload?.repository?.default_branch;
+  return typeof ref === "string" && typeof defaultBranch === "string" && defaultBranch !== "" && ref === `refs/heads/${defaultBranch}`;
+}

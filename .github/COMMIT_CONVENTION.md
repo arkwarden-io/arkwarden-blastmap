@@ -145,7 +145,7 @@ nothing is published from it yet. Pick the type accurately anyway: it is what ma
 `git log` and `git blame` readable, and it is the only signal of intent a
 reviewer gets before opening the diff.
 
-**Scopes in use:** `ci`, `cli`, `deps`, `docs`, `engine`, `schemas`, `security`,
+**Scopes in use:** `action`, `ci`, `cli`, `deps`, `docs`, `engine`, `schemas`, `security`,
 `viewer`
 
 **Call these out in the body when the diff touches them:**

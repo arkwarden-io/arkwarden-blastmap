@@ -4,6 +4,8 @@
   "files": {
     "includes": [
       "packages/**/*.{ts,mts,mjs,js}",
+      "action/**/*.{ts,mts,mjs,js}",
+      "!action/dist",
       "!packages/engine/src/viewer-assets.ts",
       "scripts/**/*.{ts,mts,mjs,js}",
       "tests/**/*.{ts,mts,mjs,js}",

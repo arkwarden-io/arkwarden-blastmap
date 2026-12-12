@@ -42,6 +42,101 @@ gh attestation verify arkwarden-blastmap.mjs -R arkwarden-io/arkwarden-blastmap
 node arkwarden-blastmap.mjs --version
 ```
 
+## GitHub Action
+
+`action/` is a GitHub Action over the same engine. Your earlier steps run the
+scanners and write SARIF; the Action imports it onto your architecture file,
+compares a pull request with its base branch, writes the job summary and keeps
+one comment on the pull request up to date.
+
+```yaml
+name: Blastmap
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+jobs:
+  blastmap:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read         # find and download the base branch's blast document
+      pull-requests: write  # the sticky comment
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Any scanner that writes SARIF. Let them exit 0 on findings: the Action decides.
+      - name: Semgrep
+        run: mkdir -p sarif && pipx run semgrep==1.186.0 scan --config auto --sarif --output sarif/semgrep.sarif
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.76.2
+      - name: Trivy
+        run: trivy fs --scanners vuln,misconfig --format sarif --output sarif/trivy.sarif .
+      - name: Checkov
+        run: pipx run checkov -d infra --soft-fail -o sarif --output-file-path sarif/
+
+      - uses: arkwarden-io/arkwarden-blastmap/action@<commit-sha> # pin a full SHA
+        with:
+          architecture: blastmap.arch.json
+          sarif: sarif/*.sarif
+          fail-on: new-high
+```
+
+On a push to the default branch the Action saves the blast document as the
+`blastmap-document` artifact. On a pull request it looks up the most recent
+successful push run of the **same workflow file** on the pull request's base
+branch, downloads that artifact and compares the pull request against it. When
+there is none (the first run, an expired artifact, a missing `actions: read`) the
+summary says why and shows the pull request's findings alone; `fail-on` is then
+not evaluated. `base: <path>` compares with a blast document an earlier step
+wrote instead, and `base: none` turns both the lookup and the saving off.
+
+| Input | Default | What it does |
+| --- | --- | --- |
+| `architecture` | (required) | The architecture file, relative to the workspace. |
+| `sarif` | (required) | SARIF files, one path or glob (`*`, `?`, `**`) per line. Symlinks are never followed. |
+| `source` | the file's `source` | The scanned checkout, to find the Terraform or Kubernetes block a result falls in. |
+| `base` | `artifact` | `artifact`, `none`, or the path of a base blast document. |
+| `comment` | `auto` | `full`, `summary`, `off`; `auto` is `full` on private and internal repositories, `summary` on public ones. |
+| `publish-map` | `auto` | `true`, `false`; `auto` uploads the HTML map as the `blastmap-map` artifact on private and internal repositories only. |
+| `fail-on` | `none` | `new-critical` or `new-high` fails the step when the pull request introduces such a finding. |
+| `github-token` | `github.token` | Token for the artifact lookup and the comment. |
+
+Outputs: `findings`, `new`, `fixed`, `unchanged` (accepted risks are not
+counted), `compared`, `comment` and `details` (what was published),
+`document-path` and `map-path` (files under `RUNNER_TEMP`), and
+`map-artifact-id`.
+
+### Public repositories
+
+On a public repository anyone can read a pull-request comment and a run's job
+summary, and **any signed-in GitHub user can download a run's artifacts**. A
+finding's title, rule, file and component tell an attacker where to look, so by
+default the Action publishes counts only there:
+
+- the comment says how many findings are new and fixed, and nothing else;
+- the job summary carries the counts table only, unless you set `comment: full`;
+- the HTML map is not uploaded, unless you set `publish-map: true`;
+- the `blastmap-document` artifact, which holds every finding, is still saved
+  from pushes to the default branch so pull requests have a base, but kept for
+  7 days instead of the repository's default. To stop saving it, set
+  `base: none` (pull requests are then not compared), or keep the whole
+  workflow in a private repository.
+
+A pull request from a fork gets a read-only token, so its comment is skipped
+with a warning and the job summary still has the result. The Action refuses to
+run under `pull_request_target`. It is a composite action: the engine runs from
+the committed bundle `action/dist/index.mjs` on the runner's `node` (22 or
+later; GitHub-hosted runners have it), and the artifacts are uploaded with
+`actions/upload-artifact`.
+
 ## In the viewer
 
 - Filter by severity, scanner and path evidence (proven, reachable or inferred).
@@ -74,6 +169,7 @@ GCP and Kubernetes, and lives in `packages/engine/src/rules.ts`.
 | `packages/engine` | `@arkwarden/blastmap-engine`: SARIF reading, binding, spreading, merging, diffing and the HTML renderer. Pure TypeScript: no Node built-ins, no DOM, and zod its only dependency. |
 | `packages/viewer` | The browser code and styles of the map, bundled into the engine by `npm run viewer:gen`. |
 | `packages/cli` | `@arkwarden/blastmap`: the `arkwarden-blastmap` command, bundled to one file by esbuild. |
+| `action/` | The GitHub Action (`action.yml`), its source and the committed bundle `dist/index.mjs`. |
 | `schemas/` | JSON Schemas for the blast document and the architecture file, generated from the engine's zod schemas (Apache-2.0). |
 | `examples/` | A small, deliberately vulnerable app, real scanner output for it, and the maps built from it. |
 

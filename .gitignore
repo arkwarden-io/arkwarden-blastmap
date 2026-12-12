@@ -1,5 +1,7 @@
 node_modules/
 dist/
+# The Action runs from its committed bundle.
+!/action/dist/
 coverage/
 *.log
 .DS_Store
