@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.2.0](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.1.2...v0.2.0) (2026-12-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* **engine:** version the formats as v2 with stable finding fingerprints ([#17](https://github.com/arkwarden-io/arkwarden-blastmap/issues/17))
+
+### Features
+
+* **engine:** version the formats as v2 with stable finding fingerprints ([#17](https://github.com/arkwarden-io/arkwarden-blastmap/issues/17)) ([9970a28](https://github.com/arkwarden-io/arkwarden-blastmap/commit/9970a28a7e40e09b74295d09fdf7edfa646f64cb77fae646cc5bde1592201232))
+* **viewer:** harden and polish the map viewer ([#18](https://github.com/arkwarden-io/arkwarden-blastmap/issues/18)) ([0514550](https://github.com/arkwarden-io/arkwarden-blastmap/commit/0514550dc962b4dcf0f71cdd02d230fcf5fb888495aedd5baeaf225786fed672))
+
+
+### Bug Fixes
+
+* **action:** fail the run when the SARIF search hits its file cap ([#21](https://github.com/arkwarden-io/arkwarden-blastmap/issues/21)) ([17c5b48](https://github.com/arkwarden-io/arkwarden-blastmap/commit/17c5b48356a5a7325460d51eaeae9a4552b2af134c6ee648f433a7f73eb66fb2))
+* harden glob matching, Terraform scanning and the Action's file and network handling ([#20](https://github.com/arkwarden-io/arkwarden-blastmap/issues/20)) ([adb1677](https://github.com/arkwarden-io/arkwarden-blastmap/commit/adb1677a75c8fac8b2e5885a2b073833b907216045cea5257789259b965650de))
+
 ## [0.1.2](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.1.1...v0.1.2) (2026-12-12)
 
 
