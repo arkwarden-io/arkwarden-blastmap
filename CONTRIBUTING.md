@@ -78,6 +78,10 @@ Every TypeScript and JavaScript file starts with:
 
 Put it below a shebang line, if there is one. Files that take no comment (JSON, Markdown, images, the lockfile) are covered by [REUSE.toml](REUSE.toml). `reuse lint` checks the whole repository; `pipx run reuse lint` runs it locally.
 
+## Security scans
+
+`.github/workflows/security-scan.yml` runs Semgrep and Trivy on every pull request and fails it only on what the branch adds: a Semgrep finding, a committed secret, or a HIGH/CRITICAL vulnerability with a fix available. A daily scan covers the whole tree. `examples/` and `rules/` are out of scope, since the example app is vulnerable on purpose. A test must not hold a secret-shaped value: generate keys at run time instead.
+
 ## Pinning GitHub Actions
 
 Pin every third-party action to a **full commit SHA** with a trailing version comment, never a moving tag:

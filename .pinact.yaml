@@ -1,2 +1,13 @@
 # pinact config for the SHA-pinning check in ci.yml (pinact-action, verify on).
 version: 3
+
+ignore_actions:
+  # The `aquasecurity` org turned on a GitHub IP allow list, so `--verify`'s API
+  # lookup of the tag behind the comment 403s from every hosted runner. Skipped
+  # ONLY for the one SHA reviewed by hand (v0.3.1), anchored so that any other
+  # ref, including a Dependabot bump to a new SHA, still fails the check.
+  # To bump: verify the new SHA by hand with
+  #   git ls-remote https://github.com/aquasecurity/setup-trivy refs/tags/<tag>
+  # and update both the `uses:` lines and this ref, since CI can no longer.
+  - name: aquasecurity/setup-trivy
+    ref: "^81e514348e19b6112ce2a7e3ecbafe19c1e1f567$"

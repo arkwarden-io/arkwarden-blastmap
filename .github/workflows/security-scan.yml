@@ -1,0 +1,288 @@
+# Copyright 2026 Gabriel Ignat
+# SPDX-License-Identifier: AGPL-3.0-only
+
+name: Security scan
+
+# ArkWarden Blastmap draws other projects' security findings, so its own CI is held to the
+# same bar: Semgrep SAST over the TypeScript source, plus Trivy for committed secrets and
+# known-vulnerable dependencies (it reads package-lock.json). The workflows themselves are
+# linted by zizmor in ci.yml.
+#
+# LICENSING: permissive OSS, INTERNAL CI only, never bundled into what we ship:
+#   • Trivy   — Apache-2.0
+#   • Semgrep CE engine — LGPL-2.1; internal use of its registry rules is permitted
+#     (the Semgrep Rules License only restricts shipping them in a competing product).
+#
+# ── SCOPE ───────────────────────────────────────────────────────────────────
+#
+# examples/checkout-platform/ is a DELIBERATELY vulnerable app, committed with the real
+# scanner output it produces (sarif/, sarif-base/), and rules/blastmap.yml holds the custom
+# Semgrep rules that find those vulnerabilities. Scanning either would fail every run on
+# purpose-built findings, so neither is in scope: Semgrep scans only the packages' source
+# and scripts/, and every Trivy pass skips examples/ and rules/.
+#
+# ── GATING ──────────────────────────────────────────────────────────────────
+#
+# An untriaged threshold gate ("fail on any HIGH/CRITICAL") red-walls every unrelated PR
+# on the day it is switched on, so it never gets switched on. The gates here are
+# DIFF-AWARE instead. Each asks "did this branch make it worse?", which needs no baseline
+# and no triage, and fails on the PR that can actually fix the thing:
+#
+#   • Semgrep  — `--baseline-commit` reports only findings introduced since the merge
+#                base. Native Semgrep feature, not a homegrown filter.
+#   • Secrets  — scanned over the files this PR TOUCHED. A secret is a per-file fact, so
+#                the narrowing loses nothing, and a newly committed credential fails
+#                immediately.
+#   • Dep CVEs — the base and head lockfiles are scanned and diffed
+#                (scripts/dep-cve-gate.ts, unit-tested in tests/).
+#
+# The pre-existing backlog is NOT hidden: the `inventory` job runs every scanner at full
+# scope on a daily schedule and publishes to the Security tab. Unlike the PR gates it is
+# not diff-aware: it fails the scheduled run on any ERROR-severity Semgrep finding and any
+# HIGH/CRITICAL Trivy finding, so a red scheduled run is the prompt to triage the backlog.
+# It does not run on main or on pull requests, so no PR is blocked by a finding it did not
+# add.
+#
+# The schedule matters independently: a CVE is published against a dependency we already
+# have without any commit here, so PR-triggered scans alone never see it.
+#
+# Public-repo safe: `pull_request` only (never `pull_request_target`), no secrets are
+# read, and every checkout drops its credentials.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # 07:35 UTC daily, offset from the top of the hour (Actions schedules queue hardest
+    # at :00).
+    - cron: "35 7 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Dependabot's github-actions ecosystem updates `uses:` refs but NOT `with:`/`env:`
+  # values, so nothing bumps these automatically; bump them by hand. Pinning the TOOL
+  # matters: a SHA-pinned setup-trivy still installs floating-latest without it, which is
+  # what made the March 2026 backdoored-trivy window exploitable. Each install is verified
+  # below.
+  TRIVY_VERSION: v0.76.2
+  SEMGREP_VERSION: 1.186.0
+
+jobs:
+  # ── PR gates ────────────────────────────────────────────────────────────────
+  sast-diff:
+    name: SAST — no new findings (Semgrep)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write # SARIF upload below
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # --baseline-commit walks history; a shallow clone cannot resolve the merge base
+          # and Semgrep then reports the whole file as introduced.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Semgrep
+        run: pipx install "semgrep==${SEMGREP_VERSION}"
+      - name: Semgrep (findings introduced by this branch only)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        # `--error` is the gate: exit non-zero when anything is reported. Scoped by
+        # --baseline-commit, so a finding this branch did not introduce cannot fail it.
+        # `--config auto` selects community rulesets; internal CI use of those rules is
+        # permitted by the Semgrep Rules License. examples/ and rules/ are out of scope
+        # (see SCOPE above).
+        run: |
+          set -euo pipefail
+          semgrep scan --config auto packages/engine/src packages/viewer/src packages/cli/src scripts \
+            --baseline-commit "$BASE_SHA" \
+            --error \
+            --sarif --output semgrep.sarif
+      - name: Upload Semgrep SARIF
+        if: always() && hashFiles('semgrep.sarif') != ''
+        continue-on-error: true # don't fail the job if GitHub code scanning (GHAS) is off
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+
+  secrets-diff:
+    name: No secrets in the changed files (Trivy)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+      - run: trivy --version | head -1 | grep -qF "${TRIVY_VERSION#v}"
+      - name: Trivy secret scan over this branch's changed files
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        # A committed credential is a per-file fact, so scanning only what the PR touched
+        # loses nothing and needs no baseline. This one gates HARD: unlike a CVE backlog,
+        # "we already had a secret in the tree" is not a state to grandfather, and if the
+        # diff is empty there is nothing to find, so the step exits clean rather than
+        # scanning the world. examples/ and rules/ are skipped (see SCOPE above).
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/changed
+          # -z + read -d '' so paths with spaces survive; ACMR skips deletions, which have
+          # no content left to scan.
+          git diff -z --name-only --diff-filter=ACMR "$BASE_SHA...HEAD" \
+            | while IFS= read -r -d '' f; do
+                case "$f" in examples/*|rules/*|node_modules/*|*.lock|package-lock.json) continue ;; esac
+                mkdir -p "/tmp/changed/$(dirname "$f")"
+                cp "$f" "/tmp/changed/$f"
+              done
+          if [ -z "$(find /tmp/changed -type f -print -quit)" ]; then
+            echo "no scannable files changed"
+            exit 0
+          fi
+          trivy fs /tmp/changed --scanners secret --exit-code 1 --format table
+
+  dep-cve-diff:
+    name: No new vulnerable dependencies (Trivy)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+      - run: trivy --version | head -1 | grep -qF "${TRIVY_VERSION#v}"
+      # Warm the DB once. Both scans then run --skip-db-update, so a mid-job refresh cannot
+      # make the two sides disagree about the database they were judged against, which
+      # would surface as a phantom "introduced" finding.
+      - run: trivy fs --download-db-only
+
+      # Only the root lockfile: examples/checkout-platform/api/package-lock.json is part
+      # of the deliberately vulnerable example (see SCOPE above).
+      - name: Scan the merge base's lockfile
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/dep-base
+          git show "${BASE_SHA}:package-lock.json" > /tmp/dep-base/package-lock.json
+          trivy fs /tmp/dep-base --scanners vuln --format json \
+            --skip-db-update --exit-code 0 --output /tmp/base.json
+      - name: Scan this branch's lockfile
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/dep-head
+          cp package-lock.json /tmp/dep-head/package-lock.json
+          trivy fs /tmp/dep-head --scanners vuln --format json \
+            --skip-db-update --exit-code 0 --output /tmp/head.json
+      # Fails only on a HIGH/CRITICAL this branch introduces AND for which an upstream fix
+      # exists. Unfixable introductions are reported without blocking: a gate you can only
+      # satisfy with an ignore entry is one people learn to route around. Unit-tested in
+      # tests/dep-cve-gate.test.ts.
+      - name: Gate on newly-introduced CVEs
+        run: node scripts/dep-cve-gate.ts --base /tmp/base.json --head /tmp/head.json
+
+  # ── Full-scope scan (daily + by hand): fails on ERROR / HIGH / CRITICAL ─────
+  inventory:
+    name: Full scan
+    # Not on every push to main: the backlog it reports changes by the day, not by the
+    # commit. The daily schedule keeps the Security tab current, and the PR gates above
+    # still see every change.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Semgrep
+        run: pipx install "semgrep==${SEMGREP_VERSION}"
+      - name: Semgrep (full)
+        # Fails the run on any ERROR-severity finding in scope, so a backlog item or a
+        # newly published rule cannot sit unread in the Security tab. The SARIF is still
+        # written and uploaded below (`if: always()`), so the findings are visible
+        # whichever way this goes.
+        run: |
+          set -euo pipefail
+          # Full SARIF first (every severity, never fails), then the gate on errors only,
+          # so code scanning keeps the warnings while only errors fail the run.
+          semgrep scan --config auto packages/engine/src packages/viewer/src packages/cli/src scripts --sarif --output semgrep.sarif
+          semgrep scan --config auto packages/engine/src packages/viewer/src packages/cli/src scripts --severity ERROR --error --quiet
+      - name: Upload Semgrep SARIF
+        if: always() && hashFiles('semgrep.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+
+      # The Trivy steps run even when Semgrep failed above, so one red scanner does not
+      # hide the other's findings.
+      - if: always()
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+      - if: always()
+        run: trivy --version | head -1 | grep -qF "${TRIVY_VERSION#v}"
+      - name: Trivy filesystem (secrets + vuln, full report)
+        if: always()
+        # The whole tree but examples/ and rules/ (see SCOPE above), every severity,
+        # including findings with no fix. The SARIF is the complete inventory, so this
+        # pass never fails the run; the gate is the next step. We scan the
+        # package-lock.json manifest, not the installed node_modules tree.
+        run: |
+          trivy fs . \
+            --scanners vuln,secret \
+            --skip-dirs '**/node_modules/**' \
+            --skip-dirs examples \
+            --skip-dirs rules \
+            --format sarif --output trivy.sarif \
+            --exit-code 0
+      - name: Trivy filesystem (fail on HIGH/CRITICAL)
+        if: always()
+        # Same scope, filtered to the severities that block. Reuses the database the
+        # report pass just downloaded, so both passes judge the same data.
+        run: |
+          trivy fs . \
+            --scanners vuln,secret \
+            --skip-dirs '**/node_modules/**' \
+            --skip-dirs examples \
+            --skip-dirs rules \
+            --skip-db-update \
+            --severity HIGH,CRITICAL \
+            --format table \
+            --exit-code 1
+      - name: Upload Trivy SARIF
+        if: always() && hashFiles('trivy.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy.sarif
+          category: trivy-fs

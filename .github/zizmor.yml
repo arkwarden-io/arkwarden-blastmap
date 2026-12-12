@@ -12,3 +12,16 @@ rules:
   dangerous-triggers:
     ignore:
       - cla.yml
+
+  # setup-trivy takes its version from `env.TRIVY_VERSION`, which zizmor cannot
+  # resolve statically: it reports the interpolation itself, at LOW confidence,
+  # as a possibly-unpinned tool. It is not: `TRIVY_VERSION` is a literal
+  # declared at the top of that same workflow, and every call site follows the
+  # install with `trivy --version | grep -qF "${TRIVY_VERSION#v}"`, so the tool
+  # is pinned by value AND verified at runtime, a stronger pin than the literal
+  # zizmor is asking for. Inlining the version at each call site would silence
+  # this by making several copies of the pin, which is the drift the single env
+  # var exists to prevent.
+  unpinned-tools:
+    ignore:
+      - security-scan.yml

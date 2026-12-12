@@ -20,6 +20,9 @@ CI (`.github/workflows/ci.yml`) runs the same set, plus:
 - The **Packages** job: `schemas:check`, `viewer:check`, `build:packages`, `test:packages`, a smoke run
   of the bundle, then `npm run example` and `git diff --exit-code -- examples/`.
 - `lint:lockfile`, `reuse lint`, pinact (SHA-pinned actions) and zizmor (workflow lint).
+- The diff-scoped gates in `security-scan.yml`: Semgrep, Trivy secrets and the dependency-CVE gate
+  (`scripts/dep-cve-gate.ts`), each failing only on what the branch adds, plus a daily full scan.
+  `examples/` and `rules/` are excluded: the example app is vulnerable on purpose.
 
 Never run Biome or any formatter with `--write` over the whole tree; format only the files you changed.
 
