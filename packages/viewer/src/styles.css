@@ -1,10 +1,14 @@
 /* Visual vocabulary follows Archify's DESIGN.md (dark "classic" preset):
    midnight canvas, ink-mask panels, one mono family, semantic tone colours. */
 :root {
+  color-scheme: dark;
   --canvas: #020617;
   --mask: #0f172a;
   --ink: #ffffff;
   --muted: #94a3b8;
+  /* Secondary text: still WCAG AA (4.5:1) on every surface it sits on (tests/viewer-theme.test.ts). */
+  --subtle: #8090a6;
+  /* Decoration only, never text: 2.4:1 on --mask. */
   --dim: #475569;
   --border: #1e293b;
   --lane-stroke: #334155;
@@ -83,7 +87,7 @@ button { font: inherit; color: inherit; }
 .chip[aria-pressed="true"] { color: var(--ink); border-color: var(--c, var(--frontend-stroke)); background: color-mix(in srgb, var(--c, var(--frontend-stroke)) 12%, transparent); }
 .chip .dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--c, var(--muted)); }
 .chip[aria-pressed="false"] .dot { background: transparent; box-shadow: inset 0 0 0 1px var(--c, var(--muted)); }
-.chip .n { color: var(--dim); }
+.chip .n { color: var(--subtle); }
 .ev-swatch { width: 1.3rem; height: 0; border-top: 2px solid var(--muted); }
 .ev-swatch.reachable { border-top-style: solid; }
 .ev-swatch.inferred { border-top-style: dotted; }
@@ -93,7 +97,7 @@ button { font: inherit; color: inherit; }
   width: 100%; border: 1px solid var(--border); background: var(--canvas); color: var(--ink);
   border-radius: var(--r-control); padding: 0.58rem 0.65rem; font: inherit;
 }
-.search::placeholder { color: var(--dim); }
+.search::placeholder { color: var(--subtle); }
 .search:focus { outline: none; border-color: var(--frontend-stroke); box-shadow: 0 0 0 2px color-mix(in srgb, var(--frontend-stroke) 25%, transparent); }
 
 .toggle { display: flex; align-items: center; gap: 0.6rem; cursor: pointer; color: var(--muted); user-select: none; }
@@ -112,23 +116,29 @@ button { font: inherit; color: inherit; }
 .row:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
 .row[aria-current="true"] { border-color: var(--c); background: color-mix(in srgb, var(--c) 9%, transparent); }
 .row .t { font-weight: 600; line-height: 1.4; }
-.row .m { color: var(--dim); font-size: 0.6875rem; overflow-wrap: anywhere; }
+.row .m { color: var(--subtle); font-size: 0.6875rem; overflow-wrap: anywhere; }
 .sev {
   display: inline-grid; place-items: center; width: 1.4rem; height: 1.4rem; border-radius: var(--r-precise);
   font-size: 0.625rem; font-weight: 700; color: var(--canvas); background: var(--c);
 }
-.empty { color: var(--dim); padding: 0.5rem 0; }
+.empty { color: var(--subtle); padding: 0.5rem 0; }
 .subhead { margin-top: 0.4rem; }
 
 /* Canvas */
 .stage { padding: 1rem; overflow: hidden; }
 .stage-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: 0 0.25rem 0.75rem; flex-wrap: wrap; }
 .receipt { color: var(--muted); }
+.zoom { display: inline-flex; align-items: center; gap: 0.35rem; }
+.zoom .btn { padding: 0.2rem 0.6rem; }
+.zoom-level { min-width: 3.2rem; text-align: center; color: var(--muted); }
 .receipt b { color: var(--ink); font-weight: 600; }
 .canvas-wrap { overflow-x: auto; border-radius: 0.6rem; background:
   radial-gradient(circle, color-mix(in srgb, var(--lane-stroke) 55%, transparent) 1px, transparent 1.2px) 0 0 / 22px 22px,
   var(--canvas); }
 svg.map { display: block; min-width: 1040px; width: 100%; height: auto; }
+svg.map.zoomed { cursor: grab; touch-action: none; }
+svg.map.panning { cursor: grabbing; }
+.map .empty-map { font-size: 12px; fill: var(--muted); }
 
 .map text { font-family: var(--mono); }
 .node rect.card { stroke-width: 1.25px; transition: opacity var(--t); }
@@ -136,6 +146,9 @@ svg.map { display: block; min-width: 1040px; width: 100%; height: auto; }
 .node .title { font-size: 12px; font-weight: 600; fill: var(--ink); }
 .node .sublabel { font-size: 10px; fill: var(--muted); }
 .node .kind { font-size: 8px; font-weight: 700; letter-spacing: 0.12em; fill: var(--muted); text-transform: uppercase; }
+.node { cursor: pointer; }
+.node:focus { outline: none; }
+.node:focus-visible rect.card { stroke: var(--ink) !important; stroke-width: 2px; }
 .map.has-sel .node.dim { opacity: 0.3; }
 .map.has-sel .edge.dim { opacity: 0.25; }
 .edge path { fill: none; stroke: var(--lane-stroke); stroke-width: 1.4px; }
@@ -182,20 +195,24 @@ svg.map { display: block; min-width: 1040px; width: 100%; height: auto; }
 .tagline { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .sevtag { font-size: 0.625rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; padding: 0.15rem 0.45rem; border-radius: var(--r-precise); color: var(--canvas); background: var(--c); }
 .kv { display: grid; grid-template-columns: 5.5rem 1fr; gap: 0.3rem 0.75rem; }
-.kv dt { color: var(--dim); }
+.kv dt { color: var(--subtle); }
 .kv dd { margin: 0; overflow-wrap: anywhere; }
 .loc { color: var(--frontend-stroke); }
 .note { color: var(--muted); margin: 0; }
 .chain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; }
 .chain li { display: grid; grid-template-columns: 1fr auto; gap: 0.5rem; align-items: center; padding: 0.35rem 0.5rem; border: 1px solid var(--border); border-radius: var(--r-control); }
-.chain .ev { font-size: 0.5625rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; padding: 0.1rem 0.35rem; border-radius: 999px; border: 1px solid var(--lane-stroke); color: var(--muted); }
-.chain .ev.proven { color: var(--ink); border-color: var(--ink); }
-.chain .ev.inferred { border-style: dashed; }
+.chain .ev, .risk-head .ev { font-size: 0.5625rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; padding: 0.1rem 0.35rem; border-radius: 999px; border: 1px solid var(--lane-stroke); color: var(--muted); }
+.chain .ev.proven, .risk-head .ev.proven { color: var(--ink); border-color: var(--ink); }
+.chain .ev.inferred, .risk-head .ev.inferred { border-style: dashed; }
 .risk-list { display: flex; flex-wrap: wrap; gap: 0.35rem; }
 .risk-list span { border: 1px dashed var(--c); border-radius: var(--r-control); padding: 0.2rem 0.5rem; }
 .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 .btn { cursor: pointer; border: 1px solid var(--border); background: color-mix(in srgb, var(--ink) 3%, var(--mask)); border-radius: var(--r-control); padding: 0.5rem 0.875rem; transition: border-color var(--t), background var(--t); }
 .btn:hover { border-color: var(--lane-stroke); background: color-mix(in srgb, var(--ink) 6%, var(--mask)); }
+.copy-status { margin: 0; color: var(--muted); }
+.copy-status:empty { display: none; }
+.copy-fallback { display: block; width: 100%; margin-top: 0.5rem; font: inherit; color: var(--ink); background: var(--canvas); border: 1px solid var(--border); border-radius: var(--r-control); padding: 0.5rem; resize: vertical; }
+.risk-head { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .btn.primary { border-color: color-mix(in srgb, var(--frontend-stroke) 60%, var(--border)); color: var(--frontend-stroke); }
 
 @media (prefers-reduced-motion: reduce) {
@@ -209,6 +226,44 @@ svg.map { display: block; min-width: 1040px; width: 100%; height: auto; }
 .chg.fixed { color: var(--canvas); background: var(--backend-stroke); }
 .row.fixed .t { color: var(--muted); }
 .row.fixed .sev { opacity: 0.55; }
-.hop.fixed { stroke: var(--dim) !important; stroke-dasharray: 3 5; animation: none; }
+.hop.fixed { stroke: var(--muted) !important; stroke-dasharray: 3 5; animation: none; }
 .group-head { display: flex; justify-content: space-between; gap: 0.5rem; margin: 0.6rem 0.5rem 0.1rem; padding-bottom: 0.25rem; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 0.6875rem; overflow-wrap: anywhere; }
-.group-head .n { color: var(--dim); }
+.group-head .n { color: var(--subtle); }
+
+/* Print: the map and the selected finding, on white. The tones darken to keep their identity
+   and stay legible on paper; the filters and buttons have nothing to do there. */
+@media print {
+  :root {
+    color-scheme: light;
+    --canvas: #ffffff;
+    --mask: #ffffff;
+    --ink: #0f172a;
+    --muted: #334155;
+    --subtle: #475569;
+    --dim: #94a3b8;
+    --border: #cbd5e1;
+    --lane-stroke: #64748b;
+    --frontend-stroke: #0e7490;
+    --backend-stroke: #047857;
+    --database-stroke: #6d28d9;
+    --cloud-stroke: #b45309;
+    --security-stroke: #be123c;
+    --messagebus-stroke: #c2410c;
+    --external-stroke: #475569;
+    --sev-critical: #be123c;
+    --sev-high: #c2410c;
+    --sev-medium: #a16207;
+    --sev-low: #1d4ed8;
+  }
+  * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  body { font-size: 9pt; }
+  .rail, .zoom, .actions, .copy-status { display: none; }
+  .top { padding: 0 0 0.75rem; }
+  .layout { display: block; padding: 0; }
+  .panel { padding: 0.75rem; margin-bottom: 0.75rem; break-inside: avoid; }
+  .canvas-wrap { background: none; overflow: visible; }
+  svg.map { min-width: 0; }
+  .passport { columns: 1; }
+  .hop.proven { animation: none; }
+  .map.has-sel .node.dim, .map.has-sel .edge.dim { opacity: 0.5; }
+}

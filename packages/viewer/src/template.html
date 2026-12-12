@@ -40,6 +40,12 @@
     <div class="stage-head">
       <div class="label">Architecture</div>
       <div class="receipt" id="receipt" aria-live="polite"></div>
+      <div class="zoom" role="group" aria-label="Zoom" title="+ and - zoom, 0 resets; Ctrl or ⌘ with the wheel zooms at the pointer; drag to pan when zoomed in">
+        <button class="btn" type="button" id="zoom-out" aria-label="Zoom out">−</button>
+        <span class="zoom-level" id="zoom-level" aria-live="polite">100%</span>
+        <button class="btn" type="button" id="zoom-in" aria-label="Zoom in">+</button>
+        <button class="btn" type="button" id="zoom-reset">Reset</button>
+      </div>
     </div>
     <div class="canvas-wrap"><svg class="map" id="map" role="img" aria-label="Architecture map with findings"></svg></div>
     <div class="legend">

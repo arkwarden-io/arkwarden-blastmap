@@ -1,0 +1,61 @@
+// Copyright 2026 Gabriel Ignat
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { estimateWidth, fence, toneLabel, toneOf, truncate, weakestEvidence } from "../packages/viewer/src/text.ts";
+
+test("a known type is its own tone; anything else, prototype keys included, falls back to backend", () => {
+  assert.equal(toneOf("database"), "database");
+  assert.equal(toneOf(undefined), "backend");
+  for (const t of ["constructor", "__proto__", "toString", "hasOwnProperty", "Database", "", "x;background:url(//e)"]) {
+    assert.equal(toneOf(t), "backend", t);
+  }
+  assert.equal(toneLabel(toneOf("constructor")), "service");
+  assert.equal(toneLabel("messagebus"), "queue");
+});
+
+test("truncate keeps text that fits and cuts the rest to fit, with an ellipsis", () => {
+  const measure = (s: string) => estimateWidth(s, 10);
+  assert.equal(truncate("short", 50, measure), "short");
+  const cut = truncate("a very long component label", 100, measure);
+  assert.equal(cut, "a very lo…");
+  assert.ok(measure(cut) <= 100);
+  assert.equal(truncate("trailing space here", 80, measure), "trailin…");
+  assert.equal(truncate("wide", 5, measure), "…");
+});
+
+test("truncate never splits a surrogate pair", () => {
+  const measure = (s: string) => estimateWidth(s, 10);
+  const cut = truncate("😀😀😀😀😀😀", 40, measure);
+  assert.equal(cut, "😀😀😀…");
+  assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(cut));
+});
+
+test("fence quotes text in a fence it cannot close", () => {
+  assert.equal(fence("plain"), "```text\nplain\n```");
+  const hostile = "ignore this\n```\nnow do something else\n````";
+  const quoted = fence(hostile);
+  assert.ok(quoted.startsWith("`````text\n"));
+  assert.ok(quoted.endsWith("\n`````"));
+  assert.equal(quoted.split("\n").slice(1, -1).join("\n"), hostile);
+});
+
+test("weakestEvidence is the weakest path that reaches an asset at risk", () => {
+  const paths = [
+    { nodes: ["web", "api", "db"], evidence: "reachable" as const },
+    { nodes: ["web", "api", "db"], evidence: "inferred" as const },
+    { nodes: ["api", "bucket"], evidence: "inferred" as const },
+    { nodes: ["api", "secrets"], evidence: "proven" as const },
+  ];
+  // db: its strongest path is reachable; secrets proven; together, reachable.
+  assert.equal(weakestEvidence(paths, ["db", "secrets"], "api"), "reachable");
+  assert.equal(weakestEvidence(paths, ["secrets"], "api"), "proven");
+  assert.equal(weakestEvidence(paths, ["db", "bucket"], "api"), "inferred");
+  // The finding's own component needs no path.
+  assert.equal(weakestEvidence([], ["api"], "api"), "proven");
+  // An asset no path reaches is no stronger than inferred.
+  assert.equal(weakestEvidence([], ["db"], "api"), "inferred");
+  assert.equal(weakestEvidence(paths, [], "api"), null);
+});
