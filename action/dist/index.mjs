@@ -10,61 +10,147 @@ var __export = (target, all) => {
 // src/run.ts
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative as relative3, sep as sep2 } from "node:path";
-
-// ../packages/engine/src/text.ts
-function compareText(a, b) {
-  if (a < b) return -1;
-  return a > b ? 1 : 0;
-}
-function escapeRegExp(text2) {
-  return text2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
+import { dirname, join, relative as relative2, sep as sep2 } from "node:path";
 
 // ../packages/engine/src/bind.ts
-function globToRegExp(glob) {
-  let re = "";
+function compileGlob(glob) {
+  const steps = [];
   for (let i = 0; i < glob.length; i++) {
     const c = glob.charAt(i);
     if (c === "*" && glob[i + 1] === "*") {
       i++;
       if (glob[i + 1] === "/") {
         i++;
-        re += "(?:.*/)?";
-      } else re += ".*";
-    } else if (c === "*") re += "[^/]*";
-    else if (c === "?") re += "[^/]";
-    else re += escapeRegExp(c);
+        steps.push({ kind: "optional" }, { kind: "loop", slash: true }, { kind: "char", char: "/" });
+      } else steps.push({ kind: "loop", slash: true });
+    } else if (c === "*") steps.push({ kind: "loop", slash: false });
+    else if (c === "?") steps.push({ kind: "one" });
+    else steps.push({ kind: "char", char: c });
   }
-  return new RegExp(`^${re}$`);
+  const end = steps.length;
+  const seen = new Float64Array(end + 1);
+  let generation = 0;
+  const close = (into, state) => {
+    const stack = [state];
+    while (stack.length > 0) {
+      const s = stack.pop();
+      if (seen[s] === generation) continue;
+      seen[s] = generation;
+      into.push(s);
+      const step = steps[s];
+      if (step?.kind === "loop") stack.push(s + 1);
+      else if (step?.kind === "optional") stack.push(s + 1, s + 3);
+    }
+  };
+  const run2 = (text2) => {
+    generation++;
+    let current = [];
+    close(current, 0);
+    for (let k = 0; k < text2.length && current.length > 0; k++) {
+      const ch = text2.charAt(k);
+      generation++;
+      const next = [];
+      for (const s of current) {
+        const step = steps[s];
+        if (step === void 0 || step.kind === "optional") continue;
+        if (step.kind === "char") {
+          if (step.char === ch) close(next, s + 1);
+        } else if (step.kind === "one") {
+          if (ch !== "/") close(next, s + 1);
+        } else if (step.slash || ch !== "/") close(next, s);
+      }
+      current = next;
+    }
+    return current;
+  };
+  return {
+    matches: (path2) => run2(path2).includes(end),
+    // Every live state can still reach the end: each remaining step accepts some character or none.
+    couldMatchBelow: (prefix) => run2(prefix).length > 0
+  };
 }
+var TERRAFORM_HEADER = /^\s*(?:(resource|data)\s+"([^"]+)"\s+"([^"]+)"|module\s+"([^"]+)")/;
+var HEREDOC = /<<-?([A-Za-z_][\w-]*)[ \t]*$/y;
 function terraformBlocks(source) {
   const lines = source.split(/\r?\n/);
   const blocks = [];
+  let open2;
+  let heredoc;
+  let comment = false;
+  const finish = (end) => {
+    if (!open2) return;
+    blocks.push({ address: open2.address, start: open2.start, end: open2.opened ? end : open2.start });
+    open2 = void 0;
+  };
   for (let i = 0; i < lines.length; i++) {
     const line2 = lines[i] ?? "";
-    const m = /^\s*(?:resource|data)\s+"([^"]+)"\s+"([^"]+)"|^\s*module\s+"([^"]+)"/.exec(line2);
-    if (!m) continue;
-    const address = m[3] ? `module.${m[3]}` : `${/^\s*data/.test(line2) ? "data." : ""}${m[1]}.${m[2]}`;
-    let depth = 0;
-    let end = i;
-    let opened = false;
-    for (let j = i; j < lines.length; j++) {
-      for (const ch of (lines[j] ?? "").replace(/"(?:[^"\\]|\\.)*"/g, "")) {
-        if (ch === "{") {
-          depth++;
-          opened = true;
-        } else if (ch === "}") depth--;
-      }
-      if (opened && depth <= 0) {
-        end = j;
-        break;
+    if (heredoc !== void 0) {
+      if (line2.trim() === heredoc) heredoc = void 0;
+      continue;
+    }
+    if (!comment) {
+      const m = TERRAFORM_HEADER.exec(line2);
+      if (m) {
+        finish(i);
+        open2 = { address: m[4] ? `module.${m[4]}` : `${m[1] === "data" ? "data." : ""}${m[2]}.${m[3]}`, start: i + 1, depth: 0, opened: false };
       }
     }
-    blocks.push({ address, start: i + 1, end: end + 1 });
-    i = end;
+    const nesting = [];
+    for (let j = 0; j < line2.length; j++) {
+      const ch = line2.charAt(j);
+      if (comment) {
+        if (ch === "*" && line2[j + 1] === "/") {
+          comment = false;
+          j++;
+        }
+        continue;
+      }
+      const top = nesting.at(-1);
+      if (top === -1) {
+        if (ch === "\\") j++;
+        else if (ch === '"') nesting.pop();
+        else if ((ch === "$" || ch === "%") && line2[j + 1] === ch) j++;
+        else if ((ch === "$" || ch === "%") && line2[j + 1] === "{") {
+          nesting.push(0);
+          j++;
+        }
+        continue;
+      }
+      if (ch === '"') nesting.push(-1);
+      else if (ch === "#" || ch === "/" && line2[j + 1] === "/") break;
+      else if (ch === "/" && line2[j + 1] === "*") {
+        comment = true;
+        j++;
+      } else if (ch === "<" && line2[j + 1] === "<" && top === void 0) {
+        HEREDOC.lastIndex = j;
+        const h = HEREDOC.exec(line2);
+        if (h) {
+          heredoc = h[1];
+          break;
+        }
+      } else if (ch === "{") {
+        if (top !== void 0) nesting[nesting.length - 1] = top + 1;
+        else if (open2) {
+          open2.depth++;
+          open2.opened = true;
+        }
+      } else if (ch === "}") {
+        if (top === 0) nesting.pop();
+        else if (top !== void 0) nesting[nesting.length - 1] = top - 1;
+        else if (open2) {
+          open2.depth--;
+          if (open2.opened && open2.depth <= 0) finish(i + 1);
+        }
+      }
+    }
   }
+  finish(lines.length);
   return blocks;
+}
+function isSeparator(line2) {
+  if (!line2.startsWith("---")) return false;
+  const rest = line2.slice(3);
+  return rest.trim() === "" || /^\s/.test(rest) && rest.trimStart().startsWith("#");
 }
 function manifestBlocks(source) {
   const lines = source.split(/\r?\n/);
@@ -92,7 +178,7 @@ function manifestBlocks(source) {
   };
   let start = 0;
   for (let i = 0; i < lines.length; i++) {
-    if (/^---\s*$/.test(lines[i] ?? "")) {
+    if (isSeparator(lines[i] ?? "")) {
       close(start, i);
       start = i + 1;
     }
@@ -101,7 +187,7 @@ function manifestBlocks(source) {
   return blocks;
 }
 function createBinder(components, readSource) {
-  const globs = components.flatMap((c) => (c.match?.paths ?? []).map((g) => ({ id: c.id, re: globToRegExp(g), weight: g.length })));
+  const globs = components.flatMap((c) => (c.match?.paths ?? []).map((g) => ({ id: c.id, glob: compileGlob(g), weight: g.length })));
   const resources = new Map(components.flatMap((c) => (c.match?.resources ?? []).map((r) => [r, c.id])));
   const cache = /* @__PURE__ */ new Map();
   const resourceAt = (file2, line2) => {
@@ -121,7 +207,7 @@ function createBinder(components, readSource) {
     const byResource = resource === void 0 ? void 0 : resources.get(resource);
     if (resource !== void 0 && byResource !== void 0) return { component: byResource, resource };
     let best;
-    for (const g of globs) if (g.re.test(location.file) && (!best || g.weight > best.weight)) best = g;
+    for (const g of globs) if ((!best || g.weight > best.weight) && g.glob.matches(location.file)) best = g;
     return { ...best ? { component: best.id } : {}, ...resource === void 0 ? {} : { resource } };
   };
 }
@@ -943,10 +1029,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path) {
-  if (!path)
+function getElementAtPath(obj, path2) {
+  if (!path2)
     return obj;
-  return path.reduce((acc, key) => acc?.[key], obj);
+  return path2.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -1286,11 +1372,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path, issues) {
+function prefixIssues(path2, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path);
+    iss.path.unshift(path2);
     return iss;
   });
 }
@@ -1752,16 +1838,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path = []) => {
+  const processError = (error63, path2 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path2, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path2, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path2, ...issue2.path]);
       } else {
-        const fullpath = [...path, ...issue2.path];
+        const fullpath = [...path2, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -1800,17 +1886,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path = []) => {
+  const processError = (error63, path2 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path2, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path2, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path2, ...issue2.path]);
       } else {
-        const fullpath = [...path, ...issue2.path];
+        const fullpath = [...path2, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -1849,8 +1935,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path) {
+  const path2 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path2) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -18988,13 +19074,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path = ref.slice(1).split("/").filter(Boolean);
-  if (path.length === 0) {
+  const path2 = ref.slice(1).split("/").filter(Boolean);
+  if (path2.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path[0] === defsKey) {
-    const key = path[1] === void 0 ? void 0 : decodeJSONPointerSegment(path[1]);
+  if (path2[0] === defsKey) {
+    const key = path2[1] === void 0 ? void 0 : decodeJSONPointerSegment(path2[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -20268,6 +20354,15 @@ function spread(graph, finding) {
   return { paths: mergePaths(paths), impact: [...impact] };
 }
 
+// ../packages/engine/src/text.ts
+function compareText(a, b) {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
+}
+function escapeRegExp(text2) {
+  return text2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 // ../packages/engine/src/merge.ts
 var CANONICAL = new Map(EQUIVALENT_RULES.flatMap((row) => row.map((id2) => [id2, row[0]])));
 var RANK2 = Object.fromEntries(SEVERITIES.map((s, i) => [s, i]));
@@ -20303,10 +20398,10 @@ function mergeEquivalent(findings) {
   });
 }
 function applyAccepted(findings, accept = []) {
-  const rules = accept.map((a) => ({ ...a, re: globToRegExp(a.rule) }));
+  const rules = accept.map((a) => ({ ...a, glob: compileGlob(a.rule) }));
   return findings.map((f) => {
     const ids = [f.rule ?? "", ...(f.also ?? []).map((a) => a.rule)];
-    const hit = rules.find((a) => ids.some((id2) => a.re.test(id2)) && (!a.component || a.component === f.component));
+    const hit = rules.find((a) => ids.some((id2) => a.glob.matches(id2)) && (!a.component || a.component === f.component));
     return hit ? { ...f, accepted: hit.reason ?? "accepted" } : f;
   });
 }
@@ -20433,9 +20528,9 @@ function fromArchify(diagram) {
 }
 
 // ../packages/engine/src/validate.ts
-function where(path) {
+function where(path2) {
   let out = "";
-  for (const key of path) out += typeof key === "number" ? `[${key}]` : `${out ? "." : ""}${String(key)}`;
+  for (const key of path2) out += typeof key === "number" ? `[${key}]` : `${out ? "." : ""}${String(key)}`;
   return out || "document";
 }
 function shapeProblems(error62) {
@@ -20848,7 +20943,12 @@ function renderHtml(document) {
 }
 
 // ../packages/engine/src/sarif.ts
-var LEVEL_SEVERITY = { error: "high", warning: "medium", note: "low", none: "low" };
+var LEVEL_SEVERITY = /* @__PURE__ */ new Map([
+  ["error", "high"],
+  ["warning", "medium"],
+  ["note", "low"],
+  ["none", "low"]
+]);
 var TOOL_NAMES = [
   [/^semgrep/i, "Semgrep"],
   [/^trivy/i, "Trivy"],
@@ -20916,13 +21016,29 @@ function decode3(uri) {
     return uri;
   }
 }
+function scoreOf(value) {
+  const score = typeof value === "string" ? value.trim() === "" ? Number.NaN : Number(value) : value;
+  return score !== void 0 && Number.isFinite(score) ? score : void 0;
+}
+function plainPath(uri) {
+  let path2 = decode3(uri).replace(/\\/g, "/");
+  if (/^file:/i.test(path2)) path2 = path2.replace(/^file:(?:\/\/(?=\/))?/i, "");
+  if (/^\/[A-Za-z]:/.test(path2)) path2 = path2.slice(1);
+  return /^[A-Za-z]:/.test(path2) ? `${path2.charAt(0).toLowerCase()}${path2.slice(1)}` : path2;
+}
+var isAbsolutePath = (path2) => path2.startsWith("/") || /^[a-z]:/.test(path2);
 function normalizeUri(uri, baseUri) {
-  let path = decode3(uri).replace(/\\/g, "/");
-  if (baseUri) {
-    const base = decode3(baseUri).replace(/\\/g, "/");
-    if (path.startsWith(base)) path = path.slice(base.length);
+  let path2 = plainPath(uri);
+  if (isAbsolutePath(path2)) {
+    if (baseUri === void 0) return void 0;
+    let base = plainPath(baseUri);
+    if (!base.endsWith("/")) base += "/";
+    const drive = /^[a-z]:/.test(base);
+    const under = drive ? path2.toLowerCase().startsWith(base.toLowerCase()) : path2.startsWith(base);
+    if (!isAbsolutePath(base) || !under) return void 0;
+    path2 = path2.slice(base.length);
   }
-  return path.replace(/^file:\/\/\/?/, "").replace(/^\.\//, "");
+  return path2.replace(/^(?:\.\/)+/, "");
 }
 function messageField(message, field) {
   return new RegExp(`^${field}:\\s*(.+)$`, "m").exec(message)?.[1]?.trim();
@@ -20943,9 +21059,11 @@ function locationOf(physical, baseIds) {
   const uri = physical?.artifactLocation?.uri;
   if (!uri) return null;
   const baseId = physical.artifactLocation?.uriBaseId;
-  const base = baseId === void 0 ? void 0 : baseIds?.[baseId]?.uri;
+  const base = baseId !== void 0 && baseIds && Object.hasOwn(baseIds, baseId) ? baseIds[baseId]?.uri : void 0;
+  const file2 = normalizeUri(uri, base);
+  if (file2 === void 0 || file2 === "") return null;
   const line2 = physical.region?.startLine;
-  return { file: normalizeUri(uri, base), ...line2 === void 0 ? {} : { line: line2 } };
+  return { file: file2, ...line2 === void 0 ? {} : { line: line2 } };
 }
 function readSarif(log) {
   const parsed = sarifSchema.safeParse(log);
@@ -20962,9 +21080,9 @@ function readSarif(log) {
       const ruleId = result.ruleId ?? rule?.id ?? "unknown";
       const location = locationOf(result.locations?.[0]?.physicalLocation, baseIds);
       const message = result.message?.text ?? "";
-      const score = Number(result.properties?.["security-severity"] ?? rule?.properties?.["security-severity"] ?? Number.NaN);
+      const score = scoreOf(result.properties?.["security-severity"]) ?? scoreOf(rule?.properties?.["security-severity"]);
       const level = result.level ?? rule?.defaultConfiguration?.level ?? "warning";
-      const severity = Number.isFinite(score) ? severityFromScore(score) : LEVEL_SEVERITY[level] ?? "medium";
+      const severity = score !== void 0 ? severityFromScore(score) : LEVEL_SEVERITY.get(level) ?? "medium";
       const kind = classify(tool, rule, result.ruleId ?? "", location?.file);
       let title = ruleTitle(rule, result, ruleId);
       let fix;
@@ -21006,14 +21124,14 @@ function importSarif(architectureFile, logs, options = {}) {
   const components = arch.architecture.components;
   const bind = createBinder(components, options.readSource);
   const graph = createGraph(arch.architecture);
-  const overrides = arch.severity.map((o) => ({ re: globToRegExp(o.rule), tool: o.tool, severity: o.severity }));
+  const overrides = arch.severity.map((o) => ({ glob: compileGlob(o.rule), tool: o.tool, severity: o.severity }));
   const seen = /* @__PURE__ */ new Set();
   const drafts = [];
   for (const raw of logs.flatMap((log) => readSarif(log))) {
     const key = [raw.tool, raw.rule, raw.location?.file, raw.location?.line].join("|");
     if (seen.has(key)) continue;
     seen.add(key);
-    const override = overrides.find((o) => o.re.test(raw.rule) && (!o.tool || o.tool === raw.tool));
+    const override = overrides.find((o) => o.glob.matches(raw.rule) && (!o.tool || o.tool === raw.tool));
     const severity = override?.severity ?? raw.severity;
     const { component, resource } = bind(raw.location);
     const flowComponents = [];
@@ -21077,23 +21195,23 @@ function headers(token) {
     "x-github-api-version": "2022-11-28"
   };
 }
-async function failure2(response, method, path) {
+async function failure2(response, method, path2) {
   let detail = "";
   try {
     detail = (await response.json()).message ?? "";
   } catch {
   }
-  return new GitHubApiError(`${method} ${path} answered ${response.status}${detail ? `: ${detail}` : ""}`, response.status);
+  return new GitHubApiError(`${method} ${path2} answered ${response.status}${detail ? `: ${detail}` : ""}`, response.status);
 }
-async function call(github, method, path, body) {
-  const response = await github.fetch(`${github.apiUrl.replace(/\/+$/, "")}${path}`, {
+async function call(github, method, path2, body) {
+  const response = await github.fetch(`${github.apiUrl.replace(/\/+$/, "")}${path2}`, {
     method,
     headers: { ...headers(github.token), ...body === void 0 ? {} : { "content-type": "application/json" } },
     redirect: "error",
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     ...body === void 0 ? {} : { body: JSON.stringify(body) }
   });
-  if (!response.ok) throw await failure2(response, method, path);
+  if (!response.ok) throw await failure2(response, method, path2);
   return response.status === 204 ? null : response.json();
 }
 
@@ -21105,7 +21223,7 @@ var LOCAL = 67324752;
 var ZipError = class extends Error {
   name = "ZipError";
 };
-function readZip(data, maxEntryBytes) {
+function listZip(data, limits) {
   let end = -1;
   for (let i = data.length - 22; i >= Math.max(0, data.length - 22 - 65535); i--) {
     if (data.readUInt32LE(i) === EOCD) {
@@ -21115,8 +21233,12 @@ function readZip(data, maxEntryBytes) {
   }
   if (end < 0) throw new ZipError("not a zip archive");
   const count = data.readUInt16LE(end + 10);
+  if (count > limits.maxEntries) throw new ZipError(`the archive holds ${count} entries, more than ${limits.maxEntries}`);
   let offset = data.readUInt32LE(end + 16);
-  const files = /* @__PURE__ */ new Map();
+  const entries = [];
+  const ranges = [];
+  const names = /* @__PURE__ */ new Set();
+  let total = 0;
   for (let n = 0; n < count; n++) {
     if (offset + 46 > data.length || data.readUInt32LE(offset) !== CENTRAL) throw new ZipError("damaged central directory");
     const method = data.readUInt16LE(offset + 10);
@@ -21128,25 +21250,39 @@ function readZip(data, maxEntryBytes) {
     const local = data.readUInt32LE(offset + 42);
     const name = data.toString("utf8", offset + 46, offset + 46 + nameLength);
     offset += 46 + nameLength + extraLength + commentLength;
-    if (name.endsWith("/")) continue;
-    if (size > maxEntryBytes) throw new ZipError(`${name} is larger than ${maxEntryBytes} bytes`);
+    if (names.has(name)) throw new ZipError(`the archive holds ${name} twice`);
+    names.add(name);
     if (local + 30 > data.length || data.readUInt32LE(local) !== LOCAL) throw new ZipError(`damaged entry ${name}`);
     const start = local + 30 + data.readUInt16LE(local + 26) + data.readUInt16LE(local + 28);
     if (start + compressed > data.length) throw new ZipError(`truncated entry ${name}`);
-    const raw = data.subarray(start, start + compressed);
-    let content;
-    if (method === 0) content = Buffer.from(raw);
-    else if (method === 8) {
-      try {
-        content = inflateRawSync(raw, { maxOutputLength: maxEntryBytes });
-      } catch {
-        throw new ZipError(`cannot inflate ${name}`);
-      }
-    } else throw new ZipError(`${name} uses compression method ${method}`);
-    if (content.length !== size) throw new ZipError(`${name} does not have the size the archive states`);
-    files.set(name, content);
+    ranges.push([local, start + compressed, name]);
+    if (name.endsWith("/")) continue;
+    if (size > limits.maxEntryBytes) throw new ZipError(`${name} is larger than ${limits.maxEntryBytes} bytes`);
+    total += size;
+    if (total > limits.maxTotalBytes) throw new ZipError(`the archive's files come to more than ${limits.maxTotalBytes} bytes`);
+    entries.push({ name, method, compressed, size, start });
   }
-  return files;
+  ranges.sort((a, b) => a[0] - b[0]);
+  for (let i = 1; i < ranges.length; i++) {
+    const [previousStart, previousEnd, previous] = ranges[i - 1];
+    const [start, , name] = ranges[i];
+    if (start === previousStart || start < previousEnd) throw new ZipError(`entries ${previous} and ${name} overlap`);
+  }
+  return entries;
+}
+function inflateEntry(data, entry) {
+  const raw = data.subarray(entry.start, entry.start + entry.compressed);
+  let content;
+  if (entry.method === 0) content = Buffer.from(raw);
+  else if (entry.method === 8) {
+    try {
+      content = inflateRawSync(raw, { maxOutputLength: Math.max(1, entry.size) });
+    } catch {
+      throw new ZipError(`cannot inflate ${entry.name}`);
+    }
+  } else throw new ZipError(`${entry.name} uses compression method ${entry.method}`);
+  if (content.length !== entry.size) throw new ZipError(`${entry.name} does not have the size the archive states`);
+  return content;
 }
 
 // src/base-artifact.ts
@@ -21154,27 +21290,30 @@ var DOCUMENT_ARTIFACT = "blastmap-document";
 var MAX_RUNS = 5;
 var MAX_ZIP_BYTES = 32 * 1024 * 1024;
 var MAX_DOCUMENT_BYTES = 64 * 1024 * 1024;
+var MAX_ZIP_ENTRIES = 8;
 function workflowFileOf(workflowRef, repository) {
   if (!workflowRef) return null;
   const match = /^([^/]+\/[^/]+)\/\.github\/workflows\/([^/@]+\.ya?ml)@/.exec(workflowRef);
   if (!match || match[1]?.toLowerCase() !== repository.toLowerCase()) return null;
   return match[2] ?? null;
 }
-function pickRuns(runs, branch, repository) {
-  return runs.filter(
+function pickRuns(runs, branch, repository, baseSha) {
+  const exact = (run2) => baseSha !== void 0 && run2.head_sha === baseSha ? 0 : 1;
+  const unique = [...new Map(runs.map((run2) => [run2.id, run2])).values()];
+  return unique.filter(
     (run2) => run2.event === "push" && run2.conclusion === "success" && run2.head_branch === branch && run2.head_repository?.full_name?.toLowerCase() === repository.toLowerCase()
-  ).sort((a, b) => (b.run_number ?? 0) - (a.run_number ?? 0) || b.id - a.id).slice(0, MAX_RUNS);
+  ).sort((a, b) => exact(a) - exact(b) || (b.run_number ?? 0) - (a.run_number ?? 0) || b.id - a.id).slice(0, MAX_RUNS);
 }
 function pickArtifact(artifacts, name = DOCUMENT_ARTIFACT) {
   const usable = artifacts.filter((a) => a.name === name && a.expired !== true && (a.size_in_bytes ?? 0) <= MAX_ZIP_BYTES);
   usable.sort((a, b) => compareText(b.created_at ?? "", a.created_at ?? "") || b.id - a.id);
   return usable[0] ?? null;
 }
-function documentFromArchive(data) {
-  const files = readZip(data, MAX_DOCUMENT_BYTES);
-  const json2 = [...files.entries()].filter(([name]) => name.endsWith(".json"));
+function documentFromArchive(data, maxDocumentBytes = MAX_DOCUMENT_BYTES) {
+  const entries = listZip(data, { maxEntries: MAX_ZIP_ENTRIES, maxEntryBytes: maxDocumentBytes, maxTotalBytes: maxDocumentBytes });
+  const json2 = entries.filter((entry) => entry.name.endsWith(".json"));
   if (json2.length !== 1) throw new ZipError(`the artifact holds ${json2.length} JSON files, not one`);
-  const [, content] = json2[0];
+  const content = inflateEntry(data, json2[0]);
   try {
     return JSON.parse(content.toString("utf8"));
   } catch {
@@ -21182,8 +21321,8 @@ function documentFromArchive(data) {
   }
 }
 async function download(github, artifactId) {
-  const path = `/repos/${github.repository}/actions/artifacts/${artifactId}/zip`;
-  const first = await github.fetch(`${github.apiUrl.replace(/\/+$/, "")}${path}`, {
+  const path2 = `/repos/${github.repository}/actions/artifacts/${artifactId}/zip`;
+  const first = await github.fetch(`${github.apiUrl.replace(/\/+$/, "")}${path2}`, {
     headers: headers(github.token),
     redirect: "manual",
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
@@ -21191,22 +21330,44 @@ async function download(github, artifactId) {
   let response = first;
   if (first.status >= 300 && first.status < 400) {
     const location = first.headers.get("location");
-    if (!location?.startsWith("https://")) throw new GitHubApiError(`GET ${path} redirected somewhere other than https`, first.status);
+    if (!location?.startsWith("https://")) throw new GitHubApiError(`GET ${path2} redirected somewhere other than https`, first.status);
     response = await github.fetch(location, { redirect: "error", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   }
-  if (!response.ok) throw await failure2(response, "GET", path);
-  const length = Number(response.headers.get("content-length") ?? "0");
-  if (length > MAX_ZIP_BYTES) throw new ZipError(`the artifact is larger than ${MAX_ZIP_BYTES} bytes`);
-  const data = Buffer.from(await response.arrayBuffer());
-  if (data.length > MAX_ZIP_BYTES) throw new ZipError(`the artifact is larger than ${MAX_ZIP_BYTES} bytes`);
-  return data;
+  if (!response.ok) throw await failure2(response, "GET", path2);
+  return readCapped(response, MAX_ZIP_BYTES);
 }
-async function findBaseDocument(github, workflowFile, baseRef) {
-  const query = new URLSearchParams({ branch: baseRef, event: "push", status: "success", exclude_pull_requests: "true", per_page: "20" });
+async function readCapped(response, max) {
+  const tooLarge = () => new ZipError(`the artifact is larger than ${max} bytes`);
+  if (Number(response.headers.get("content-length") ?? "0") > max) {
+    await response.body?.cancel();
+    throw tooLarge();
+  }
+  const chunks = [];
+  let total = 0;
+  const reader = response.body?.getReader();
+  if (!reader) return Buffer.alloc(0);
+  for (; ; ) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel();
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks, total);
+}
+async function findBaseDocument(github, workflowFile, baseRef, baseSha) {
+  const list = async (extra) => {
+    const query = new URLSearchParams({ branch: baseRef, event: "push", status: "success", exclude_pull_requests: "true", per_page: "20", ...extra });
+    const answer = await call(github, "GET", `/repos/${github.repository}/actions/workflows/${encodeURIComponent(workflowFile)}/runs?${query}`);
+    return answer.workflow_runs ?? [];
+  };
   let runs;
   try {
-    const answer = await call(github, "GET", `/repos/${github.repository}/actions/workflows/${encodeURIComponent(workflowFile)}/runs?${query}`);
-    runs = pickRuns(answer.workflow_runs ?? [], baseRef, github.repository);
+    const atBase = baseSha === void 0 ? [] : await list({ head_sha: baseSha });
+    runs = pickRuns([...atBase, ...await list({})], baseRef, github.repository, baseSha);
   } catch (error62) {
     return { found: false, reason: `the runs of ${workflowFile} could not be listed: ${hint(error62)}` };
   }
@@ -21223,7 +21384,8 @@ async function findBaseDocument(github, workflowFile, baseRef) {
     }
     if (!artifact) continue;
     try {
-      return { found: true, document: documentFromArchive(await download(github, artifact.id)), runId: run2.id, runNumber: run2.run_number };
+      const document = documentFromArchive(await download(github, artifact.id));
+      return { found: true, document, runId: run2.id, runNumber: run2.run_number, exact: baseSha !== void 0 && run2.head_sha === baseSha };
     } catch (error62) {
       return { found: false, reason: `the ${DOCUMENT_ARTIFACT} artifact of run ${run2.id} could not be read: ${hint(error62)}` };
     }
@@ -21249,14 +21411,19 @@ function stickyMarker(architecturePath) {
 var MAX_BODY = 65e3;
 var PAGE = 100;
 var MAX_PAGES = 20;
+var ACTIONS_BOT = "github-actions[bot]";
+function byActionsBot(comment) {
+  const app = comment.performed_via_github_app;
+  return comment.user?.type === "Bot" && comment.user.login === ACTIONS_BOT && (app == null || app.slug === "github-actions");
+}
 async function findOurs(github, issueNumber, marker) {
   const marked = [];
   for (let page = 1; page <= MAX_PAGES; page++) {
-    const path = `/repos/${github.repository}/issues/${issueNumber}/comments?per_page=${PAGE}&page=${page}`;
-    const comments = await call(github, "GET", path);
-    const ours = comments.find((c) => c.user?.type === "Bot" && c.body?.includes(marker));
+    const path2 = `/repos/${github.repository}/issues/${issueNumber}/comments?per_page=${PAGE}&page=${page}`;
+    const comments = await call(github, "GET", path2);
+    const ours = comments.find((c) => byActionsBot(c) && c.body?.includes(marker));
     if (ours) return ours;
-    marked.push(...comments.filter((c) => c.body?.includes(marker)));
+    marked.push(...comments.filter((c) => c.body?.includes(marker) && c.user?.type === "User"));
     if (comments.length < PAGE) break;
   }
   if (marked.length === 0) return null;
@@ -21284,10 +21451,10 @@ async function upsertStickyComment(github, issueNumber, body, marker) {
 
 // src/event.ts
 import { readFileSync } from "node:fs";
-function readPayload(path) {
-  if (!path) return null;
+function readPayload(path2) {
+  if (!path2) return null;
   try {
-    const parsed = JSON.parse(readFileSync(path, "utf8"));
+    const parsed = JSON.parse(readFileSync(path2, "utf8"));
     return typeof parsed === "object" && parsed !== null ? parsed : null;
   } catch {
     return null;
@@ -21305,7 +21472,8 @@ function pullRequestOf(eventName, payload) {
   const pr = payload?.pull_request;
   const baseRef = pr?.base?.ref;
   if (typeof pr?.number !== "number" || typeof baseRef !== "string" || baseRef === "") return null;
-  return { number: pr.number, baseRef };
+  const baseSha = pr.base?.sha;
+  return { number: pr.number, baseRef, ...typeof baseSha === "string" && /^[0-9a-f]{40,64}$/.test(baseSha) ? { baseSha } : {} };
 }
 function isDefaultBranchPush(eventName, payload) {
   if (eventName !== "push") return false;
@@ -21315,7 +21483,65 @@ function isDefaultBranchPush(eventName, payload) {
 }
 
 // src/inputs.ts
-import { isAbsolute, relative, resolve } from "node:path";
+import { resolve } from "node:path";
+
+// ../packages/cli/src/contain.ts
+import { closeSync, constants, openSync, readSync, realpathSync } from "node:fs";
+import path from "node:path";
+var MAX_FILE_BYTES = 64 * 1024 * 1024;
+var FileTooLargeError = class extends Error {
+  name = "FileTooLargeError";
+  code = "EFBIG";
+};
+function isInside(root, target, paths = path) {
+  const rel = paths.relative(paths.resolve(root), paths.resolve(target));
+  return rel === "" || !paths.isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${paths.sep}`);
+}
+function containedPath(root, file2) {
+  const base = path.resolve(root);
+  const target = path.resolve(base, file2);
+  if (!isInside(base, target)) return void 0;
+  let realRoot;
+  try {
+    realRoot = realpathSync(base);
+  } catch {
+    return void 0;
+  }
+  let existing = target;
+  for (; ; ) {
+    try {
+      const real = realpathSync(existing);
+      return isInside(realRoot, real) ? target : void 0;
+    } catch {
+      const parent = path.dirname(existing);
+      if (parent === existing || !isInside(base, parent)) return void 0;
+      existing = parent;
+    }
+  }
+}
+function readTextCapped(file2, options = {}) {
+  const maxBytes = options.maxBytes ?? MAX_FILE_BYTES;
+  const flags = constants.O_RDONLY | (options.noFollow ? constants.O_NOFOLLOW ?? 0 : 0);
+  const fd = openSync(file2, flags);
+  try {
+    const chunks = [];
+    let total = 0;
+    for (; ; ) {
+      const chunk = Buffer.allocUnsafe(Math.min(1024 * 1024, maxBytes + 1 - total));
+      const read = readSync(fd, chunk, 0, chunk.length, null);
+      if (read === 0) break;
+      chunks.push(chunk.subarray(0, read));
+      total += read;
+      if (total > maxBytes) throw new FileTooLargeError(`larger than ${formatBytes(maxBytes)}`);
+    }
+    return Buffer.concat(chunks, total).toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+function formatBytes(bytes) {
+  return bytes % (1024 * 1024) === 0 ? `${bytes / (1024 * 1024)} MiB` : `${bytes} bytes`;
+}
 
 // src/workflow.ts
 import { randomUUID } from "node:crypto";
@@ -21415,11 +21641,10 @@ function readInputs(env) {
     failOn: oneOf("fail-on", input2(env, "fail-on") ?? "none", ["none", "new-critical", "new-high"])
   };
 }
-function resolveInside(root, path, what) {
-  const target = resolve(root, path);
-  const rel = relative(root, target);
-  if (rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || isAbsolute(rel)) {
-    throw new ActionError(`${what} "${path}" is outside the workspace`);
+function resolveInside(root, path2, what) {
+  const target = resolve(root, path2);
+  if (!isInside(root, target)) {
+    throw new ActionError(`${what} "${path2}" is outside the workspace`);
   }
   return target;
 }
@@ -21554,17 +21779,13 @@ function renderComment(doc, counts, base, mode, details, marker) {
 }
 
 // src/safe-fs.ts
-import { existsSync, lstatSync, readdirSync, readFileSync as readFileSync2 } from "node:fs";
-import { relative as relative2, resolve as resolve2, sep } from "node:path";
-function inside(root, target) {
-  const rel = relative2(root, target);
-  return rel === "" || !rel.startsWith("..") && !rel.startsWith(sep) && rel !== "..";
-}
+import { existsSync, lstatSync, readdirSync } from "node:fs";
+import { relative, resolve as resolve2, sep } from "node:path";
 function assertNoSymlinks(root, target, label) {
   const base = resolve2(root);
   const full = resolve2(target);
-  if (!inside(base, full)) throw new ActionError(`${label} is outside the workspace`);
-  const parts = relative2(base, full).split(sep).filter((p) => p !== "");
+  if (!isInside(base, full)) throw new ActionError(`${label} is outside the workspace`);
+  const parts = relative(base, full).split(sep).filter((p) => p !== "");
   let current = base;
   for (const part of parts) {
     current = resolve2(current, part);
@@ -21574,21 +21795,27 @@ function assertNoSymlinks(root, target, label) {
     } catch {
       return;
     }
-    if (stat.isSymbolicLink()) throw new ActionError(`${label}: refusing to follow the symlink ${relative2(base, current)}`);
+    if (stat.isSymbolicLink()) throw new ActionError(`${label}: refusing to follow the symlink ${relative(base, current)}`);
   }
 }
 function readRegularFile(root, target, label) {
   assertNoSymlinks(root, target, label);
-  if (!existsSync(target)) throw new ActionError(`${label}: ${relative2(resolve2(root), target)} does not exist`);
-  if (!lstatSync(target).isFile()) throw new ActionError(`${label}: ${relative2(resolve2(root), target)} is not a regular file`);
-  return readFileSync2(target, "utf8");
+  const shown = relative(resolve2(root), target);
+  if (!existsSync(target)) throw new ActionError(`${label}: ${shown} does not exist`);
+  if (!lstatSync(target).isFile()) throw new ActionError(`${label}: ${shown} is not a regular file`);
+  try {
+    return readTextCapped(target, { noFollow: true });
+  } catch (error62) {
+    if (error62 instanceof FileTooLargeError) throw new ActionError(`${label}: ${shown} is ${error62.message}`);
+    throw new ActionError(`${label}: ${shown} cannot be read (${error62.code ?? "error"})`);
+  }
 }
 function safeSourceReader(root, sourceRoot) {
   return (file2) => {
-    const path = resolve2(sourceRoot, file2);
-    if (!inside(resolve2(sourceRoot), path) || path === resolve2(sourceRoot)) return void 0;
+    const path2 = containedPath(sourceRoot, file2);
+    if (path2 === void 0 || path2 === resolve2(sourceRoot)) return void 0;
     try {
-      return readRegularFile(root, path, "source file");
+      return readRegularFile(root, path2, "source file");
     } catch {
       return void 0;
     }
@@ -21596,9 +21823,10 @@ function safeSourceReader(root, sourceRoot) {
 }
 var MAX_ENTRIES = 2e5;
 var GLOB_CHARS = /[*?]/;
-function findFiles(root, patterns) {
+function findFiles(root, patterns, maxEntries = MAX_ENTRIES) {
   const found = /* @__PURE__ */ new Set();
   let seen = 0;
+  let truncated = false;
   for (const raw of patterns) {
     const pattern = raw.replaceAll("\\", "/").replace(/^\.\//, "");
     if (pattern.startsWith("/") || /^[A-Za-z]:/.test(pattern) || pattern.split("/").includes("..")) {
@@ -21615,26 +21843,31 @@ function findFiles(root, patterns) {
     const prefix = segments.slice(0, firstGlob).join("/");
     const start = resolve2(root, prefix);
     assertNoSymlinks(root, start, `sarif "${raw}"`);
-    const re = globToRegExp(pattern);
-    const walk = (dir, rel) => {
+    const glob = compileGlob(pattern);
+    const pending = [[start, prefix]];
+    while (pending.length > 0 && !truncated) {
+      const [dir, rel] = pending.pop();
       let entries;
       try {
         entries = readdirSync(dir, { withFileTypes: true });
       } catch {
-        return;
+        continue;
       }
       for (const entry of entries) {
-        if (++seen > MAX_ENTRIES) throw new ActionError(`the sarif patterns cover more than ${MAX_ENTRIES} files; narrow them`);
-        const path = rel ? `${rel}/${entry.name}` : entry.name;
+        if (++seen > maxEntries) {
+          truncated = true;
+          break;
+        }
+        const path2 = rel ? `${rel}/${entry.name}` : entry.name;
         if (entry.isSymbolicLink()) continue;
         if (entry.isDirectory()) {
-          if (entry.name !== ".git") walk(resolve2(dir, entry.name), path);
-        } else if (entry.isFile() && re.test(path)) found.add(path);
+          if (entry.name !== ".git" && glob.couldMatchBelow(`${path2}/`)) pending.push([resolve2(dir, entry.name), path2]);
+        } else if (entry.isFile() && glob.matches(path2)) found.add(path2);
       }
-    };
-    walk(start, prefix);
+    }
+    if (truncated) break;
   }
-  return [...found].sort(compareText);
+  return { files: [...found].sort(compareText), truncated };
 }
 
 // src/run.ts
@@ -21658,7 +21891,7 @@ function parseJson(text2, label) {
     throw new ActionError(`${label} is not JSON: ${error62.message}`);
   }
 }
-var toPosix = (path) => path.split(sep2).join("/");
+var toPosix = (path2) => path2.split(sep2).join("/");
 async function execute(host, workflow) {
   const inputs = readInputs(host.env);
   const eventName = host.env.GITHUB_EVENT_NAME ?? "";
@@ -21670,11 +21903,12 @@ async function execute(host, workflow) {
   const root = host.env.GITHUB_WORKSPACE || host.cwd;
   const archPath = resolveInside(root, inputs.architecture, "architecture");
   const arch = parseJson(readRegularFile(root, archPath, inputs.architecture), inputs.architecture);
-  const sarifFiles = findFiles(root, inputs.sarif);
+  const { files: sarifFiles, truncated } = findFiles(root, inputs.sarif);
+  if (truncated) workflow.warning("the sarif patterns cover too many files: the search stopped before looking everywhere, so a SARIF file may be missing; narrow them");
   if (sarifFiles.length === 0) throw new ActionError(`no SARIF file matches ${inputs.sarif.map((p) => JSON.stringify(p)).join(", ")}`);
   const logs = sarifFiles.map((file2) => parseJson(readRegularFile(root, resolveInside(root, file2, "sarif"), file2), file2));
   const declared = typeof arch === "object" && arch !== null && "source" in arch && typeof arch.source === "string" ? arch.source : void 0;
-  const sourceText = inputs.source ?? (declared === void 0 ? void 0 : join(relative3(root, dirname(archPath)), declared));
+  const sourceText = inputs.source ?? (declared === void 0 ? void 0 : join(relative2(root, dirname(archPath)), declared));
   const readSource = sourceText === void 0 ? void 0 : safeSourceReader(root, resolveInside(root, sourceText, "source"));
   let head;
   try {
@@ -21700,10 +21934,15 @@ async function execute(host, workflow) {
   } else if (pr && inputs.base.from === "artifact") {
     baseLabel = pr.baseRef;
     const workflowFile = workflowFileOf(host.env.GITHUB_WORKFLOW_REF, repository);
-    const lookup = !github ? { found: false, reason: "no github-token, or GITHUB_REPOSITORY is not set" } : !workflowFile ? { found: false, reason: "GITHUB_WORKFLOW_REF does not name a workflow file of this repository" } : await findBaseDocument(github, workflowFile, pr.baseRef);
+    const lookup = !github ? { found: false, reason: "no github-token, or GITHUB_REPOSITORY is not set" } : !workflowFile ? { found: false, reason: "GITHUB_WORKFLOW_REF does not name a workflow file of this repository" } : await findBaseDocument(github, workflowFile, pr.baseRef, pr.baseSha);
     if (lookup.found) {
       baseDocument = lookup.document;
-      base = { compared: true, detail: `Compared with ${pr.baseRef} as of its latest successful run with a base document (run ${lookup.runNumber ?? lookup.runId}).` };
+      const runLabel = `run ${lookup.runNumber ?? lookup.runId}`;
+      base = lookup.exact ? { compared: true, detail: `Compared with ${pr.baseRef} at the pull request's base commit (${runLabel}).` } : {
+        compared: true,
+        detail: `Compared with ${pr.baseRef} as of its latest successful run with a base document (${runLabel}), not the pull request's base commit, which has none: a finding ${pr.baseRef} gained or lost since may show as new or fixed here.`
+      };
+      if (!lookup.exact) workflow.log(`no base document for the pull request's base commit; compared with ${runLabel} instead`);
     } else {
       workflow.warning(`no base document to compare with: ${lookup.reason}`);
       base = { compared: false, detail: `No base document to compare with (${lookup.reason}), so this is the pull request's findings alone.` };
@@ -21758,7 +21997,7 @@ async function execute(host, workflow) {
     );
   }
   if (pr && privacy.comment !== "off") {
-    const marker = stickyMarker(toPosix(relative3(root, archPath)));
+    const marker = stickyMarker(toPosix(relative2(root, archPath)));
     await postComment(workflow, github, pr.number, renderComment(doc, counts, base, privacy.comment, privacy.details, marker), marker);
   }
   const verdict = evaluateFailOn(counts, inputs.failOn);

@@ -7,7 +7,7 @@
  * findings. Then marks the ones the architecture file accepts.
  */
 
-import { globToRegExp } from "./bind.ts";
+import { compileGlob } from "./bind.ts";
 import { type Accept, type Finding, SEVERITIES, type Severity } from "./format.ts";
 import { EQUIVALENT_RULES, normalizeRuleId } from "./rules.ts";
 import { mergePaths } from "./spread.ts";
@@ -67,10 +67,10 @@ export function mergeEquivalent<T extends DraftFinding>(findings: readonly T[]):
 
 /** Marks findings matched by an `accept` entry. A rule glob matches the finding's own rule or any merged reporter's rule. */
 export function applyAccepted<T extends DraftFinding>(findings: readonly T[], accept: readonly Accept[] = []): T[] {
-  const rules = accept.map((a) => ({ ...a, re: globToRegExp(a.rule) }));
+  const rules = accept.map((a) => ({ ...a, glob: compileGlob(a.rule) }));
   return findings.map((f) => {
     const ids = [f.rule ?? "", ...(f.also ?? []).map((a) => a.rule)];
-    const hit = rules.find((a) => ids.some((id) => a.re.test(id)) && (!a.component || a.component === f.component));
+    const hit = rules.find((a) => ids.some((id) => a.glob.matches(id)) && (!a.component || a.component === f.component));
     return hit ? { ...f, accepted: hit.reason ?? "accepted" } : f;
   });
 }

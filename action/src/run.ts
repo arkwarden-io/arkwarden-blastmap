@@ -64,7 +64,8 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   const archPath = resolveInside(root, inputs.architecture, "architecture");
   const arch = parseJson(readRegularFile(root, archPath, inputs.architecture), inputs.architecture);
 
-  const sarifFiles = findFiles(root, inputs.sarif);
+  const { files: sarifFiles, truncated } = findFiles(root, inputs.sarif);
+  if (truncated) workflow.warning("the sarif patterns cover too many files: the search stopped before looking everywhere, so a SARIF file may be missing; narrow them");
   if (sarifFiles.length === 0) throw new ActionError(`no SARIF file matches ${inputs.sarif.map((p) => JSON.stringify(p)).join(", ")}`);
   const logs = sarifFiles.map((file) => parseJson(readRegularFile(root, resolveInside(root, file, "sarif"), file), file));
 
@@ -108,10 +109,19 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
       ? { found: false as const, reason: "no github-token, or GITHUB_REPOSITORY is not set" }
       : !workflowFile
         ? { found: false as const, reason: "GITHUB_WORKFLOW_REF does not name a workflow file of this repository" }
-        : await findBaseDocument(github, workflowFile, pr.baseRef);
+        : await findBaseDocument(github, workflowFile, pr.baseRef, pr.baseSha);
     if (lookup.found) {
       baseDocument = lookup.document;
-      base = { compared: true, detail: `Compared with ${pr.baseRef} as of its latest successful run with a base document (run ${lookup.runNumber ?? lookup.runId}).` };
+      const runLabel = `run ${lookup.runNumber ?? lookup.runId}`;
+      base = lookup.exact
+        ? { compared: true, detail: `Compared with ${pr.baseRef} at the pull request's base commit (${runLabel}).` }
+        : {
+            compared: true,
+            detail:
+              `Compared with ${pr.baseRef} as of its latest successful run with a base document (${runLabel}), not the pull request's base commit, ` +
+              `which has none: a finding ${pr.baseRef} gained or lost since may show as new or fixed here.`,
+          };
+      if (!lookup.exact) workflow.log(`no base document for the pull request's base commit; compared with ${runLabel} instead`);
     } else {
       workflow.warning(`no base document to compare with: ${lookup.reason}`);
       base = { compared: false, detail: `No base document to compare with (${lookup.reason}), so this is the pull request's findings alone.` };

@@ -1,10 +1,11 @@
 // Copyright 2026 Gabriel Ignat
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { type Dirent, existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { type Dirent, existsSync, lstatSync, readdirSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
 
-import { globToRegExp, type SourceReader } from "@arkwarden/blastmap-engine/bind";
+import { containedPath, FileTooLargeError, isInside, readTextCapped } from "@arkwarden/blastmap/contain";
+import { compileGlob, type SourceReader } from "@arkwarden/blastmap-engine/bind";
 import { compareText } from "@arkwarden/blastmap-engine/text";
 
 import { ActionError } from "./workflow.ts";
@@ -16,19 +17,15 @@ import { ActionError } from "./workflow.ts";
  * source file or a directory. Followed, it would put files from the runner (credentials,
  * other checkouts) into a document, the job summary or an artifact. So every component
  * between the workspace root and the target must be a real directory or file, never a
- * symlink, and the walk that expands the SARIF globs never descends into one.
+ * symlink, and the walk that expands the SARIF globs never descends into one. Whether a
+ * path is inside at all is the CLI's check (`contain.ts`), shared so the two cannot drift.
  */
-
-function inside(root: string, target: string): boolean {
-  const rel = relative(root, target);
-  return rel === "" || (!rel.startsWith("..") && !rel.startsWith(sep) && rel !== "..");
-}
 
 /** Refuse `target` if it leaves `root` or if any existing component under `root` is a symlink. */
 function assertNoSymlinks(root: string, target: string, label: string): void {
   const base = resolve(root);
   const full = resolve(target);
-  if (!inside(base, full)) throw new ActionError(`${label} is outside the workspace`);
+  if (!isInside(base, full)) throw new ActionError(`${label} is outside the workspace`);
   const parts = relative(base, full)
     .split(sep)
     .filter((p) => p !== "");
@@ -45,12 +42,18 @@ function assertNoSymlinks(root: string, target: string, label: string): void {
   }
 }
 
-/** Read a regular file under `root`, refusing symlinks and anything else that is not a file. */
+/** Read a regular file under `root`, refusing symlinks, anything else that is not a file, and a file over 64 MiB. */
 export function readRegularFile(root: string, target: string, label: string): string {
   assertNoSymlinks(root, target, label);
-  if (!existsSync(target)) throw new ActionError(`${label}: ${relative(resolve(root), target)} does not exist`);
-  if (!lstatSync(target).isFile()) throw new ActionError(`${label}: ${relative(resolve(root), target)} is not a regular file`);
-  return readFileSync(target, "utf8");
+  const shown = relative(resolve(root), target);
+  if (!existsSync(target)) throw new ActionError(`${label}: ${shown} does not exist`);
+  if (!lstatSync(target).isFile()) throw new ActionError(`${label}: ${shown} is not a regular file`);
+  try {
+    return readTextCapped(target, { noFollow: true });
+  } catch (error) {
+    if (error instanceof FileTooLargeError) throw new ActionError(`${label}: ${shown} is ${error.message}`);
+    throw new ActionError(`${label}: ${shown} cannot be read (${(error as NodeJS.ErrnoException).code ?? "error"})`);
+  }
 }
 
 /**
@@ -60,8 +63,8 @@ export function readRegularFile(root: string, target: string, label: string): st
  */
 export function safeSourceReader(root: string, sourceRoot: string): SourceReader {
   return (file) => {
-    const path = resolve(sourceRoot, file);
-    if (!inside(resolve(sourceRoot), path) || path === resolve(sourceRoot)) return undefined;
+    const path = containedPath(sourceRoot, file);
+    if (path === undefined || path === resolve(sourceRoot)) return undefined;
     try {
       return readRegularFile(root, path, "source file");
     } catch {
@@ -75,14 +78,19 @@ const MAX_ENTRIES = 200_000;
 
 const GLOB_CHARS = /[*?]/;
 
+/** What `findFiles` found, and whether it stopped at the entry cap before looking everywhere. */
+export type FoundFiles = { files: string[]; truncated: boolean };
+
 /**
  * The regular files under `root` that match any of `patterns` (workspace-relative, `/`
  * separated, `*`, `?` and `**` as in the architecture file's path globs), sorted. A
- * pattern with no glob characters names one file. `.git` is never walked.
+ * pattern with no glob characters names one file. `.git` is never walked, nor a directory
+ * no match can be under. After `maxEntries` entries the walk stops and says so.
  */
-export function findFiles(root: string, patterns: readonly string[]): string[] {
+export function findFiles(root: string, patterns: readonly string[], maxEntries: number = MAX_ENTRIES): FoundFiles {
   const found = new Set<string>();
   let seen = 0;
+  let truncated = false;
   for (const raw of patterns) {
     const pattern = raw.replaceAll("\\", "/").replace(/^\.\//, "");
     if (pattern.startsWith("/") || /^[A-Za-z]:/.test(pattern) || pattern.split("/").includes("..")) {
@@ -99,24 +107,30 @@ export function findFiles(root: string, patterns: readonly string[]): string[] {
     const prefix = segments.slice(0, firstGlob).join("/");
     const start = resolve(root, prefix);
     assertNoSymlinks(root, start, `sarif "${raw}"`);
-    const re = globToRegExp(pattern);
-    const walk = (dir: string, rel: string) => {
+    const glob = compileGlob(pattern);
+    // Iterative, so a deep tree cannot overflow the stack.
+    const pending: [string, string][] = [[start, prefix]];
+    while (pending.length > 0 && !truncated) {
+      const [dir, rel] = pending.pop() as [string, string];
       let entries: Dirent[];
       try {
         entries = readdirSync(dir, { withFileTypes: true });
       } catch {
-        return;
+        continue;
       }
       for (const entry of entries) {
-        if (++seen > MAX_ENTRIES) throw new ActionError(`the sarif patterns cover more than ${MAX_ENTRIES} files; narrow them`);
+        if (++seen > maxEntries) {
+          truncated = true;
+          break;
+        }
         const path = rel ? `${rel}/${entry.name}` : entry.name;
         if (entry.isSymbolicLink()) continue;
         if (entry.isDirectory()) {
-          if (entry.name !== ".git") walk(resolve(dir, entry.name), path);
-        } else if (entry.isFile() && re.test(path)) found.add(path);
+          if (entry.name !== ".git" && glob.couldMatchBelow(`${path}/`)) pending.push([resolve(dir, entry.name), path]);
+        } else if (entry.isFile() && glob.matches(path)) found.add(path);
       }
-    };
-    walk(start, prefix);
+    }
+    if (truncated) break;
   }
-  return [...found].sort(compareText);
+  return { files: [...found].sort(compareText), truncated };
 }

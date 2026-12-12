@@ -182,3 +182,37 @@ describe("arch-from over a Graph export", () => {
     assert.equal(JSON.stringify(architectureFrom(shuffled)), JSON.stringify(architectureFrom(graph)));
   });
 });
+
+describe("arch-from over hostile input", () => {
+  it("a kind, category or access named like an Object.prototype member reads as unknown", () => {
+    const { file } = architectureFrom({
+      schema: "diagram.model/v1",
+      nodes: [
+        { id: "a", category: "toString", kind: "constructor", label: "A", flag: null },
+        { id: "b", category: "__proto__", kind: "hasOwnProperty", label: "B", flag: null },
+      ],
+      edges: [{ id: "a->b", source: "a", target: "b", origin: "user", access: "constructor" }],
+    });
+    assert.deepEqual(
+      file.architecture.components.map((c) => c.type),
+      ["cloud", "cloud"],
+    );
+    assert.deepEqual(file.architecture.connections, [{ from: "a", to: "b", label: "constructor" }]);
+  });
+
+  it("lays out a long chain without overflowing the stack", () => {
+    // Before, laying out a chain of 10,000 threw "Maximum call stack size exceeded". The layout now
+    // completes, and the architecture file's own limits then refuse a result this large.
+    const n = 30_000;
+    const id = (i: number) => `n${String(i).padStart(5, "0")}`;
+    const model = (count: number) => ({
+      schema: "diagram.model/v1",
+      nodes: Array.from({ length: count }, (_, i) => ({ id: id(i), category: "compute", kind: "functions", label: id(i), flag: null })),
+      edges: Array.from({ length: count - 1 }, (_, i) => ({ id: `e${i}`, source: id(i), target: id(i + 1), origin: "user" })),
+    });
+    assert.throws(() => architectureFrom(model(n)), (e: unknown) => e instanceof DocumentError && /Too big/.test(e.message));
+    const { file } = architectureFrom(model(5000));
+    const x = new Map(file.architecture.components.map((c) => [c.id, c.pos[0]]));
+    assert.ok((x.get(id(4999)) ?? 0) > (x.get(id(0)) ?? 0));
+  });
+});

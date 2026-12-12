@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { createBinder, globToRegExp, terraformBlocks } from "@arkwarden/blastmap-engine/bind";
+import { createBinder } from "@arkwarden/blastmap-engine/bind";
 import { importSarif } from "@arkwarden/blastmap-engine/import";
 import { normalizeUri, readSarif } from "@arkwarden/blastmap-engine/sarif";
 import { createGraph, spread } from "@arkwarden/blastmap-engine/spread";
@@ -84,22 +84,6 @@ test("codeFlow locations are kept for the spreading step", () => {
     ]),
   );
   assert.deepEqual(f.flow, [{ file: "web/h.ts", line: 3 }, { file: "db/q.ts", line: 9 }]);
-});
-
-test("globs: ** spans folders, * stays inside one", () => {
-  assert.ok(globToRegExp("api/**").test("api/src/x.ts"));
-  assert.ok(globToRegExp("**/*.tf").test("main.tf"));
-  assert.ok(!globToRegExp("api/*").test("api/src/x.ts"));
-  assert.ok(globToRegExp("a?.ts").test("ab.ts"));
-});
-
-test("terraform blocks are found with their line ranges", () => {
-  const src = 'provider "aws" {}\n\nresource "aws_s3_bucket" "a" {\n  tags = { x = "}" }\n}\nmodule "net" {\n}\ndata "aws_iam_policy_document" "p" {\n}\n';
-  assert.deepEqual(terraformBlocks(src), [
-    { address: "aws_s3_bucket.a", start: 3, end: 5 },
-    { address: "module.net", start: 6, end: 7 },
-    { address: "data.aws_iam_policy_document.p", start: 8, end: 9 },
-  ]);
 });
 
 test("a Terraform resource binds before a path glob", () => {

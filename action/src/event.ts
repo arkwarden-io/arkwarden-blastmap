@@ -15,7 +15,7 @@ import type { Visibility } from "./privacy.ts";
 type Payload = {
   ref?: unknown;
   repository?: { visibility?: unknown; private?: unknown; default_branch?: unknown } | null;
-  pull_request?: { number?: unknown; base?: { ref?: unknown } | null } | null;
+  pull_request?: { number?: unknown; base?: { ref?: unknown; sha?: unknown } | null } | null;
 };
 
 export function readPayload(path: string | undefined): Payload | null {
@@ -36,15 +36,16 @@ export function visibilityOf(payload: Payload | null): Visibility {
   return "public";
 }
 
-/** The pull request a `pull_request` run belongs to. */
-export type PullRequest = { number: number; baseRef: string };
+/** The pull request a `pull_request` run belongs to, with its base branch and, when the event states it, base commit. */
+export type PullRequest = { number: number; baseRef: string; baseSha?: string };
 
 export function pullRequestOf(eventName: string, payload: Payload | null): PullRequest | null {
   if (eventName !== "pull_request") return null;
   const pr = payload?.pull_request;
   const baseRef = pr?.base?.ref;
   if (typeof pr?.number !== "number" || typeof baseRef !== "string" || baseRef === "") return null;
-  return { number: pr.number, baseRef };
+  const baseSha = pr.base?.sha;
+  return { number: pr.number, baseRef, ...(typeof baseSha === "string" && /^[0-9a-f]{40,64}$/.test(baseSha) ? { baseSha } : {}) };
 }
 
 /**

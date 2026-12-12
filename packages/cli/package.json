@@ -8,6 +8,9 @@
   "bin": {
     "arkwarden-blastmap": "./dist/arkwarden-blastmap.mjs"
   },
+  "exports": {
+    "./contain": "./src/contain.ts"
+  },
   "files": [
     "dist"
   ],

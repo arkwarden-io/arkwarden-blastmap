@@ -3,7 +3,7 @@
 
 /** Turns an architecture file plus SARIF logs into a blast document. */
 
-import { createBinder, globToRegExp, type SourceReader } from "./bind.ts";
+import { compileGlob, createBinder, type SourceReader } from "./bind.ts";
 import { withFingerprints } from "./fingerprint.ts";
 import { type BlastDocument, DOCUMENT_SCHEMA, SEVERITIES, type Severity } from "./format.ts";
 import { applyAccepted, type DraftFinding, mergeEquivalent } from "./merge.ts";
@@ -35,7 +35,7 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
   const components = arch.architecture.components;
   const bind = createBinder(components, options.readSource);
   const graph = createGraph(arch.architecture);
-  const overrides = arch.severity.map((o) => ({ re: globToRegExp(o.rule), tool: o.tool, severity: o.severity }));
+  const overrides = arch.severity.map((o) => ({ glob: compileGlob(o.rule), tool: o.tool, severity: o.severity }));
 
   const seen = new Set<string>();
   const drafts: Draft[] = [];
@@ -44,7 +44,7 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
     if (seen.has(key)) continue;
     seen.add(key);
 
-    const override = overrides.find((o) => o.re.test(raw.rule) && (!o.tool || o.tool === raw.tool));
+    const override = overrides.find((o) => o.glob.matches(raw.rule) && (!o.tool || o.tool === raw.tool));
     const severity = override?.severity ?? raw.severity;
     const { component, resource } = bind(raw.location);
     const flowComponents: string[] = [];

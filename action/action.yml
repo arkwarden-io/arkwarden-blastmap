@@ -35,7 +35,8 @@ inputs:
   base:
     description: >-
       Where the base document comes from. `artifact`: on a pull request, the blastmap-document artifact
-      of this workflow's latest successful push run on the base branch, and on a push to the default
+      of this workflow's successful push run of the pull request's base commit (else of the latest such
+      run on the base branch, which the job summary then says), and on a push to the default
       branch, save that artifact. `none`: compare with nothing and save nothing. Anything else is the
       path of a blast document an earlier step wrote into the workspace.
     required: false

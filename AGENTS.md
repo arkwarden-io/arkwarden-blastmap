@@ -45,7 +45,8 @@ Never run Biome or any formatter with `--write` over the whole tree; format only
   dependency goes in its `package.json` and the `engine-npm-allowlist` rule together.
 - **Reading a file is a port.** `SourceReader` (`bind.ts`) is how the importer looks up the Terraform
   or Kubernetes block a result falls in; the host passes one in. The CLI's reader refuses a path that
-  resolves outside the source root; keep that test when touching it.
+  resolves outside the source root, symlinks included (`packages/cli/src/contain.ts`, shared with the
+  Action); keep those tests when touching it.
 - **Deterministic.** Sort with `compareText` (`text.ts`, code-unit order), never `localeCompare`; the
   same input must give byte-identical output on every machine.
 - **One format, in zod.** `format.ts` holds `blastDocumentSchema` and `architectureFileSchema`, and
@@ -85,13 +86,15 @@ base document and the map. CI's `action-dist` job fails when the bundle differs 
 source builds to, so rebuild and commit it with any change under `action/src` or the engine;
 `action-selftest.yml` runs it on the example.
 
-- Import only `@arkwarden/blastmap-engine/<subpath>` and `node:` modules (`action-no-npm-imports`).
+- Import only `@arkwarden/blastmap-engine/<subpath>`, `@arkwarden/blastmap/contain` (the containment
+  check and read cap it shares with the CLI) and `node:` modules (`action-no-npm-imports`).
 - **Privacy is the product rule.** On a public repository (or one whose visibility the event does not
   state) the comment, the job summary and the log carry counts only and the map is not uploaded,
   unless the workflow opts in (`privacy.ts`). Never log a finding's title, rule, file or component.
-- Workspace files go through `safe-fs.ts` (no symlinks, nothing outside the workspace); logged text
-  goes through `workflow.log` (a `stop-commands` window); document text reaches markdown through
-  `md` in `report.ts`. The comment only ever updates a comment a bot or the token's own user wrote.
+- Workspace files go through `safe-fs.ts` (no symlinks, nothing outside the workspace, 64 MiB at
+  most); logged text goes through `workflow.log` (a `stop-commands` window); document text reaches
+  markdown through `md` in `report.ts`. The comment only ever updates a comment `github-actions[bot]`
+  (the repository token) or a personal access token's own user wrote; never another bot's.
 - The base document is saved only from a push to the default branch (`isDefaultBranchPush`); a
   Cloud upload, when it comes, belongs behind the same gate.
 

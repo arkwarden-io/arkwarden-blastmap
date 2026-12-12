@@ -4,16 +4,17 @@
 import { compareText } from "@arkwarden/blastmap-engine/text";
 
 import { call, failure, type GitHub, GitHubApiError, headers, REQUEST_TIMEOUT_MS } from "./github.ts";
-import { readZip, ZipError } from "./zip.ts";
+import { inflateEntry, listZip, ZipError } from "./zip.ts";
 
 /**
  * The base of a pull request's comparison: the blast document a push to the base branch
  * saved as an artifact.
  *
- * The run it comes from is the most recent successful `push` run of the same workflow file
- * on the pull request's base branch, in this repository. The few most recent are tried in
- * turn, since a run can succeed without the artifact (the Action skipped, `base: none`) or
- * outlive it (the artifact expired). Reading runs and artifacts needs `actions: read`.
+ * The run it comes from is a successful `push` run of the same workflow file on the pull
+ * request's base branch, in this repository: the run of the pull request's base commit when
+ * there is one, else the most recent. The few candidates are tried in turn, since a run can
+ * succeed without the artifact (the Action skipped, `base: none`) or outlive it (the
+ * artifact expired). Reading runs and artifacts needs `actions: read`.
  */
 
 /** The name of the artifact a push to the default branch saves and a pull request reads. */
@@ -24,6 +25,8 @@ const MAX_RUNS = 5;
 /** The zipped artifact, and the document inside it, may be no larger than this. */
 const MAX_ZIP_BYTES = 32 * 1024 * 1024;
 const MAX_DOCUMENT_BYTES = 64 * 1024 * 1024;
+/** The Action uploads one file; an archive of more entries than this is not one it wrote. */
+const MAX_ZIP_ENTRIES = 8;
 
 export type WorkflowRun = {
   id: number;
@@ -31,6 +34,7 @@ export type WorkflowRun = {
   event?: string;
   conclusion?: string | null;
   head_branch?: string | null;
+  head_sha?: string | null;
   created_at?: string;
   head_repository?: { full_name?: string } | null;
 };
@@ -44,7 +48,14 @@ export type Artifact = {
 };
 
 export type BaseLookup =
-  | { found: true; document: unknown; runId: number; runNumber: number | undefined }
+  | {
+      found: true;
+      document: unknown;
+      runId: number;
+      runNumber: number | undefined;
+      /** Whether the run is of the pull request's base commit, rather than the latest one with a document. */
+      exact: boolean;
+    }
   | { found: false; reason: string };
 
 /**
@@ -60,9 +71,15 @@ export function workflowFileOf(workflowRef: string | undefined, repository: stri
   return match[2] ?? null;
 }
 
-/** The runs worth asking for the artifact, newest first: successful pushes to `branch` from this repository. */
-export function pickRuns(runs: readonly WorkflowRun[], branch: string, repository: string): WorkflowRun[] {
-  return runs
+/**
+ * The runs worth asking for the artifact: successful pushes to `branch` from this
+ * repository, those of `baseSha` (the pull request's base commit) first, then newest first.
+ */
+export function pickRuns(runs: readonly WorkflowRun[], branch: string, repository: string, baseSha?: string): WorkflowRun[] {
+  const exact = (run: WorkflowRun) => (baseSha !== undefined && run.head_sha === baseSha ? 0 : 1);
+  // A run can come back from both of findBaseDocument's queries.
+  const unique = [...new Map(runs.map((run) => [run.id, run])).values()];
+  return unique
     .filter(
       (run) =>
         run.event === "push" &&
@@ -70,7 +87,7 @@ export function pickRuns(runs: readonly WorkflowRun[], branch: string, repositor
         run.head_branch === branch &&
         run.head_repository?.full_name?.toLowerCase() === repository.toLowerCase(),
     )
-    .sort((a, b) => (b.run_number ?? 0) - (a.run_number ?? 0) || b.id - a.id)
+    .sort((a, b) => exact(a) - exact(b) || (b.run_number ?? 0) - (a.run_number ?? 0) || b.id - a.id)
     .slice(0, MAX_RUNS);
 }
 
@@ -81,12 +98,12 @@ export function pickArtifact(artifacts: readonly Artifact[], name: string = DOCU
   return usable[0] ?? null;
 }
 
-/** The blast document inside a downloaded artifact: its one JSON file. */
-export function documentFromArchive(data: Buffer): unknown {
-  const files = readZip(data, MAX_DOCUMENT_BYTES);
-  const json = [...files.entries()].filter(([name]) => name.endsWith(".json"));
+/** The blast document inside a downloaded artifact: its one JSON file, the only entry inflated. */
+export function documentFromArchive(data: Buffer, maxDocumentBytes: number = MAX_DOCUMENT_BYTES): unknown {
+  const entries = listZip(data, { maxEntries: MAX_ZIP_ENTRIES, maxEntryBytes: maxDocumentBytes, maxTotalBytes: maxDocumentBytes });
+  const json = entries.filter((entry) => entry.name.endsWith(".json"));
   if (json.length !== 1) throw new ZipError(`the artifact holds ${json.length} JSON files, not one`);
-  const [, content] = json[0] as [string, Buffer];
+  const content = inflateEntry(data, json[0] as (typeof json)[number]);
   try {
     return JSON.parse(content.toString("utf8"));
   } catch {
@@ -110,21 +127,46 @@ async function download(github: GitHub, artifactId: number): Promise<Buffer> {
     response = await github.fetch(location, { redirect: "error", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   }
   if (!response.ok) throw await failure(response, "GET", path);
-  const length = Number(response.headers.get("content-length") ?? "0");
-  if (length > MAX_ZIP_BYTES) throw new ZipError(`the artifact is larger than ${MAX_ZIP_BYTES} bytes`);
-  const data = Buffer.from(await response.arrayBuffer());
-  if (data.length > MAX_ZIP_BYTES) throw new ZipError(`the artifact is larger than ${MAX_ZIP_BYTES} bytes`);
-  return data;
+  return readCapped(response, MAX_ZIP_BYTES);
 }
 
-export async function findBaseDocument(github: GitHub, workflowFile: string, baseRef: string): Promise<BaseLookup> {
-  const query = new URLSearchParams({ branch: baseRef, event: "push", status: "success", exclude_pull_requests: "true", per_page: "20" });
-  let runs: WorkflowRun[];
-  try {
+/** A response body, refused as soon as it passes `max` bytes, whether or not it states a length. */
+export async function readCapped(response: Response, max: number): Promise<Buffer> {
+  const tooLarge = () => new ZipError(`the artifact is larger than ${max} bytes`);
+  if (Number(response.headers.get("content-length") ?? "0") > max) {
+    await response.body?.cancel();
+    throw tooLarge();
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const reader = response.body?.getReader();
+  if (!reader) return Buffer.alloc(0);
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel();
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks, total);
+}
+
+export async function findBaseDocument(github: GitHub, workflowFile: string, baseRef: string, baseSha?: string): Promise<BaseLookup> {
+  const list = async (extra: Record<string, string>) => {
+    const query = new URLSearchParams({ branch: baseRef, event: "push", status: "success", exclude_pull_requests: "true", per_page: "20", ...extra });
     const answer = (await call(github, "GET", `/repos/${github.repository}/actions/workflows/${encodeURIComponent(workflowFile)}/runs?${query}`)) as {
       workflow_runs?: WorkflowRun[];
     };
-    runs = pickRuns(answer.workflow_runs ?? [], baseRef, github.repository);
+    return answer.workflow_runs ?? [];
+  };
+  let runs: WorkflowRun[];
+  try {
+    // The base commit's own run may be older than the latest twenty, so it is asked for by name.
+    const atBase = baseSha === undefined ? [] : await list({ head_sha: baseSha });
+    runs = pickRuns([...atBase, ...(await list({}))], baseRef, github.repository, baseSha);
   } catch (error) {
     return { found: false, reason: `the runs of ${workflowFile} could not be listed: ${hint(error)}` };
   }
@@ -143,7 +185,8 @@ export async function findBaseDocument(github: GitHub, workflowFile: string, bas
     }
     if (!artifact) continue;
     try {
-      return { found: true, document: documentFromArchive(await download(github, artifact.id)), runId: run.id, runNumber: run.run_number };
+      const document = documentFromArchive(await download(github, artifact.id));
+      return { found: true, document, runId: run.id, runNumber: run.run_number, exact: baseSha !== undefined && run.head_sha === baseSha };
     } catch (error) {
       return { found: false, reason: `the ${DOCUMENT_ARTIFACT} artifact of run ${run.id} could not be read: ${hint(error)}` };
     }

@@ -14,7 +14,12 @@ import { z } from "zod";
 import type { FindingKind, Location, Severity } from "./format.ts";
 import { compareText, escapeRegExp } from "./text.ts";
 
-const LEVEL_SEVERITY: Readonly<Record<string, Severity>> = { error: "high", warning: "medium", note: "low", none: "low" };
+const LEVEL_SEVERITY: ReadonlyMap<string, Severity> = new Map([
+  ["error", "high"],
+  ["warning", "medium"],
+  ["note", "low"],
+  ["none", "low"],
+]);
 const TOOL_NAMES: readonly (readonly [RegExp, string])[] = [
   [/^semgrep/i, "Semgrep"],
   [/^trivy/i, "Trivy"],
@@ -111,17 +116,46 @@ function decode(uri: string): string {
   }
 }
 
+/** A `security-severity` score, or undefined when it is absent, empty or not a number. */
+function scoreOf(value: string | number | undefined): number | undefined {
+  const score = typeof value === "string" ? (value.trim() === "" ? Number.NaN : Number(value)) : value;
+  return score !== undefined && Number.isFinite(score) ? score : undefined;
+}
+
+/**
+ * A path or `file:` URI with forward slashes and no scheme: `file:///C:/x` and `C:\\x` both
+ * read `c:/x` (a drive letter is lower-cased), `file:///home/x` reads `/home/x`.
+ */
+function plainPath(uri: string): string {
+  let path = decode(uri).replace(/\\/g, "/");
+  if (/^file:/i.test(path)) path = path.replace(/^file:(?:\/\/(?=\/))?/i, "");
+  if (/^\/[A-Za-z]:/.test(path)) path = path.slice(1);
+  return /^[A-Za-z]:/.test(path) ? `${path.charAt(0).toLowerCase()}${path.slice(1)}` : path;
+}
+
+const isAbsolutePath = (path: string) => path.startsWith("/") || /^[a-z]:/.test(path);
+
 /**
  * SARIF URIs arrive as "api\\src\\x.ts", "./api/x.ts" or "file:///…/x.ts". Relative paths
- * are normalised; absolute ones are made relative to the run's base URI when one is given.
+ * are normalised. An absolute one is made relative to the run's base URI when it lies under
+ * it (compared folder by folder, so a base of `/src` does not take `/srcs/x.ts`).
+ *
+ * An absolute path no base accounts for returns undefined: which part of it is the
+ * repository cannot be told, and copying it would put the scanning machine's directories
+ * (a CI runner's workspace, a home folder) into a document that is often shared.
  */
-export function normalizeUri(uri: string, baseUri?: string): string {
-  let path = decode(uri).replace(/\\/g, "/");
-  if (baseUri) {
-    const base = decode(baseUri).replace(/\\/g, "/");
-    if (path.startsWith(base)) path = path.slice(base.length);
+export function normalizeUri(uri: string, baseUri?: string): string | undefined {
+  let path = plainPath(uri);
+  if (isAbsolutePath(path)) {
+    if (baseUri === undefined) return undefined;
+    let base = plainPath(baseUri);
+    if (!base.endsWith("/")) base += "/";
+    const drive = /^[a-z]:/.test(base);
+    const under = drive ? path.toLowerCase().startsWith(base.toLowerCase()) : path.startsWith(base);
+    if (!isAbsolutePath(base) || !under) return undefined;
+    path = path.slice(base.length);
   }
-  return path.replace(/^file:\/\/\/?/, "").replace(/^\.\//, "");
+  return path.replace(/^(?:\.\/)+/, "");
 }
 
 function messageField(message: string, field: string): string | undefined {
@@ -147,9 +181,11 @@ function locationOf(physical: z.infer<typeof physicalLocation> | undefined, base
   const uri = physical?.artifactLocation?.uri;
   if (!uri) return null;
   const baseId = physical.artifactLocation?.uriBaseId;
-  const base = baseId === undefined ? undefined : baseIds?.[baseId]?.uri;
+  const base = baseId !== undefined && baseIds && Object.hasOwn(baseIds, baseId) ? baseIds[baseId]?.uri : undefined;
+  const file = normalizeUri(uri, base);
+  if (file === undefined || file === "") return null;
   const line = physical.region?.startLine;
-  return { file: normalizeUri(uri, base), ...(line === undefined ? {} : { line }) };
+  return { file, ...(line === undefined ? {} : { line }) };
 }
 
 /** One entry per SARIF result, across every run in the log. Throws when `log` is not SARIF. */
@@ -170,9 +206,9 @@ export function readSarif(log: unknown): RawFinding[] {
       const location = locationOf(result.locations?.[0]?.physicalLocation, baseIds);
       const message = result.message?.text ?? "";
 
-      const score = Number(result.properties?.["security-severity"] ?? rule?.properties?.["security-severity"] ?? Number.NaN);
+      const score = scoreOf(result.properties?.["security-severity"]) ?? scoreOf(rule?.properties?.["security-severity"]);
       const level = result.level ?? rule?.defaultConfiguration?.level ?? "warning";
-      const severity = Number.isFinite(score) ? severityFromScore(score) : (LEVEL_SEVERITY[level] ?? "medium");
+      const severity = score !== undefined ? severityFromScore(score) : (LEVEL_SEVERITY.get(level) ?? "medium");
 
       const kind = classify(tool, rule, result.ruleId ?? "", location?.file);
       let title = ruleTitle(rule, result, ruleId);

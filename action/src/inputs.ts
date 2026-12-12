@@ -1,7 +1,9 @@
 // Copyright 2026 Gabriel Ignat
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { isAbsolute, relative, resolve } from "node:path";
+import { resolve } from "node:path";
+
+import { isInside } from "@arkwarden/blastmap/contain";
 
 import type { CommentInput, PublishMapInput } from "./privacy.ts";
 import { ActionError } from "./workflow.ts";
@@ -71,8 +73,7 @@ export function readInputs(env: Readonly<Record<string, string | undefined>>): I
  */
 export function resolveInside(root: string, path: string, what: string): string {
   const target = resolve(root, path);
-  const rel = relative(root, target);
-  if (rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || isAbsolute(rel)) {
+  if (!isInside(root, target)) {
     throw new ActionError(`${what} "${path}" is outside the workspace`);
   }
   return target;

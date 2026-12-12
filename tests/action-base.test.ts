@@ -8,12 +8,15 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { deflateRawSync } from "node:zlib";
 
-import { type Artifact, documentFromArchive, findBaseDocument, pickArtifact, pickRuns, type WorkflowRun, workflowFileOf } from "../action/src/base-artifact.ts";
+import { type Artifact, documentFromArchive, findBaseDocument, pickArtifact, pickRuns, readCapped, type WorkflowRun, workflowFileOf } from "../action/src/base-artifact.ts";
 import { findFiles } from "../action/src/safe-fs.ts";
-import { readZip } from "../action/src/zip.ts";
+import { listZip } from "../action/src/zip.ts";
 
-/** A zip archive of `files`, deflated or stored, as upload-artifact writes one. */
-function zip(files: Record<string, string>, deflate = true): Buffer {
+/**
+ * A zip archive of `files`, deflated or stored, as upload-artifact writes one. `tamper`
+ * rewrites the central directory entries first (to point two at one local header, say).
+ */
+function zip(files: Record<string, string>, deflate = true, tamper?: (centrals: Buffer[]) => void): Buffer {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
   let offset = 0;
@@ -38,6 +41,7 @@ function zip(files: Record<string, string>, deflate = true): Buffer {
     centrals.push(central, nameBytes);
     offset += 30 + nameBytes.length + data.length;
   }
+  tamper?.(centrals);
   const directory = Buffer.concat(centrals);
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0);
@@ -118,7 +122,44 @@ describe("the Action's artifact archive", () => {
   });
 
   it("refuses an entry over the size cap without inflating it all", () => {
-    assert.throws(() => readZip(zip({ "a.json": "x".repeat(2000) }), 1000), /larger than 1000 bytes/);
+    assert.throws(() => documentFromArchive(zip({ "a.json": "x".repeat(2000) }), 1000), /larger than 1000 bytes/);
+  });
+
+  const limits = { maxEntries: 8, maxEntryBytes: 1000, maxTotalBytes: 1500 };
+
+  it("refuses an archive of more entries than the Action ever writes", () => {
+    const many = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`f${i}.txt`, "x"]));
+    assert.throws(() => listZip(zip(many), limits), /holds 9 entries, more than 8/);
+    assert.throws(() => documentFromArchive(zip({ ...many, "a.json": "{}" })), /more than 8/);
+  });
+
+  it("refuses two entries sharing or overlapping one local header, the reused-stream zip bomb", () => {
+    // Central entry 1 (after its 46-byte header and 5-byte name) is pointed at entry 0's local header.
+    const shared = zip({ "a.txt": "aaaa", "b.txt": "bbbb" }, true, (centrals) => {
+      (centrals[2] as Buffer).writeUInt32LE(0, 42);
+    });
+    assert.throws(() => listZip(shared, limits), /overlap/);
+    const overlapping = zip({ "a.txt": "a".repeat(100), "b.txt": "b" }, false, (centrals) => {
+      (centrals[2] as Buffer).writeUInt32LE(30 + 5 + 10, 42);
+    });
+    assert.throws(() => listZip(overlapping, limits), /damaged entry|overlap/);
+    const duplicateName = zip({ "a.txt": "a", "b.txt": "b" }, true, (centrals) => {
+      centrals[3] = Buffer.from("a.txt");
+    });
+    assert.throws(() => listZip(duplicateName, limits), /holds a\.txt twice/);
+  });
+
+  it("caps the inflated size of all the files together", () => {
+    assert.throws(() => listZip(zip({ "a.txt": "x".repeat(800), "b.txt": "y".repeat(800) }), limits), /more than 1500 bytes/);
+  });
+
+  it("finds the one JSON entry before inflating anything", () => {
+    // Undeflatable bytes in a non-JSON entry: inflating it would throw "cannot inflate".
+    const archive = zip({ "a.json": '{"ok":1}', "junk.bin": "z" }, true, (centrals) => {
+      (centrals[2] as Buffer).writeUInt16LE(99, 10); // an unsupported method, never read
+    });
+    assert.deepEqual(documentFromArchive(archive), { ok: 1 });
+    assert.throws(() => documentFromArchive(zip({ "a.json": "{}", "b.json": "{}", "c.txt": "x" })), /holds 2 JSON files/);
   });
 });
 
@@ -154,7 +195,7 @@ describe("the Action's base lookup against a fake GitHub", () => {
       "ci.yml",
       "main",
     );
-    assert.deepEqual(result, { found: true, document: { ok: true }, runId: 11, runNumber: 3 });
+    assert.deepEqual(result, { found: true, document: { ok: true }, runId: 11, runNumber: 3, exact: false });
     assert.equal(seen.find((s) => s.url.startsWith("https://blob.test/"))?.auth, null);
     assert.ok(seen.filter((s) => s.url.startsWith("https://api.github.test/")).every((s) => s.auth === "Bearer t0ken"));
   });
@@ -219,9 +260,9 @@ describe("the Action's SARIF globs", () => {
   }
 
   it("matches *, ** and plain paths, sorted", () => {
-    assert.deepEqual(findFiles(root, ["out/*.sarif"]), ["out/a.sarif"]);
-    assert.deepEqual(findFiles(root, ["out/**/*.sarif"]), ["out/a.sarif", "out/deep/b.sarif"]);
-    assert.deepEqual(findFiles(root, ["out/c.json", "out/a.sarif", "out/missing.sarif"]), ["out/a.sarif", "out/c.json"]);
+    assert.deepEqual(findFiles(root, ["out/*.sarif"]).files, ["out/a.sarif"]);
+    assert.deepEqual(findFiles(root, ["out/**/*.sarif"]).files, ["out/a.sarif", "out/deep/b.sarif"]);
+    assert.deepEqual(findFiles(root, ["out/c.json", "out/a.sarif", "out/missing.sarif"]).files, ["out/a.sarif", "out/c.json"]);
   });
 
   it("refuses a pattern that leaves the workspace", () => {
@@ -230,7 +271,88 @@ describe("the Action's SARIF globs", () => {
   });
 
   it("never follows a symlink", { skip: !linked }, () => {
-    assert.deepEqual(findFiles(root, ["out/**/*.sarif"]), ["out/a.sarif", "out/deep/b.sarif"]);
+    assert.deepEqual(findFiles(root, ["out/**/*.sarif"]).files, ["out/a.sarif", "out/deep/b.sarif"]);
     assert.throws(() => findFiles(root, ["out/link/*.sarif"]), /symlink/);
+  });
+});
+
+describe("the Action's base commit and download cap", () => {
+  const run = (id: number, sha: string): WorkflowRun => ({
+    id,
+    run_number: id,
+    event: "push",
+    conclusion: "success",
+    head_branch: "main",
+    head_sha: sha,
+    head_repository: { full_name: REPO },
+  });
+  const base = "a".repeat(40);
+
+  it("puts the run of the pull request's base commit first, once", () => {
+    assert.deepEqual(
+      pickRuns([run(3, "c".repeat(40)), run(1, base), run(2, "b".repeat(40)), run(1, base)], "main", REPO, base).map((r) => r.id),
+      [1, 3, 2],
+    );
+  });
+
+  it("asks for the base commit's run by name and says when it compared with it", async () => {
+    const urls: string[] = [];
+    const result = await findBaseDocument(
+      {
+        apiUrl: "https://api.github.test",
+        token: "t",
+        repository: REPO,
+        fetch: (async (input: string | URL | Request) => {
+          const url = String(input);
+          urls.push(url);
+          if (url.includes("/runs?") && url.includes(`head_sha=${base}`)) return Response.json({ workflow_runs: [run(1, base)] });
+          if (url.includes("/runs?")) return Response.json({ workflow_runs: [run(9, "f".repeat(40))] });
+          if (url.includes("/runs/1/artifacts")) return Response.json({ artifacts: [{ id: 21, name: "blastmap-document" }] });
+          if (url.includes("/artifacts/21/zip")) return new Response(new Uint8Array(zip({ "d.json": '{"at":"base"}' })));
+          return new Response("{}", { status: 404 });
+        }) as typeof fetch,
+      },
+      "ci.yml",
+      "main",
+      base,
+    );
+    assert.deepEqual(result, { found: true, document: { at: "base" }, runId: 1, runNumber: 1, exact: true });
+    assert.ok(urls.some((u) => u.includes(`head_sha=${base}`)));
+  });
+
+  it("stops reading a body past the cap when no length is stated", async () => {
+    let pulled = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled++;
+        controller.enqueue(new Uint8Array(1024));
+      },
+    });
+    const response = new Response(endless);
+    assert.equal(response.headers.get("content-length"), null);
+    await assert.rejects(readCapped(response, 10_000), /larger than 10000 bytes/);
+    assert.ok(pulled < 20, `read ${pulled} chunks`);
+    await assert.rejects(readCapped(new Response("x".repeat(50), { headers: { "content-length": "50" } }), 10), /larger than 10 bytes/);
+    assert.equal((await readCapped(new Response("hello"), 10)).toString(), "hello");
+  });
+});
+
+describe("the Action's SARIF walk", () => {
+  const root = mkdtempSync(join(tmpdir(), "blastmap-action-walk-"));
+  after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "out"), { recursive: true });
+  mkdirSync(join(root, "node_modules", "pkg"), { recursive: true });
+  writeFileSync(join(root, "out", "a.sarif"), "{}");
+  for (let i = 0; i < 50; i++) writeFileSync(join(root, "node_modules", "pkg", `${i}.js`), "");
+
+  it("does not walk a folder no match can be under", () => {
+    // 50 files under node_modules, but out/*.sarif can only match under out/: a cap of 10 entries is enough.
+    assert.deepEqual(findFiles(root, ["out/*.sarif"], 10), { files: ["out/a.sarif"], truncated: false });
+    assert.deepEqual(findFiles(root, ["*/a.sarif"], 10), { files: ["out/a.sarif"], truncated: false });
+  });
+
+  it("stops at the entry cap and says so instead of failing", () => {
+    const found = findFiles(root, ["**/*.sarif"], 10);
+    assert.equal(found.truncated, true);
   });
 });

@@ -9,10 +9,12 @@ import { call, type GitHub } from "./github.ts";
  * The sticky pull-request comment of one architecture file, found by an HTML marker and
  * updated in place.
  *
- * Only a comment written by a bot account, or by the account the token itself belongs to
- * (a personal access token), is ever updated: anyone who can comment on a public pull
- * request could otherwise paste the marker and have the Action edit their text instead of
- * its own. A repository token's comments are authored by a bot (`github-actions[bot]`).
+ * Only a comment written by the job token's account is ever updated: `github-actions[bot]`
+ * (through the GitHub Actions app) for the repository token, or the user a personal access
+ * token belongs to. Anyone who can comment on a public pull request could otherwise paste
+ * the marker and have the Action edit their text instead of its own, and so could any
+ * other app's bot. A token of another GitHub App cannot tell the Action its own login, so
+ * with one the Action posts a new comment each run rather than guess.
  */
 
 /** The marker of one architecture file's comment: two maps in a pull request must not share, and so overwrite, one. */
@@ -25,16 +27,30 @@ const MAX_BODY = 65_000;
 const PAGE = 100;
 const MAX_PAGES = 20;
 
-type Comment = { id: number; body?: string | null; user?: { type?: string; login?: string } | null };
+type Comment = {
+  id: number;
+  body?: string | null;
+  user?: { type?: string; login?: string } | null;
+  performed_via_github_app?: { slug?: string } | null;
+};
+
+/** The account the repository token (`GITHUB_TOKEN`) comments as. */
+const ACTIONS_BOT = "github-actions[bot]";
+
+/** A comment the repository token wrote: by the GitHub Actions bot, and if it names the app it came through, that one. */
+function byActionsBot(comment: Comment): boolean {
+  const app = comment.performed_via_github_app;
+  return comment.user?.type === "Bot" && comment.user.login === ACTIONS_BOT && (app == null || app.slug === "github-actions");
+}
 
 async function findOurs(github: GitHub, issueNumber: number, marker: string): Promise<Comment | null> {
   const marked: Comment[] = [];
   for (let page = 1; page <= MAX_PAGES; page++) {
     const path = `/repos/${github.repository}/issues/${issueNumber}/comments?per_page=${PAGE}&page=${page}`;
     const comments = (await call(github, "GET", path)) as Comment[];
-    const ours = comments.find((c) => c.user?.type === "Bot" && c.body?.includes(marker));
+    const ours = comments.find((c) => byActionsBot(c) && c.body?.includes(marker));
     if (ours) return ours;
-    marked.push(...comments.filter((c) => c.body?.includes(marker)));
+    marked.push(...comments.filter((c) => c.body?.includes(marker) && c.user?.type === "User"));
     if (comments.length < PAGE) break;
   }
   if (marked.length === 0) return null;

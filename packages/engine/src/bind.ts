@@ -7,10 +7,13 @@
  *
  * Reading the scanned files is a port (`SourceReader`): the host binds it to its own
  * checkout, and without one only path globs bind.
+ *
+ * Everything here reads text a pull request controls (globs in the architecture file, paths
+ * and source files from a scan), so every scan is linear in its input: no regular expression
+ * that can backtrack, and no rescanning a file once per block.
  */
 
 import type { Location, Match } from "./format.ts";
-import { escapeRegExp } from "./text.ts";
 
 /** A repository-relative file's text, or undefined when it cannot be read. */
 export type SourceReader = (file: string) => string | undefined;
@@ -18,54 +21,191 @@ export type SourceReader = (file: string) => string | undefined;
 /** A block of a source file that a scanner result can fall inside. */
 export type Block = { address: string; start: number; end: number };
 
-export function globToRegExp(glob: string): RegExp {
-  let re = "";
+/**
+ * One step of a compiled glob: a character, `?` (one character but `/`), a loop that may
+ * repeat (`*`: anything but `/`; `**`: anything), or the optional group of `**` + `/`,
+ * which either skips the two steps after it (a loop over anything, then `/`) or enters them.
+ */
+type Step = { kind: "char"; char: string } | { kind: "one" } | { kind: "loop"; slash: boolean } | { kind: "optional" };
+
+/** A compiled glob. */
+export type Glob = {
+  /** Whether the whole of `path` matches. */
+  matches(path: string): boolean;
+  /** Whether some path that starts with `prefix` could match: a directory walk skips one where none can. */
+  couldMatchBelow(prefix: string): boolean;
+};
+
+/**
+ * Compiles a glob: `**` followed by `/` is any number of whole folders (none included), `**`
+ * anything, `*` anything within one folder, `?` one character but `/`, and every other
+ * character itself. The whole path must match.
+ *
+ * The pattern runs as a set of positions advanced one character of the path at a time, so a
+ * match takes at most (path length × pattern length) steps whatever the input: a pattern
+ * such as `*a*a*a*a*b` cannot make it backtrack.
+ */
+export function compileGlob(glob: string): Glob {
+  const steps: Step[] = [];
   for (let i = 0; i < glob.length; i++) {
     const c = glob.charAt(i);
     if (c === "*" && glob[i + 1] === "*") {
       i++;
       if (glob[i + 1] === "/") {
         i++;
-        re += "(?:.*/)?";
-      } else re += ".*";
-    } else if (c === "*") re += "[^/]*";
-    else if (c === "?") re += "[^/]";
-    else re += escapeRegExp(c);
+        steps.push({ kind: "optional" }, { kind: "loop", slash: true }, { kind: "char", char: "/" });
+      } else steps.push({ kind: "loop", slash: true });
+    } else if (c === "*") steps.push({ kind: "loop", slash: false });
+    else if (c === "?") steps.push({ kind: "one" });
+    else steps.push({ kind: "char", char: c });
   }
-  return new RegExp(`^${re}$`);
+  const end = steps.length;
+  const seen = new Float64Array(end + 1);
+  let generation = 0;
+
+  /** Adds `state`, and every state reachable from it without reading a character, to `into`. */
+  const close = (into: number[], state: number) => {
+    const stack = [state];
+    while (stack.length > 0) {
+      const s = stack.pop() as number;
+      if (seen[s] === generation) continue;
+      seen[s] = generation;
+      into.push(s);
+      const step = steps[s];
+      if (step?.kind === "loop") stack.push(s + 1);
+      else if (step?.kind === "optional") stack.push(s + 1, s + 3);
+    }
+  };
+
+  /** The states alive after reading all of `text`. */
+  const run = (text: string): number[] => {
+    generation++;
+    let current: number[] = [];
+    close(current, 0);
+    for (let k = 0; k < text.length && current.length > 0; k++) {
+      const ch = text.charAt(k);
+      generation++;
+      const next: number[] = [];
+      for (const s of current) {
+        const step = steps[s];
+        if (step === undefined || step.kind === "optional") continue;
+        if (step.kind === "char") {
+          if (step.char === ch) close(next, s + 1);
+        } else if (step.kind === "one") {
+          if (ch !== "/") close(next, s + 1);
+        } else if (step.slash || ch !== "/") close(next, s);
+      }
+      current = next;
+    }
+    return current;
+  };
+
+  return {
+    matches: (path) => run(path).includes(end),
+    // Every live state can still reach the end: each remaining step accepts some character or none.
+    couldMatchBelow: (prefix) => run(prefix).length > 0,
+  };
 }
+
+/** A block header at the start of a line: `resource "type" "name"`, `data "type" "name"` or `module "name"`. */
+const TERRAFORM_HEADER = /^\s*(?:(resource|data)\s+"([^"]+)"\s+"([^"]+)"|module\s+"([^"]+)")/;
+/** `<<EOF` or `<<-EOF` at the end of a line opens a heredoc, which runs to a line holding only `EOF`. */
+const HEREDOC = /<<-?([A-Za-z_][\w-]*)[ \t]*$/y;
 
 /**
  * Finds `resource "type" "name" {`, `data` and `module "name" {` blocks with their line
  * ranges by counting braces. Enough for locating a finding; not a parser.
+ *
+ * One pass over the file. A brace inside a quoted string (its `${…}` interpolations
+ * included), a `#`, `//` or `/* … *\/` comment, or a heredoc is not counted. A block that
+ * never closes ends on the line before the next header, or at the end of the file; a header
+ * with no `{` after it is a block of its own line.
  */
 export function terraformBlocks(source: string): Block[] {
   const lines = source.split(/\r?\n/);
   const blocks: Block[] = [];
+  let open: { address: string; start: number; depth: number; opened: boolean } | undefined;
+  let heredoc: string | undefined;
+  let comment = false;
+  const finish = (end: number) => {
+    if (!open) return;
+    blocks.push({ address: open.address, start: open.start, end: open.opened ? end : open.start });
+    open = undefined;
+  };
+
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
-    const m = /^\s*(?:resource|data)\s+"([^"]+)"\s+"([^"]+)"|^\s*module\s+"([^"]+)"/.exec(line);
-    if (!m) continue;
-    const address = m[3] ? `module.${m[3]}` : `${/^\s*data/.test(line) ? "data." : ""}${m[1]}.${m[2]}`;
-    let depth = 0;
-    let end = i;
-    let opened = false;
-    for (let j = i; j < lines.length; j++) {
-      for (const ch of (lines[j] ?? "").replace(/"(?:[^"\\]|\\.)*"/g, "")) {
-        if (ch === "{") {
-          depth++;
-          opened = true;
-        } else if (ch === "}") depth--;
-      }
-      if (opened && depth <= 0) {
-        end = j;
-        break;
+    if (heredoc !== undefined) {
+      if (line.trim() === heredoc) heredoc = undefined;
+      continue;
+    }
+    if (!comment) {
+      const m = TERRAFORM_HEADER.exec(line);
+      if (m) {
+        finish(i); // a block still open ends on the line before this header
+        open = { address: m[4] ? `module.${m[4]}` : `${m[1] === "data" ? "data." : ""}${m[2]}.${m[3]}`, start: i + 1, depth: 0, opened: false };
       }
     }
-    blocks.push({ address, start: i + 1, end: end + 1 });
-    i = end;
+    // A quoted string cannot span lines, so each line starts outside one. Each entry is a
+    // string (-1) or a `${…}` inside one, holding the depth of its own braces (0 or more).
+    const nesting: number[] = [];
+    for (let j = 0; j < line.length; j++) {
+      const ch = line.charAt(j);
+      if (comment) {
+        if (ch === "*" && line[j + 1] === "/") {
+          comment = false;
+          j++;
+        }
+        continue;
+      }
+      const top = nesting.at(-1);
+      if (top === -1) {
+        if (ch === "\\") j++;
+        else if (ch === '"') nesting.pop();
+        else if ((ch === "$" || ch === "%") && line[j + 1] === ch) j++; // `$${` is a literal `${`
+        else if ((ch === "$" || ch === "%") && line[j + 1] === "{") {
+          nesting.push(0);
+          j++;
+        }
+        continue;
+      }
+      if (ch === '"') nesting.push(-1);
+      else if (ch === "#" || (ch === "/" && line[j + 1] === "/")) break;
+      else if (ch === "/" && line[j + 1] === "*") {
+        comment = true;
+        j++;
+      } else if (ch === "<" && line[j + 1] === "<" && top === undefined) {
+        HEREDOC.lastIndex = j;
+        const h = HEREDOC.exec(line);
+        if (h) {
+          heredoc = h[1];
+          break;
+        }
+      } else if (ch === "{") {
+        if (top !== undefined) nesting[nesting.length - 1] = top + 1;
+        else if (open) {
+          open.depth++;
+          open.opened = true;
+        }
+      } else if (ch === "}") {
+        if (top === 0) nesting.pop();
+        else if (top !== undefined) nesting[nesting.length - 1] = top - 1;
+        else if (open) {
+          open.depth--;
+          if (open.opened && open.depth <= 0) finish(i + 1);
+        }
+      }
+    }
   }
+  finish(lines.length);
   return blocks;
+}
+
+/** A YAML document separator: `---` alone on its line, or followed by a comment. */
+function isSeparator(line: string): boolean {
+  if (!line.startsWith("---")) return false;
+  const rest = line.slice(3);
+  return rest.trim() === "" || (/^\s/.test(rest) && rest.trimStart().startsWith("#"));
 }
 
 /**
@@ -98,7 +238,7 @@ export function manifestBlocks(source: string): Block[] {
   };
   let start = 0;
   for (let i = 0; i < lines.length; i++) {
-    if (/^---\s*$/.test(lines[i] ?? "")) {
+    if (isSeparator(lines[i] ?? "")) {
       close(start, i);
       start = i + 1;
     }
@@ -115,7 +255,7 @@ export function createBinder(
   components: readonly { id: string; match?: Match | undefined }[],
   readSource?: SourceReader,
 ): (location: Location | null | undefined) => Binding {
-  const globs = components.flatMap((c) => (c.match?.paths ?? []).map((g) => ({ id: c.id, re: globToRegExp(g), weight: g.length })));
+  const globs = components.flatMap((c) => (c.match?.paths ?? []).map((g) => ({ id: c.id, glob: compileGlob(g), weight: g.length })));
   const resources = new Map(components.flatMap((c) => (c.match?.resources ?? []).map((r) => [r, c.id] as const)));
   const cache = new Map<string, Block[]>();
 
@@ -137,7 +277,7 @@ export function createBinder(
     const byResource = resource === undefined ? undefined : resources.get(resource);
     if (resource !== undefined && byResource !== undefined) return { component: byResource, resource };
     let best: (typeof globs)[number] | undefined;
-    for (const g of globs) if (g.re.test(location.file) && (!best || g.weight > best.weight)) best = g;
+    for (const g of globs) if ((!best || g.weight > best.weight) && g.glob.matches(location.file)) best = g;
     return { ...(best ? { component: best.id } : {}), ...(resource === undefined ? {} : { resource }) };
   };
 }

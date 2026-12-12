@@ -1,10 +1,12 @@
 // Copyright 2026 Gabriel Ignat
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { readFileSync, writeFileSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 import type { SourceReader } from "@arkwarden/blastmap-engine/bind";
+
+import { containedPath, FileTooLargeError, readTextCapped } from "./contain.ts";
 
 /** Where a command's output goes. Injected so tests run commands in-process. */
 export type Io = {
@@ -33,8 +35,9 @@ export class CommandError extends Error {
 
 function readText(io: Io, path: string): string {
   try {
-    return readFileSync(resolve(io.cwd, path), "utf8");
+    return readTextCapped(resolve(io.cwd, path));
   } catch (cause) {
+    if (cause instanceof FileTooLargeError) throw new CommandError(`cannot read ${path}: ${cause.message}`);
     throw new CommandError(`cannot read ${path}: ${(cause as NodeJS.ErrnoException).code ?? "error"}`);
   }
 }
@@ -58,15 +61,15 @@ export function writeText(io: Io, path: string, text: string): void {
 
 /**
  * The engine's source port, bound to a checkout on disk. A path a scanner reports is read
- * only when it stays inside `root`, so a log that names `../../somewhere` reads nothing.
+ * only when it stays inside `root`, also once symlinks are resolved, so a log that names
+ * `../../somewhere`, or a link in the checkout that points there, reads nothing.
  */
 export function sourceReader(root: string): SourceReader {
   return (file) => {
-    const path = resolve(root, file);
-    const inside = relative(root, path);
-    if (!inside || inside.startsWith("..") || isAbsolute(inside)) return undefined;
+    const path = containedPath(root, file);
+    if (path === undefined || path === resolve(root)) return undefined;
     try {
-      return readFileSync(path, "utf8");
+      return readTextCapped(path);
     } catch {
       return undefined;
     }

@@ -145,6 +145,9 @@ const RESOURCE_TYPES: [RegExp, Tone][] = [
 /** What a Diagram edge's access type is drawn as. */
 const ACCESS_LABELS: Record<string, string> = { "runs-as": "runs as", read: "read", write: "write", admin: "admin", unscoped: "unscoped" };
 
+/** `table[key]` when `table` has it as its own key: a key such as "constructor" or "__proto__" must not read Object.prototype. */
+const own = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined);
+
 const slug = (text: string) => text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).join("-");
 
 /** The address `terraformBlocks` finds a resource's block under: no module path, no index. */
@@ -224,7 +227,7 @@ function fromDiagram(model: z.infer<typeof diagramModelSchema>, addresses: reado
     (n): Draft => ({
       id: n.id,
       label: n.label,
-      tone: DIAGRAM_KINDS[n.kind] ?? DIAGRAM_CATEGORIES[n.category] ?? { type: "cloud" },
+      tone: own(DIAGRAM_KINDS, n.kind) ?? own(DIAGRAM_CATEGORIES, n.category) ?? { type: "cloud" },
       resources: [],
       ...(n.position ? { pinned: n.position } : {}),
     }),
@@ -255,7 +258,7 @@ function fromDiagram(model: z.infer<typeof diagramModelSchema>, addresses: reado
   for (const d of drafts) d.sublabel = [...d.resources].sort((a, b) => a.length - b.length || compareText(a, b))[0] ?? d.id;
 
   const edges = model.edges.map((e): Edge => {
-    const access = e.access === undefined ? undefined : (ACCESS_LABELS[e.access] ?? e.access);
+    const access = e.access === undefined ? undefined : (own(ACCESS_LABELS, e.access) ?? e.access);
     return { from: e.source, to: e.target, ...(access ? { label: e.conditional ? `${access}, conditional` : access } : {}) };
   });
   return { drafts, edges: unique(edges) };
@@ -303,7 +306,9 @@ function fromGraph(graph: z.infer<typeof graphExportSchema>, notes: string[]): {
     const draft: Draft = { id: ids.get(index) as string, label: name, sublabel: n.kind === "resource" ? (n.type ?? n.kind) : n.kind, tone, resources: [], ...(banded && region ? { group: region } : {}) };
     if (address) {
       const local = localAddress(address);
-      claims.set(local, [...(claims.get(local) ?? []), draft]);
+      const owners = claims.get(local);
+      if (owners) owners.push(draft);
+      else claims.set(local, [draft]);
     }
     return draft;
   });
@@ -322,7 +327,12 @@ function fromGraph(graph: z.infer<typeof graphExportSchema>, notes: string[]): {
   );
 
   const groups = new Map<string, string[]>();
-  for (const d of drafts) if (d.group) groups.set(d.group, [...(groups.get(d.group) ?? []), d.id]);
+  for (const d of drafts) {
+    if (!d.group) continue;
+    const wraps = groups.get(d.group);
+    if (wraps) wraps.push(d.id);
+    else groups.set(d.group, [d.id]);
+  }
   const boundaries = [...groups].sort(([a], [b]) => compareText(a, b)).map(([label, wraps]) => ({ label, wraps }));
   return { drafts, edges, boundaries };
 }
@@ -337,7 +347,11 @@ function place(drafts: Draft[], edges: Edge[], notes: string[]): Map<string, [nu
 
   const out = new Map<string, [number, number]>();
   const bands = new Map<string, Draft[]>();
-  for (const d of drafts) bands.set(d.group ?? "", [...(bands.get(d.group ?? "") ?? []), d]);
+  for (const d of drafts) {
+    const band = bands.get(d.group ?? "");
+    if (band) band.push(d);
+    else bands.set(d.group ?? "", [d]);
+  }
   let top = MARGIN;
   for (const [, members] of [...bands].sort(([a], [b]) => compareText(a, b))) {
     const inBand = new Set(members.map((d) => d.id));
@@ -369,32 +383,47 @@ function layered(ids: string[], edges: Edge[], top: number, out: Map<string, [nu
   const alone = ids.filter((id) => !succ.get(id)?.length && !pred.get(id)?.length);
 
   // Back edges, found from the nodes nothing points at first, are left out of the ranking.
+  // The search keeps its own stack, so a long chain of connections cannot overflow the call stack.
   const state = new Map<string, 1 | 2>();
   const back = new Set<string>();
-  const visit = (id: string) => {
-    state.set(id, 1);
-    for (const next of succ.get(id) ?? []) {
-      if (state.get(next) === 1) back.add(`${id}\n${next}`);
-      else if (!state.has(next)) visit(next);
+  const order: string[] = []; // every node after all it points at (forward edges only)
+  for (const root of [...linked.filter((n) => !pred.get(n)?.length), ...linked]) {
+    if (state.has(root)) continue;
+    state.set(root, 1);
+    const stack: { id: string; next: number }[] = [{ id: root, next: 0 }];
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1] as { id: string; next: number };
+      const targets = succ.get(frame.id) ?? [];
+      if (frame.next < targets.length) {
+        const next = targets[frame.next++] as string;
+        if (state.get(next) === 1) back.add(`${frame.id}\n${next}`);
+        else if (!state.has(next)) {
+          state.set(next, 1);
+          stack.push({ id: next, next: 0 });
+        }
+      } else {
+        state.set(frame.id, 2);
+        order.push(frame.id);
+        stack.pop();
+      }
     }
-    state.set(id, 2);
-  };
-  for (const id of [...linked.filter((n) => !pred.get(n)?.length), ...linked]) if (!state.has(id)) visit(id);
+  }
   const forward = (from: string, to: string) => !back.has(`${from}\n${to}`);
 
+  // Each node's column is the longest forward path to it: in reverse finishing order every
+  // node comes after everything that points at it.
   const rank = new Map<string, number>();
-  const rankOf = (id: string): number => {
-    const known = rank.get(id);
-    if (known !== undefined) return known;
-    rank.set(id, 0);
-    const r = Math.max(0, ...(pred.get(id) ?? []).filter((p) => forward(p, id)).map((p) => rankOf(p) + 1));
+  for (const id of order.toReversed()) {
+    let r = 0;
+    for (const p of pred.get(id) ?? []) if (forward(p, id)) r = Math.max(r, (rank.get(p) ?? 0) + 1);
     rank.set(id, r);
-    return r;
-  };
+  }
   const columns: string[][] = [];
   for (const id of linked) {
-    const r = rankOf(id);
-    columns[r] = [...(columns[r] ?? []), id];
+    const r = rank.get(id) ?? 0;
+    const column = columns[r];
+    if (column) column.push(id);
+    else columns[r] = [id];
   }
 
   const row = new Map<string, number>();
@@ -416,7 +445,7 @@ function layered(ids: string[], edges: Edge[], top: number, out: Map<string, [nu
     for (const column of columns.slice(0, -1).toReversed()) sweep(column, succ);
   }
 
-  const tallest = Math.max(0, ...columns.map((c) => c.length));
+  const tallest = columns.reduce((most, c) => Math.max(most, c.length), 0);
   for (const [c, column] of columns.entries()) {
     const offset = ((tallest - column.length) * ROW) / 2;
     for (const [r, id] of column.entries()) out.set(id, [MARGIN + c * COLUMN, Math.round(top + offset + r * ROW)]);
