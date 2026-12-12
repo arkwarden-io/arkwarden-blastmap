@@ -1,0 +1,819 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>checkout-platform · blastmap</title>
+<style>
+/* Visual vocabulary follows Archify's DESIGN.md (dark "classic" preset):
+   midnight canvas, ink-mask panels, one mono family, semantic tone colours. */
+:root {
+  --canvas: #020617;
+  --mask: #0f172a;
+  --ink: #ffffff;
+  --muted: #94a3b8;
+  --dim: #475569;
+  --border: #1e293b;
+  --lane-stroke: #334155;
+
+  --frontend-stroke: #22d3ee;
+  --backend-stroke: #34d399;
+  --database-stroke: #a78bfa;
+  --cloud-stroke: #fbbf24;
+  --security-stroke: #fb7185;
+  --messagebus-stroke: #fb923c;
+  --external-stroke: #94a3b8;
+
+  --sev-critical: #f43f5e;
+  --sev-high: #fb923c;
+  --sev-medium: #facc15;
+  --sev-low: #60a5fa;
+
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --r-precise: 0.2rem;
+  --r-control: 0.5rem;
+  --r-panel: 1rem;
+  --t: 160ms;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--canvas); color: var(--ink); }
+body { font: 400 0.75rem/1.55 var(--mono); min-height: 100vh; }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--frontend-stroke); outline-offset: 2px; }
+
+.label {
+  font-size: 0.625rem; font-weight: 700; letter-spacing: 0.12em;
+  text-transform: uppercase; color: var(--muted);
+}
+
+/* Header */
+.top {
+  display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem;
+  flex-wrap: wrap; padding: 1.5rem 2rem 1rem;
+}
+.top h1 { margin: 0; font-size: 1.5rem; font-weight: 700; line-height: 1.2; letter-spacing: -0.025em; }
+.top .sub { margin-top: 0.35rem; color: var(--muted); }
+.summary { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.stat {
+  border: 1px solid var(--border); background: var(--mask); border-radius: var(--r-control);
+  padding: 0.4rem 0.7rem; display: flex; gap: 0.5rem; align-items: baseline;
+}
+.stat b { font-size: 0.875rem; }
+
+/* Layout */
+.layout {
+  display: grid; gap: 1rem; padding: 0 2rem 2rem;
+  grid-template-columns: 17.5rem minmax(0, 1fr);
+  grid-template-areas: "rail stage" "rail passport";
+  grid-template-rows: auto 1fr;
+  align-items: start;
+}
+.rail { grid-area: rail; }
+.stage { grid-area: stage; }
+.passport { grid-area: passport; }
+@media (max-width: 800px) { .layout { grid-template-columns: 1fr; grid-template-areas: "stage" "passport" "rail"; padding: 0 1rem 1rem; } .top { padding: 1rem; } }
+
+.panel { background: var(--mask); border: 1px solid var(--border); border-radius: var(--r-panel); padding: 1.25rem; }
+
+/* Filter rail */
+.rail { display: flex; flex-direction: column; gap: 1.1rem; }
+.group { display: flex; flex-direction: column; gap: 0.5rem; }
+.chips { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.chip {
+  display: inline-flex; align-items: center; gap: 0.4rem; cursor: pointer;
+  border: 1px solid var(--border); background: transparent; border-radius: 999px;
+  padding: 0.25rem 0.6rem; color: var(--muted);
+  transition: border-color var(--t), background var(--t), color var(--t);
+}
+.chip:hover { border-color: var(--lane-stroke); color: var(--ink); }
+.chip[aria-pressed="true"] { color: var(--ink); border-color: var(--c, var(--frontend-stroke)); background: color-mix(in srgb, var(--c, var(--frontend-stroke)) 12%, transparent); }
+.chip .dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--c, var(--muted)); }
+.chip[aria-pressed="false"] .dot { background: transparent; box-shadow: inset 0 0 0 1px var(--c, var(--muted)); }
+.chip .n { color: var(--dim); }
+.ev-swatch { width: 1.3rem; height: 0; border-top: 2px solid var(--muted); }
+.ev-swatch.reachable { border-top-style: solid; }
+.ev-swatch.inferred { border-top-style: dotted; }
+.ev-swatch.proven { border-top-style: dashed; border-top-color: var(--ink); }
+
+.search {
+  width: 100%; border: 1px solid var(--border); background: var(--canvas); color: var(--ink);
+  border-radius: var(--r-control); padding: 0.58rem 0.65rem; font: inherit;
+}
+.search::placeholder { color: var(--dim); }
+.search:focus { outline: none; border-color: var(--frontend-stroke); box-shadow: 0 0 0 2px color-mix(in srgb, var(--frontend-stroke) 25%, transparent); }
+
+.toggle { display: flex; align-items: center; gap: 0.6rem; cursor: pointer; color: var(--muted); user-select: none; }
+.toggle input { appearance: none; width: 1.9rem; height: 1.05rem; border-radius: 999px; border: 1px solid var(--lane-stroke); background: var(--canvas); position: relative; cursor: pointer; flex: none; transition: background var(--t), border-color var(--t); }
+.toggle input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 0.7rem; height: 0.7rem; border-radius: 50%; background: var(--muted); transition: transform var(--t), background var(--t); }
+.toggle input:checked { background: color-mix(in srgb, var(--frontend-stroke) 20%, var(--canvas)); border-color: var(--frontend-stroke); }
+.toggle input:checked::after { transform: translateX(0.85rem); background: var(--frontend-stroke); }
+.toggle:hover { color: var(--ink); }
+
+.list { display: flex; flex-direction: column; gap: 0.25rem; max-height: 40rem; overflow-y: auto; margin: 0 -0.5rem; padding: 0 0.5rem; }
+.row {
+  display: grid; grid-template-columns: 1.4rem 1fr; gap: 0.55rem; text-align: left; cursor: pointer;
+  border: 1px solid transparent; background: transparent; border-radius: var(--r-control); padding: 0.45rem 0.5rem;
+  transition: background var(--t), border-color var(--t);
+}
+.row:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.row[aria-current="true"] { border-color: var(--c); background: color-mix(in srgb, var(--c) 9%, transparent); }
+.row .t { font-weight: 600; line-height: 1.4; }
+.row .m { color: var(--dim); font-size: 0.6875rem; overflow-wrap: anywhere; }
+.sev {
+  display: inline-grid; place-items: center; width: 1.4rem; height: 1.4rem; border-radius: var(--r-precise);
+  font-size: 0.625rem; font-weight: 700; color: var(--canvas); background: var(--c);
+}
+.empty { color: var(--dim); padding: 0.5rem 0; }
+.subhead { margin-top: 0.4rem; }
+
+/* Canvas */
+.stage { padding: 1rem; overflow: hidden; }
+.stage-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: 0 0.25rem 0.75rem; flex-wrap: wrap; }
+.receipt { color: var(--muted); }
+.receipt b { color: var(--ink); font-weight: 600; }
+.canvas-wrap { overflow-x: auto; border-radius: 0.6rem; background:
+  radial-gradient(circle, color-mix(in srgb, var(--lane-stroke) 55%, transparent) 1px, transparent 1.2px) 0 0 / 22px 22px,
+  var(--canvas); }
+svg.map { display: block; min-width: 1040px; width: 100%; height: auto; }
+
+.map text { font-family: var(--mono); }
+.node rect.card { stroke-width: 1.25px; transition: opacity var(--t); }
+.node { transition: opacity var(--t); }
+.node .title { font-size: 12px; font-weight: 600; fill: var(--ink); }
+.node .sublabel { font-size: 10px; fill: var(--muted); }
+.node .kind { font-size: 8px; font-weight: 700; letter-spacing: 0.12em; fill: var(--muted); text-transform: uppercase; }
+.map.has-sel .node.dim { opacity: 0.3; }
+.map.has-sel .edge.dim { opacity: 0.25; }
+.edge path { fill: none; stroke: var(--lane-stroke); stroke-width: 1.4px; }
+.edge rect { fill: var(--mask); stroke: var(--lane-stroke); stroke-width: 0.75px; }
+.edge text { font-size: 9.5px; fill: var(--muted); }
+.edge { transition: opacity var(--t); }
+.boundary rect.frame { fill: color-mix(in srgb, var(--cloud-stroke) 3%, transparent); stroke: color-mix(in srgb, var(--cloud-stroke) 42%, var(--lane-stroke)); stroke-width: 1px; }
+.boundary rect.frame.security-group { fill: none; stroke: color-mix(in srgb, var(--security-stroke) 58%, var(--lane-stroke)); stroke-dasharray: 4 3; }
+.boundary rect.chip { fill: color-mix(in srgb, var(--cloud-stroke) 10%, var(--mask)); stroke: color-mix(in srgb, var(--cloud-stroke) 38%, var(--mask)); stroke-width: 0.8px; }
+.boundary text { font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; fill: color-mix(in srgb, var(--cloud-stroke) 80%, var(--ink)); }
+
+.hop { fill: none; stroke-width: 2.4px; stroke-linecap: round; }
+.hop.reachable { stroke-dasharray: none; }
+.hop.inferred { stroke-dasharray: 1.5 5; }
+.hop.proven { stroke-dasharray: 9 6; animation: flow 1.1s linear infinite; }
+.hop.faint { stroke-width: 2px; opacity: 0.3; animation: none; }
+@keyframes flow { to { stroke-dashoffset: -15; } }
+.origin-ring { fill: none; stroke-width: 2px; filter: drop-shadow(0 0 7px var(--c)); }
+.risk-ring { fill: none; stroke-width: 1.5px; stroke-dasharray: 5 4; }
+.risk-tag rect { stroke-width: 0.8px; }
+.risk-tag text { font-size: 8px; font-weight: 700; letter-spacing: 0.12em; }
+
+.badge { cursor: pointer; }
+.badge rect { stroke: var(--canvas); stroke-width: 2px; }
+.badge text { font-size: 9.5px; font-weight: 700; fill: var(--canvas); }
+.badge:hover rect, .badge:focus-visible rect { stroke: var(--ink); }
+.badge:focus { outline: none; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; margin: 0.9rem 0.25rem 0; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 0.45rem; }
+.legend i { display: inline-block; }
+.legend .sw { width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--c); }
+.legend .ln { width: 1.6rem; border-top: 2px solid var(--muted); }
+.legend .ln.dash { border-top-style: dashed; border-top-color: var(--ink); }
+.legend .ln.dot { border-top-style: dotted; }
+.legend .ring { width: 0.85rem; height: 0.85rem; border-radius: 3px; border: 2px solid var(--muted); box-shadow: 0 0 6px var(--muted); }
+.legend .ring.risk { border-style: dashed; box-shadow: none; }
+
+/* Passport (detail) */
+.passport { columns: 2 20rem; column-gap: 2.5rem; }
+.passport > * { break-inside: avoid; margin: 0 0 1rem; }
+.passport > :last-child { margin-bottom: 0; }
+.passport h2 { margin: 0.35rem 0 0; font-size: 0.875rem; font-weight: 600; line-height: 1.4; }
+.tagline { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.sevtag { font-size: 0.625rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; padding: 0.15rem 0.45rem; border-radius: var(--r-precise); color: var(--canvas); background: var(--c); }
+.kv { display: grid; grid-template-columns: 5.5rem 1fr; gap: 0.3rem 0.75rem; }
+.kv dt { color: var(--dim); }
+.kv dd { margin: 0; overflow-wrap: anywhere; }
+.loc { color: var(--frontend-stroke); }
+.note { color: var(--muted); margin: 0; }
+.chain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+.chain li { display: grid; grid-template-columns: 1fr auto; gap: 0.5rem; align-items: center; padding: 0.35rem 0.5rem; border: 1px solid var(--border); border-radius: var(--r-control); }
+.chain .ev { font-size: 0.5625rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; padding: 0.1rem 0.35rem; border-radius: 999px; border: 1px solid var(--lane-stroke); color: var(--muted); }
+.chain .ev.proven { color: var(--ink); border-color: var(--ink); }
+.chain .ev.inferred { border-style: dashed; }
+.risk-list { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.risk-list span { border: 1px dashed var(--c); border-radius: var(--r-control); padding: 0.2rem 0.5rem; }
+.actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.btn { cursor: pointer; border: 1px solid var(--border); background: color-mix(in srgb, var(--ink) 3%, var(--mask)); border-radius: var(--r-control); padding: 0.5rem 0.875rem; transition: border-color var(--t), background var(--t); }
+.btn:hover { border-color: var(--lane-stroke); background: color-mix(in srgb, var(--ink) 6%, var(--mask)); }
+.btn.primary { border-color: color-mix(in srgb, var(--frontend-stroke) 60%, var(--border)); color: var(--frontend-stroke); }
+
+@media (prefers-reduced-motion: reduce) {
+  .hop.proven { animation: none; }
+  * { transition: none !important; }
+}
+
+/* Comparison and grouping */
+.chg { display: inline-block; font-size: 0.5625rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; padding: 0.05rem 0.35rem; border-radius: var(--r-precise); vertical-align: 0.1em; }
+.chg.new { color: var(--canvas); background: var(--frontend-stroke); }
+.chg.fixed { color: var(--canvas); background: var(--backend-stroke); }
+.row.fixed .t { color: var(--muted); }
+.row.fixed .sev { opacity: 0.55; }
+.hop.fixed { stroke: var(--dim) !important; stroke-dasharray: 3 5; animation: none; }
+.group-head { display: flex; justify-content: space-between; gap: 0.5rem; margin: 0.6rem 0.5rem 0.1rem; padding-bottom: 0.25rem; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 0.6875rem; overflow-wrap: anywhere; }
+.group-head .n { color: var(--dim); }
+</style>
+</head>
+<body>
+<header class="top">
+  <div>
+    <div class="label">blastmap</div>
+    <h1 id="title"></h1>
+    <div class="sub" id="subtitle"></div>
+  </div>
+  <div class="summary" id="summary" aria-live="polite"></div>
+</header>
+<main class="layout">
+  <aside class="panel rail" aria-label="Filters and findings">
+    <div class="group" id="g-change" hidden><div class="label">Change</div><div class="chips" id="f-change"></div></div>
+    <div class="group"><div class="label">Severity</div><div class="chips" id="f-sev"></div></div>
+    <div class="group"><div class="label">Scanner</div><div class="chips" id="f-tool"></div></div>
+    <div class="group"><div class="label">Path evidence</div><div class="chips" id="f-ev"></div></div>
+    <div class="group">
+      <label class="toggle"><input type="checkbox" id="exposed"> Only reachable from the internet</label>
+      <label class="toggle"><input type="checkbox" id="showall"> Show every path at once</label>
+      <label class="toggle"><input type="checkbox" id="accepted"> Show accepted findings</label>
+      <label class="toggle"><input type="checkbox" id="group"> Group by resource</label>
+    </div>
+    <input class="search" id="q" type="search" placeholder="Filter by rule, file, component…" aria-label="Filter findings">
+    <div class="group">
+      <div class="label" style="display:flex;justify-content:space-between"><span>Findings</span><span id="list-count"></span></div>
+      <div class="list" id="list"></div>
+    </div>
+  </aside>
+  <section class="panel stage" aria-label="Architecture map">
+    <div class="stage-head">
+      <div class="label">Architecture</div>
+      <div class="receipt" id="receipt" aria-live="polite"></div>
+    </div>
+    <div class="canvas-wrap"><svg class="map" id="map" role="img" aria-label="Architecture map with findings"></svg></div>
+    <div class="legend">
+      <span><i class="sw" style="--c:var(--sev-critical)"></i>Critical</span>
+      <span><i class="sw" style="--c:var(--sev-high)"></i>High</span>
+      <span><i class="sw" style="--c:var(--sev-medium)"></i>Medium</span>
+      <span><i class="sw" style="--c:var(--sev-low)"></i>Low</span>
+      <span><i class="ln dash"></i>Proven by the scanner</span>
+      <span><i class="ln"></i>Reachable through the architecture</span>
+      <span><i class="ln dot"></i>Inferred</span>
+      <span><i class="ring"></i>Where it starts</span>
+      <span><i class="ring risk"></i>At risk</span>
+    </div>
+  </section>
+  <aside class="panel passport" id="passport" aria-label="Finding detail" aria-live="polite"></aside>
+</main>
+<script type="application/json" id="blastmap-data">{"schema":"blast.document/v1","title":"checkout-platform","subtitle":"Generated by blastmap import from real Semgrep, Trivy and Checkov SARIF for examples/checkout-platform.","architecture":{"components":[{"id":"internet","label":"Internet","sublabel":"any client","type":"external","pos":[40,230],"size":[150,60],"entry":true},{"id":"alb","label":"Load balancer","sublabel":"aws_lb.public :80","type":"cloud","pos":[250,230],"size":[150,60]},{"id":"api","label":"Checkout API","sublabel":"api/ · Express","type":"backend","pos":[460,230],"size":[150,60]},{"id":"orders-db","label":"Orders DB","sublabel":"aws_db_instance.orders","type":"database","pos":[690,100],"size":[170,60],"asset":true},{"id":"queue","label":"Jobs queue","sublabel":"aws_sqs_queue.jobs","type":"messagebus","pos":[690,360],"size":[170,60]},{"id":"worker","label":"Invoice worker","sublabel":"worker/ · Python","type":"backend","pos":[920,360],"size":[150,60]},{"id":"worker-role","label":"Worker IAM role","sublabel":"aws_iam_role.worker","type":"security","pos":[1130,360],"size":[160,60]},{"id":"invoices","label":"Invoices bucket","sublabel":"aws_s3_bucket.invoices","type":"cloud","kind":"s3 bucket","pos":[1130,100],"size":[160,60],"asset":true}],"boundaries":[{"label":"AWS eu-west-1 · terraform/","kind":"region","wraps":["alb","api","orders-db","queue","worker","worker-role","invoices"]},{"label":"sg checkout-alb","kind":"security-group","wraps":["alb"]}],"connections":[{"from":"internet","to":"alb","label":"HTTP :80"},{"from":"alb","to":"api","label":"forward"},{"from":"api","to":"orders-db","label":"SQL"},{"from":"api","to":"queue","label":"enqueue"},{"from":"queue","to":"worker","label":"poll"},{"from":"worker","to":"worker-role","label":"assumes"},{"from":"worker-role","to":"invoices","label":"s3:*"}]},"findings":[{"id":"F01","severity":"critical","tool":"Semgrep","rule":"rules.express-sql-injection","kind":"code","title":"Request input reaches a SQL query built by string concatenation.","cwe":"CWE-89","component":"api","location":{"file":"api/src/orders.ts","line":9},"paths":[{"evidence":"reachable","nodes":["internet","alb","api","orders-db"]}],"impact":["orders-db"]},{"id":"F02","severity":"critical","tool":"Trivy","rule":"AWS-0054","kind":"config","title":"Use of plain HTTP.","component":"alb","resource":"aws_lb_listener.http","location":{"file":"terraform/main.tf","line":27},"note":"Listener for application load balancer does not use HTTPS.","paths":[{"evidence":"reachable","nodes":["internet","alb"]}],"impact":[],"also":[{"tool":"Checkov","rule":"CKV_AWS_2","location":{"file":"terraform/main.tf","line":27}}]},{"id":"F03","severity":"critical","tool":"Trivy","rule":"CVE-2020-14343","kind":"dependency","title":"PyYAML 5.3.1: incomplete fix for CVE-2020-1747","component":"worker","location":{"file":"worker/requirements.txt","line":2},"fix":"Upgrade PyYAML to 5.4 or later.","paths":[{"evidence":"inferred","nodes":["internet","alb","api","queue","worker","worker-role","invoices"]}],"impact":["invoices"]},{"id":"F04","severity":"high","tool":"Checkov","rule":"CKV_AWS_16","kind":"config","title":"Ensure all data stored in the RDS is securely encrypted at rest","component":"orders-db","resource":"aws_db_instance.orders","location":{"file":"terraform/main.tf","line":38},"paths":[],"impact":["orders-db"],"also":[{"tool":"Trivy","rule":"AWS-0080","location":{"file":"terraform/main.tf","line":45}}]},{"id":"F05","severity":"high","tool":"Checkov","rule":"CKV_AWS_288","kind":"config","title":"Ensure IAM policies does not allow data exfiltration","component":"worker-role","resource":"aws_iam_role_policy.worker","location":{"file":"terraform/main.tf","line":65},"paths":[{"evidence":"reachable","nodes":["worker-role","invoices"]}],"impact":["invoices"]},{"id":"F06","severity":"high","tool":"Checkov","rule":"CKV_AWS_289","kind":"config","title":"Ensure IAM policies does not allow permissions management / resource exposure without constraints","component":"worker-role","resource":"aws_iam_role_policy.worker","location":{"file":"terraform/main.tf","line":65},"paths":[{"evidence":"reachable","nodes":["worker-role","invoices"]}],"impact":["invoices"]},{"id":"F07","severity":"high","tool":"Checkov","rule":"CKV_AWS_290","kind":"config","title":"Ensure IAM policies does not allow write access without constraints","component":"worker-role","resource":"aws_iam_role_policy.worker","location":{"file":"terraform/main.tf","line":65},"paths":[{"evidence":"reachable","nodes":["worker-role","invoices"]}],"impact":["invoices"]},{"id":"F08","severity":"high","tool":"Checkov","rule":"CKV_AWS_355","kind":"config","title":"Ensure no IAM policies documents allow \"*\" as a statement's resource for restrictable actions","component":"worker-role","resource":"aws_iam_role_policy.worker","location":{"file":"terraform/main.tf","line":65},"paths":[{"evidence":"reachable","nodes":["worker-role","invoices"]}],"impact":["invoices"]},{"id":"F09","severity":"high","tool":"Checkov","rule":"CKV2_AWS_6","kind":"config","title":"Ensure that S3 bucket has a Public Access block","component":"invoices","resource":"aws_s3_bucket.invoices","location":{"file":"terraform/main.tf","line":78},"paths":[{"evidence":"reachable","nodes":["internet","invoices"]}],"impact":["invoices"]},{"id":"F10","severity":"high","tool":"Checkov","rule":"CKV_AWS_20","kind":"config","title":"S3 Bucket has an ACL defined which allows public READ access.","component":"invoices","resource":"aws_s3_bucket.invoices","location":{"file":"terraform/main.tf","line":78},"paths":[{"evidence":"reachable","nodes":["internet","invoices"]}],"impact":["invoices"],"also":[{"tool":"Trivy","rule":"AWS-0092","location":{"file":"terraform/main.tf","line":92}}]},{"id":"F11","severity":"high","tool":"Semgrep","rule":"rules.jwt-decode-without-verify","kind":"code","title":"The token is decoded without verifying its signature, so any caller can forge claims.","cwe":"CWE-347","component":"api","location":{"file":"api/src/auth.ts","line":6},"paths":[{"evidence":"reachable","nodes":["internet","alb","api","orders-db"]}],"impact":["orders-db"]},{"id":"F12","severity":"high","tool":"Trivy","rule":"CVE-2020-8203","kind":"dependency","title":"lodash 4.17.15: nodejs-lodash: prototype pollution in zipObjectDeep function","component":"api","location":{"file":"api/package-lock.json","line":25},"fix":"Upgrade lodash to 4.17.19 or later.","paths":[{"evidence":"inferred","nodes":["internet","alb","api","orders-db"]}],"impact":["orders-db"]},{"id":"F13","severity":"high","tool":"Trivy","rule":"CVE-2021-23337","kind":"dependency","title":"lodash 4.17.15: nodejs-lodash: command injection via template","component":"api","location":{"file":"api/package-lock.json","line":25},"fix":"Upgrade lodash to 4.17.21 or later.","paths":[{"evidence":"inferred","nodes":["internet","alb","api","orders-db"]}],"impact":["orders-db"]},{"id":"F14","severity":"high","tool":"Trivy","rule":"CVE-2026-4800","kind":"dependency","title":"lodash 4.17.15: lodash: Arbitrary code execution via untrusted input in template imports","component":"api","location":{"file":"api/package-lock.json","line":25},"fix":"Upgrade lodash to 4.18.0 or later.","paths":[{"evidence":"inferred","nodes":["internet","alb","api","orders-db"]}],"impact":["orders-db"]},{"id":"F15","severity":"high","tool":"Trivy","rule":"NSWG-ECO-516","kind":"dependency","title":"lodash 4.17.15: Allocation of Resources Without Limits or Throttling","component":"api","location":{"file":"api/package-lock.json","line":25},"fix":"Upgrade lodash to \u003e=4.17.19 or later.","paths":[{"evidence":"inferred","nodes":["internet","alb","api","orders-db"]}],"impact":["orders-db"]},{"id":"F16","severity":"high","tool":"Trivy","rule":"AWS-0052","kind":"config","title":"Load balancers should drop invalid headers","component":"alb","resource":"aws_lb.public","location":{"file":"terraform/main.tf","line":20},"note":"Application load balancer is not set to drop invalid headers.","paths":[],"impact":[],"also":[{"tool":"Checkov","rule":"CKV_AWS_131","location":{"file":"terraform/main.tf","line":20}}]},{"id":"F17","severity":"high","tool":"Trivy","rule":"AWS-0053","kind":"config","title":"Load balancer is exposed to the internet.","component":"alb","resource":"aws_lb.public","location":{"file":"terraform/main.tf","line":23},"note":"Load balancer is exposed publicly.","paths":[{"evidence":"reachable","nodes":["internet","alb"]}],"impact":[],"accepted":"The checkout API is public by design; the load balancer is its front door."},{"id":"F18","severity":"high","tool":"Trivy","rule":"AWS-0096","kind":"config","title":"Unencrypted SQS queue.","component":"queue","resource":"aws_sqs_queue.jobs","location":{"file":"terraform/main.tf","line":49},"note":"Queue is not encrypted","paths":[],"impact":[],"also":[{"tool":"Checkov","rule":"CKV_AWS_27","location":{"file":"terraform/main.tf","line":49}}]},{"id":"F19","severity":"high","tool":"Trivy","rule":"AWS-0345","kind":"config","title":"Disallow unrestricted S3 IAM Policies","component":"worker-role","resource":"aws_iam_role_policy.worker","location":{"file":"terraform/main.tf","line":68},"note":"IAM role uses a policy that allows 's3:*' action","paths":[{"evidence":"reachable","nodes":["worker-role","invoices"]}],"impact":["invoices"]},{"id":"F20","severity":"high","tool":"Trivy","rule":"AWS-0132","kind":"config","title":"S3 encryption should use Customer Managed Keys","component":"invoices","resource":"aws_s3_bucket.invoices","location":{"file":"terraform/main.tf","line":78},"note":"Bucket does not encrypt data with a customer managed key.","paths":[],"impact":["invoices"],"also":[{"tool":"Checkov","rule":"CKV_AWS_145","location":{"file":"terraform/main.tf","line":78}}]},{"id":"F21","severity":"high","tool":"Trivy","rule":"AWS-0086","kind":"config","title":"S3 Access block should block public ACL","component":"invoices","resource":"aws_s3_bucket_public_access_block.invoices","location":{"file":"terraform/main.tf","line":84},"note":"Public access block does not block public ACLs","paths":[{"evidence":"reachable","nodes":["internet","invoices"]}],"impact":["invoices"],"also":[{"tool":"Checkov","rule":"CKV_AWS_53","location":{"file":"terraform/main.tf","line":82}}]},{"id":"F22","severity":"high","tool":"Trivy","rule":"AWS-0087","kind":"config","title":"S3 Access block should block public policy","component":"invoices","resource":"aws_s3_bucket_public_access_block.invoices","location":{"file":"terraform/main.tf","line":85},"note":"Public access block does not block public policies","paths":[{"evidence":"reachable","nodes":["internet","invoices"]}],"impact":["invoices"],"also":[{"tool":"Checkov","rule":"CKV_AWS_54","location":{"file":"terraform/main.tf","line":82}}]},{"id":"F23","severity":"high","tool":"Trivy","rule":"AWS-0091","kind":"config","title":"S3 Access Block should Ignore Public ACL","component":"invoices","resource":"aws_s3_bucket_public_access_block.invoices","location":{"file":"terraform/main.tf","line":86},"note":"Public access block does not ignore public ACLs","paths":[{"evidence":"reachable","nodes":["internet","invoices"]}],"impact":["invoices"],"also":[{"tool":"Checkov","rule":"CKV_AWS_55","location":{"file":"terraform/main.tf","line":82}}]},{"id":"F24","severity":"high","tool":"Trivy","rule":"AWS-0093","kind":"config","title":"S3 Access block should restrict public bucket to limit access","component":"invoices","resource":"aws_s3_bucket_public_access_block.invoices","location":{"file":"terraform/main.tf","line":87},"note":"Public access block does not restrict public buckets","paths":[{"evidence":"reachable","nodes":["internet","invoices"]}],"impact":["invoices"],"also":[{"tool":"Checkov","rule":"CKV_AWS_56","location":{"file":"terraform/main.tf","line":82}}]},{"id":"F25","severity":"high","tool":"Trivy","rule":"CVE-2018-18074","kind":"dependency","title":"requests 2.19.1: python-requests: Redirect from HTTPS to HTTP does not remove Authorization header","component":"worker","location":{"file":"worker/requirements.txt","line":3},"fix":"Upgrade requests to 2.20.0 or later.","paths":[{"evidence":"inferred","nodes":["internet","alb","api","queue","worker","worker-role","invoices"]}],"impact":["invoices"]},{"id":"F26","severity":"medium","tool":"Checkov","rule":"CKV_AWS_260","kind":"config","title":"Ensure no security groups allow ingress from 0.0.0.0:0 to port 80","component":"alb","resource":"aws_security_group.alb","location":{"file":"terraform/main.tf","line":7},"paths":[{"evidence":"reachable","nodes":["internet","alb"]}],"impact":[],"accepted":"Port 80 is open so the listener can redirect to HTTPS."},{"id":"F27","severity":"medium","tool":"Checkov","rule":"CKV2_AWS_20","kind":"config","title":"Ensure that ALB redirects HTTP requests into HTTPS ones","component":"alb","resource":"aws_lb.public","location":{"file":"terraform/main.tf","line":20},"paths":[],"impact":[]},{"id":"F28","severity":"medium","tool":"Checkov","rule":"CKV2_AWS_28","kind":"config","title":"Ensure public facing ALB are protected by WAF","component":"alb","resource":"aws_lb.public","location":{"file":"terraform/main.tf","line":20},"paths":[],"impact":[]},{"id":"F29","severity":"medium","tool":"Checkov","rule":"CKV_AWS_150","kind":"config","title":"Ensure that Load Balancer has deletion protection enabled","component":"alb","resource":"aws_lb.public","location":{"file":"terraform/main.tf","line":20},"paths":[],"impact":[]},{"id":"F30","severity":"medium","tool":"Checkov","rule":"CKV_AWS_91","kind":"config","title":"Ensure the ELBv2 (Application/Network) has access logging enabled","component":"alb","resource":"aws_lb.public","location":{"file":"terraform/main.tf","line":20},"paths":[],"impact":[]},{"id":"F31","severity":"medium","tool":"Checkov","rule":"CKV_AWS_103","kind":"config","title":"Ensure that load balancer is using at least TLS 1.2","component":"alb","resource":"aws_lb_listener.http","location":{"file":"terraform/main.tf","line":27},"paths":[],"impact":[]},{"id":"F32","severity":"medium","tool":"Checkov","rule":"CKV2_AWS_30","kind":"config","title":"Ensure Postgres RDS as aws_db_instance has Query Logging enabled","component":"orders-db","resource":"aws_db_instance.orders","location":{"file":"terraform/main.tf","line":38},"paths":[],"impact":["orders-db"]},{"id":"F33","severity":"medium","tool":"Checkov","rule":"CKV2_AWS_60","kind":"config","title":"Ensure RDS instance with copy tags to snapshots is enabled","component":"orders-db","resource":"aws_db_instance.orders","location":{"file":"terraform/main.tf","line":38},"paths":[],"impact":["orders-db"]},{"id":"F34","severity":"medium","tool":"Checkov","rule":"CKV_AWS_118","kind":"config","title":"Ensure that enhanced monitoring is enabled for Amazon RDS instances","component":"orders-db","resource":"aws_db_instance.orders","location":{"file":"terraform/main.tf","line":38},"paths":[],"impact":["orders-db"]},{"id":"F35","severity":"medium","tool":"Checkov","rule":"CKV_AWS_129","kind":"config","title":"Ensure that respective logs of Amazon Relational Database Service (Amazon RDS) are enabled","component":"orders-db","resource":"aws_db_instance.orders","location":{"file":"terraform/main.tf","line":38},"paths":[],"impact":["orders-db"]},{"id":"F36","severity":"medium","tool":"Checkov","rule":"CKV_AWS_157","kind":"config","title":"Ensure that RDS instances have Multi-AZ enabled","component":"orders-db","resource":"aws_db_instance.orders","location":{"file":"terraform/main.tf","line":38},"paths":[],"impact":["orders-db"]},{"id":"F37","severity":"medium","tool":"Checkov","rule":"CKV_AWS_161","kind":"config","title":"Ensure RDS database has IAM authentication enabled","component":"orders-db","resource":"aws_db_instance.orders","location":{"file":"terraform/main.tf","line":38},"paths":[],"impact":["orders-db"],"also":[{"tool":"Trivy","rule":"AWS-0176","location":{"file":"terraform/main.tf","line":38}}]},{"id":"F38","severity":"medium","tool":"Checkov","rule":"CKV_AWS_226","kind":"config","title":"Ensure DB instance gets all minor upgrades automatically","component":"orders-db","resource":"aws_db_instance.orders","location":{"file":"terraform/main.tf","line":38},"paths":[],"impact":["orders-db"]},{"id":"F39","severity":"medium","tool":"Checkov","rule":"CKV_AWS_293","kind":"config","title":"Ensure that AWS database instances have deletion protection enabled","component":"orders-db","resource":"aws_db_instance.orders","location":{"file":"terraform/main.tf","line":38},"paths":[],"impact":["orders-db"],"also":[{"tool":"Trivy","rule":"AWS-0177","location":{"file":"terraform/main.tf","line":38}}]},{"id":"F40","severity":"medium","tool":"Checkov","rule":"CKV_AWS_353","kind":"config","title":"Ensure that RDS instances have performance insights enabled","component":"orders-db","resource":"aws_db_instance.orders","location":{"file":"terraform/main.tf","line":38},"paths":[],"impact":["orders-db"],"also":[{"tool":"Trivy","rule":"AWS-0133","location":{"file":"terraform/main.tf","line":38}}]},{"id":"F41","severity":"medium","tool":"Checkov","rule":"CKV2_AWS_61","kind":"config","title":"Ensure that an S3 bucket has a lifecycle configuration","component":"invoices","resource":"aws_s3_bucket.invoices","location":{"file":"terraform/main.tf","line":78},"paths":[],"impact":["invoices"]},{"id":"F42","severity":"medium","tool":"Checkov","rule":"CKV2_AWS_62","kind":"config","title":"Ensure S3 buckets should have event notifications enabled","component":"invoices","resource":"aws_s3_bucket.invoices","location":{"file":"terraform/main.tf","line":78},"paths":[],"impact":["invoices"]},{"id":"F43","severity":"medium","tool":"Checkov","rule":"CKV_AWS_144","kind":"config","title":"Ensure that S3 bucket has cross-region replication enabled","component":"invoices","resource":"aws_s3_bucket.invoices","location":{"file":"terraform/main.tf","line":78},"paths":[],"impact":["invoices"],"accepted":"Invoices are regenerable; cross-region replication is not worth the cost."},{"id":"F44","severity":"medium","tool":"Checkov","rule":"CKV_AWS_18","kind":"config","title":"Ensure the S3 bucket has access logging enabled","component":"invoices","resource":"aws_s3_bucket.invoices","location":{"file":"terraform/main.tf","line":78},"paths":[],"impact":["invoices"],"also":[{"tool":"Trivy","rule":"AWS-0089","location":{"file":"terraform/main.tf","line":78}}]},{"id":"F45","severity":"medium","tool":"Checkov","rule":"CKV_AWS_21","kind":"config","title":"Ensure all data stored in the S3 bucket have versioning enabled","component":"invoices","resource":"aws_s3_bucket.invoices","location":{"file":"terraform/main.tf","line":78},"paths":[],"impact":["invoices"],"also":[{"tool":"Trivy","rule":"AWS-0090","location":{"file":"terraform/main.tf","line":78}}]},{"id":"F46","severity":"medium","tool":"Semgrep","rule":"rules.python-ssrf-from-queue-message","kind":"code","title":"A URL taken from a queue message is requested by the worker without an allow-list.","cwe":"CWE-918","component":"worker","location":{"file":"worker/invoice_worker.py","line":23},"paths":[{"evidence":"reachable","nodes":["internet","alb","api","queue","worker","worker-role","invoices"]}],"impact":["invoices"]},{"id":"F47","severity":"medium","tool":"Trivy","rule":"CVE-2024-29041","kind":"dependency","title":"express 4.17.1: cause malformed URLs to be evaluated","component":"api","location":{"file":"api/package-lock.json","line":17},"fix":"Upgrade express to 4.19.2 or later.","paths":[{"evidence":"inferred","nodes":["internet","alb","api","orders-db"]}],"impact":["orders-db"]},{"id":"F48","severity":"medium","tool":"Trivy","rule":"CVE-2024-43796","kind":"dependency","title":"express 4.17.1: Improper Input Handling in Express Redirects","component":"api","location":{"file":"api/package-lock.json","line":17},"fix":"Upgrade express to 4.20.0 or later.","paths":[{"evidence":"inferred","nodes":["internet","alb","api","orders-db"]}],"impact":["orders-db"]},{"id":"F49","severity":"medium","tool":"Trivy","rule":"CVE-2020-28500","kind":"dependency","title":"lodash 4.17.15: nodejs-lodash: ReDoS via the toNumber, trim and trimEnd functions","component":"api","location":{"file":"api/package-lock.json","line":25},"fix":"Upgrade lodash to 4.17.21 or later.","paths":[{"evidence":"inferred","nodes":["internet","alb","api","orders-db"]}],"impact":["orders-db"]},{"id":"F50","severity":"medium","tool":"Trivy","rule":"CVE-2025-13465","kind":"dependency","title":"lodash 4.17.15: prototype pollution in _.unset and _.omit functions","component":"api","location":{"file":"api/package-lock.json","line":25},"fix":"Upgrade lodash to 4.17.23 or later.","paths":[{"evidence":"inferred","nodes":["internet","alb","api","orders-db"]}],"impact":["orders-db"]},{"id":"F51","severity":"medium","tool":"Trivy","rule":"AWS-0077","kind":"config","title":"RDS Cluster and RDS instance should have backup retention longer than default 1 day","component":"orders-db","resource":"aws_db_instance.orders","location":{"file":"terraform/main.tf","line":38},"note":"Instance has very low backup retention period.","paths":[],"impact":["orders-db"]},{"id":"F52","severity":"medium","tool":"Trivy","rule":"CVE-2023-32681","kind":"dependency","title":"requests 2.19.1: python-requests: Unintended leak of Proxy-Authorization header","component":"worker","location":{"file":"worker/requirements.txt","line":3},"fix":"Upgrade requests to 2.31.0 or later.","paths":[{"evidence":"inferred","nodes":["internet","alb","api","queue","worker","worker-role","invoices"]}],"impact":["invoices"]},{"id":"F53","severity":"medium","tool":"Trivy","rule":"CVE-2024-35195","kind":"dependency","title":"requests 2.19.1: subsequent requests to the same host ignore cert verification","component":"worker","location":{"file":"worker/requirements.txt","line":3},"fix":"Upgrade requests to 2.32.0 or later.","paths":[{"evidence":"inferred","nodes":["internet","alb","api","queue","worker","worker-role","invoices"]}],"impact":["invoices"]},{"id":"F54","severity":"medium","tool":"Trivy","rule":"CVE-2024-47081","kind":"dependency","title":"requests 2.19.1: Requests vulnerable to .netrc credentials leak via malicious URLs","component":"worker","location":{"file":"worker/requirements.txt","line":3},"fix":"Upgrade requests to 2.32.4 or later.","paths":[{"evidence":"inferred","nodes":["internet","alb","api","queue","worker","worker-role","invoices"]}],"impact":["invoices"]},{"id":"F55","severity":"medium","tool":"Trivy","rule":"CVE-2026-25645","kind":"dependency","title":"requests 2.19.1: Requests: Security bypass due to predictable temporary file creation","component":"worker","location":{"file":"worker/requirements.txt","line":3},"fix":"Upgrade requests to 2.33.0 or later.","paths":[{"evidence":"inferred","nodes":["internet","alb","api","queue","worker","worker-role","invoices"]}],"impact":["invoices"]}]}</script>
+<script>
+"use strict";
+(() => {
+  // packages/viewer/src/app.ts
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  var SEVERITIES = ["critical", "high", "medium", "low"];
+  var EVIDENCE = ["proven", "reachable", "inferred"];
+  var CHANGES = ["new", "fixed", "unchanged"];
+  var SEV_LETTER = { critical: "C", high: "H", medium: "M", low: "L" };
+  var SEV_RANK = { critical: 0, high: 1, medium: 2, low: 3 };
+  var CHANGE_RANK = { new: 0, fixed: 1, unchanged: 2 };
+  var TONE_LABEL = {
+    frontend: "frontend",
+    backend: "service",
+    database: "data store",
+    cloud: "cloud",
+    security: "identity",
+    messagebus: "queue",
+    external: "external"
+  };
+  var $ = (selector) => {
+    const found = document.querySelector(selector);
+    if (!found) throw new Error(`the page has no ${selector}`);
+    return found;
+  };
+  var data = JSON.parse($("#blastmap-data").textContent ?? "{}");
+  var arch = data.architecture;
+  var byId = new Map(arch.components.map((c) => [c.id, c]));
+  var entryIds = new Set(arch.components.filter((c) => c.entry).map((c) => c.id));
+  var findings = data.findings.map((f) => ({ ...f, exposed: f.paths.some((p) => entryIds.has(p.nodes[0] ?? "")) })).sort(
+    (a, b) => (a.change ? CHANGE_RANK[a.change] : 0) - (b.change ? CHANGE_RANK[b.change] : 0) || SEV_RANK[a.severity] - SEV_RANK[b.severity] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  );
+  var toolsOf = (f) => [f.tool, ...(f.also ?? []).map((a) => a.tool)];
+  var compare = data.compare ?? null;
+  var live = (f) => f.change !== "fixed";
+  var tools = [...new Set(findings.flatMap(toolsOf))].sort();
+  var state = {
+    sev: new Set(SEVERITIES),
+    tools: new Set(tools),
+    evidence: new Set(EVIDENCE),
+    exposedOnly: false,
+    showAll: false,
+    showAccepted: false,
+    query: "",
+    selected: null,
+    explicitNone: false,
+    change: new Set(compare ? ["new", "fixed"] : CHANGES),
+    grouped: false
+  };
+  function el(tag, attrs = {}, text) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (typeof v === "function") node.addEventListener(k.slice(2), v);
+      else if (k === "style") node.style.cssText = String(v);
+      else node.setAttribute(k, String(v));
+    }
+    if (text !== void 0) node.textContent = text;
+    return node;
+  }
+  function svg(tag, attrs = {}, text) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    if (text !== void 0) node.textContent = text;
+    return node;
+  }
+  var sevVar = (s) => `var(--sev-${s})`;
+  var name = (id) => id == null ? "" : byId.get(id)?.label ?? id;
+  var locText = (f) => f.location ? `${f.location.file}${f.location.line ? `:${f.location.line}` : ""}` : "";
+  var onMap = (f) => f.component != null && byId.has(f.component);
+  function isVisible(f) {
+    if (!state.sev.has(f.severity) || !toolsOf(f).some((t) => state.tools.has(t))) return false;
+    if (f.accepted && !state.showAccepted) return false;
+    if (compare && f.change && !state.change.has(f.change)) return false;
+    if (state.exposedOnly && !f.exposed) return false;
+    if (state.query) {
+      const hay = `${f.id} ${f.title} ${f.rule ?? ""} ${f.tool} ${locText(f)} ${name(f.component)}`.toLowerCase();
+      if (!hay.includes(state.query)) return false;
+    }
+    return true;
+  }
+  var visibleFindings = () => findings.filter(isVisible);
+  function hopsOf(f) {
+    const hops = [];
+    for (const p of f.paths) {
+      if (!state.evidence.has(p.evidence)) continue;
+      for (let i = 0; i < p.nodes.length - 1; i++) hops.push({ from: p.nodes[i], to: p.nodes[i + 1], evidence: p.evidence });
+    }
+    return hops;
+  }
+  var box = (c) => ({
+    x: c.pos[0],
+    y: c.pos[1],
+    w: c.size[0],
+    h: c.size[1],
+    cx: c.pos[0] + c.size[0] / 2,
+    cy: c.pos[1] + c.size[1] / 2
+  });
+  var boxOf = (id) => box(byId.get(id));
+  var connected = new Set(arch.connections.flatMap((e) => [`${e.from}>${e.to}`, `${e.to}>${e.from}`]));
+  function route(fromId, toId) {
+    const a = boxOf(fromId);
+    const b = boxOf(toId);
+    const gap = 6;
+    if (b.x >= a.x + a.w + gap || b.x + b.w <= a.x - gap) {
+      const right = b.x >= a.x + a.w;
+      const sx = right ? a.x + a.w : a.x;
+      const ex = right ? b.x : b.x + b.w;
+      if (Math.abs(a.cy - b.cy) < 1) return { d: `M${sx},${a.cy} H${ex}`, mid: [(sx + ex) / 2, a.cy] };
+      const mx = (sx + ex) / 2;
+      return { d: `M${sx},${a.cy} H${mx} V${b.cy} H${ex}`, mid: [mx, (a.cy + b.cy) / 2] };
+    }
+    const down = b.y >= a.y + a.h;
+    const sy = down ? a.y + a.h : a.y;
+    const ey = down ? b.y : b.y + b.h;
+    if (Math.abs(a.cx - b.cx) < 1) return { d: `M${a.cx},${sy} V${ey}`, mid: [a.cx, (sy + ey) / 2] };
+    const my = (sy + ey) / 2;
+    return { d: `M${a.cx},${sy} V${my} H${b.cx} V${ey}`, mid: [(a.cx + b.cx) / 2, my] };
+  }
+  function arc(fromId, toId) {
+    const a = boxOf(fromId);
+    const b = boxOf(toId);
+    const top = Math.min(a.y, b.y) - 70;
+    return { d: `M${a.cx},${a.y} C${a.cx},${top} ${b.cx},${top} ${b.cx},${b.y}` };
+  }
+  var hopPath = (h) => connected.has(`${h.from}>${h.to}`) ? route(h.from, h.to) : arc(h.from, h.to);
+  function boundaryRect(b) {
+    const boxes = b.wraps.map(boxOf);
+    const pad = b.kind === "security-group" ? 14 : 26;
+    const x = Math.min(...boxes.map((r) => r.x)) - pad;
+    const y = Math.min(...boxes.map((r) => r.y)) - pad - 16;
+    const x2 = Math.max(...boxes.map((r) => r.x + r.w)) + pad;
+    const y2 = Math.max(...boxes.map((r) => r.y + r.h)) + pad;
+    return { x, y, w: x2 - x, h: y2 - y };
+  }
+  var map = $("#map");
+  var LAYER_NAMES = ["boundaries", "edges", "faint", "hops", "rings", "nodes", "badges"];
+  var layers = Object.fromEntries(LAYER_NAMES.map((n) => [n, svg("g", { class: n })]));
+  function buildMap() {
+    const all = arch.components.map(box);
+    const minX = Math.min(...all.map((r) => r.x)) - 60;
+    const minY = Math.min(...all.map((r) => r.y)) - 110;
+    const maxX = Math.max(...all.map((r) => r.x + r.w)) + 60;
+    const maxY = Math.max(...all.map((r) => r.y + r.h)) + 50;
+    map.setAttribute("viewBox", `${minX} ${minY} ${maxX - minX} ${maxY - minY}`);
+    const defs = svg("defs");
+    const markers = [["edge", "var(--lane-stroke)"], ...SEVERITIES.map((s) => [s, sevVar(s)])];
+    for (const [id, color] of markers) {
+      const m = svg("marker", {
+        id: `arrowhead-${id}`,
+        viewBox: "0 0 10 7",
+        refX: 9,
+        refY: 3.5,
+        markerWidth: 9,
+        markerHeight: 7,
+        orient: "auto-start-reverse",
+        markerUnits: "userSpaceOnUse"
+      });
+      m.append(svg("polygon", { points: "0,7 10,3.5 0,0", style: `fill:${color}` }));
+      defs.append(m);
+    }
+    map.append(defs, ...LAYER_NAMES.map((n) => layers[n]));
+    for (const b of arch.boundaries) {
+      const r = boundaryRect(b);
+      const g = svg("g", { class: "boundary" });
+      g.append(svg("rect", { class: `frame ${b.kind ?? "region"}`, x: r.x, y: r.y, width: r.w, height: r.h, rx: b.kind === "security-group" ? 8 : 14 }));
+      const label = b.label.toUpperCase();
+      const w = label.length * 6.4 + 16;
+      g.append(svg("rect", { class: "chip", x: r.x + 14, y: r.y - 9, width: w, height: 18, rx: 5 }));
+      g.append(svg("text", { x: r.x + 22, y: r.y + 3.5 }, label));
+      layers.boundaries.append(g);
+    }
+    for (const e of arch.connections) {
+      const r = route(e.from, e.to);
+      const g = svg("g", { class: "edge", "data-from": e.from, "data-to": e.to });
+      g.append(svg("path", { d: r.d, "marker-end": "url(#arrowhead-edge)" }));
+      if (e.label) {
+        const w = e.label.length * 5.9 + 12;
+        g.append(svg("rect", { x: r.mid[0] - w / 2, y: r.mid[1] - 8, width: w, height: 16, rx: 7 }));
+        g.append(svg("text", { x: r.mid[0], y: r.mid[1] + 3.3, "text-anchor": "middle" }, e.label));
+      }
+      layers.edges.append(g);
+    }
+    for (const c of arch.components) {
+      const b = box(c);
+      const tone = c.type ?? "backend";
+      const g = svg("g", { class: "node", "data-node-id": c.id });
+      const fill = `color-mix(in srgb, var(--${tone}-stroke) 13%, var(--mask))`;
+      const stroke = `color-mix(in srgb, var(--${tone}-stroke) 72%, var(--mask))`;
+      g.append(svg("rect", { class: "card", x: b.x, y: b.y, width: b.w, height: b.h, rx: 8, style: `fill:${fill};stroke:${stroke}` }));
+      g.append(svg("rect", { x: b.x + 10, y: b.y + 11, width: 6, height: 6, rx: 1.5, style: `fill:var(--${tone}-stroke)` }));
+      g.append(svg("text", { class: "kind", x: b.x + 21, y: b.y + 17 }, c.kind ?? TONE_LABEL[tone] ?? tone));
+      g.append(svg("text", { class: "title", x: b.x + 10, y: b.y + 35 }, c.label));
+      if (c.sublabel) g.append(svg("text", { class: "sublabel", x: b.x + 10, y: b.y + 50 }, c.sublabel));
+      g.append(svg("title", {}, [c.label, c.sublabel].filter(Boolean).join(" \xB7 ")));
+      layers.nodes.append(g);
+    }
+  }
+  function currentSelection(visible) {
+    if (state.selected && visible.some((f) => f.id === state.selected)) return findings.find((f) => f.id === state.selected) ?? null;
+    if (state.explicitNone) return null;
+    return visible[0] ?? null;
+  }
+  function drawHops(f, layer, faint) {
+    for (const h of hopsOf(f)) {
+      if (!byId.has(h.from) || !byId.has(h.to)) continue;
+      layer.append(
+        svg("path", {
+          class: `hop ${h.evidence}${faint ? " faint" : ""}${live(f) ? "" : " fixed"}`,
+          d: hopPath(h).d,
+          style: `stroke:${sevVar(f.severity)}`,
+          "marker-end": faint || !live(f) ? "" : `url(#arrowhead-${f.severity})`
+        })
+      );
+    }
+  }
+  function renderMap(visible, sel) {
+    for (const k of ["faint", "hops", "rings", "badges"]) layers[k].replaceChildren();
+    if (state.showAll) {
+      for (const f of visible) if (f !== sel) drawHops(f, layers.faint, true);
+    }
+    const involved = /* @__PURE__ */ new Set();
+    if (sel) {
+      drawHops(sel, layers.hops, false);
+      if (sel.component) involved.add(sel.component);
+      for (const h of hopsOf(sel)) {
+        involved.add(h.from);
+        involved.add(h.to);
+      }
+      for (const id of sel.impact) involved.add(id);
+      const color = sevVar(sel.severity);
+      if (onMap(sel)) {
+        const b = boxOf(sel.component);
+        layers.rings.append(svg("rect", { class: "origin-ring", x: b.x - 4, y: b.y - 4, width: b.w + 8, height: b.h + 8, rx: 11, style: `stroke:${color};--c:${color}` }));
+      }
+      for (const id of sel.impact) {
+        if (!byId.has(id)) continue;
+        const b = boxOf(id);
+        if (id !== sel.component) {
+          layers.rings.append(svg("rect", { class: "risk-ring", x: b.x - 5, y: b.y - 5, width: b.w + 10, height: b.h + 10, rx: 12, style: `stroke:${color}` }));
+        }
+        const tag = svg("g", { class: "risk-tag" });
+        tag.append(svg("rect", { x: b.x, y: b.y + b.h + 8, width: 52, height: 14, rx: 3, style: `fill:var(--mask);stroke:${color}` }));
+        tag.append(svg("text", { x: b.x + 26, y: b.y + b.h + 17.5, "text-anchor": "middle", style: `fill:${color}` }, "AT RISK"));
+        layers.rings.append(tag);
+      }
+    }
+    map.classList.toggle("has-sel", Boolean(sel));
+    for (const n of layers.nodes.children) n.classList.toggle("dim", Boolean(sel) && !involved.has(n.getAttribute("data-node-id") ?? ""));
+    for (const e of layers.edges.children) {
+      const joined = involved.has(e.getAttribute("data-from") ?? "") && involved.has(e.getAttribute("data-to") ?? "");
+      e.classList.toggle("dim", Boolean(sel) && !joined);
+    }
+    const perNode = /* @__PURE__ */ new Map();
+    for (const f of visible) {
+      if (!onMap(f) || !live(f)) continue;
+      const list = perNode.get(f.component);
+      if (list) list.push(f);
+      else perNode.set(f.component, [f]);
+    }
+    for (const [id, list] of perNode) {
+      const b = boxOf(id);
+      const worst = list[0].severity;
+      const text = `${SEV_LETTER[worst]}${list.length > 1 ? ` ${list.length}` : ""}`;
+      const w = text.length * 6.2 + 12;
+      const g = svg("g", {
+        class: "badge",
+        tabindex: 0,
+        role: "button",
+        "aria-label": `${list.length} finding${list.length > 1 ? "s" : ""} on ${name(id)}, worst ${worst}`
+      });
+      g.append(svg("rect", { x: b.x + b.w - w + 6, y: b.y - 9, width: w, height: 18, rx: 9, style: `fill:${sevVar(worst)}` }));
+      g.append(svg("text", { x: b.x + b.w - w / 2 + 6, y: b.y + 3.5, "text-anchor": "middle" }, text));
+      const cycle = () => {
+        const i = list.findIndex((f) => f.id === state.selected);
+        select(list[(i + 1) % list.length].id);
+      };
+      g.addEventListener("click", cycle);
+      g.addEventListener("keydown", (ev) => {
+        if (ev instanceof KeyboardEvent && (ev.key === "Enter" || ev.key === " ")) {
+          ev.preventDefault();
+          cycle();
+        }
+      });
+      layers.badges.append(g);
+    }
+    const receipt = $("#receipt");
+    receipt.replaceChildren();
+    if (sel) {
+      const hops = hopsOf(sel);
+      const nodes = new Set(hops.flatMap((h) => [h.from, h.to]));
+      receipt.append("Tracing ", el("b", {}, sel.id), ` \xB7 ${nodes.size || 1} components \xB7 ${hops.length} hops \xB7 `, el("b", {}, `${sel.impact.length}`), " at risk");
+    } else {
+      receipt.append(state.showAll ? "Every visible path, overlaid" : "Pick a finding to trace it");
+    }
+  }
+  function chip(label, pressed, color, count, onClick, extra) {
+    const b = el("button", { class: "chip", type: "button", "aria-pressed": String(pressed), style: color ? `--c:${color}` : "", onclick: onClick });
+    if (extra) b.append(extra);
+    else if (color) b.append(el("span", { class: "dot" }));
+    b.append(label);
+    if (count !== void 0) b.append(el("span", { class: "n" }, String(count)));
+    return b;
+  }
+  var capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  function toggle(set, value) {
+    if (set.has(value)) set.delete(value);
+    else set.add(value);
+    update();
+  }
+  function renderFilters() {
+    const counts = (pred) => findings.filter(pred).length;
+    $("#f-sev").replaceChildren(
+      chip("All", state.sev.size === SEVERITIES.length, null, void 0, () => {
+        state.sev = state.sev.size === SEVERITIES.length ? /* @__PURE__ */ new Set() : new Set(SEVERITIES);
+        update();
+      }),
+      ...SEVERITIES.map((s) => chip(capital(s), state.sev.has(s), sevVar(s), counts((f) => f.severity === s), () => toggle(state.sev, s)))
+    );
+    $("#f-tool").replaceChildren(...tools.map((t) => chip(t, state.tools.has(t), null, counts((f) => toolsOf(f).includes(t)), () => toggle(state.tools, t))));
+    if (compare) {
+      $("#g-change").hidden = false;
+      const color = { new: "var(--frontend-stroke)", fixed: "var(--backend-stroke)", unchanged: "var(--muted)" };
+      $("#f-change").replaceChildren(
+        ...CHANGES.map((c) => chip(capital(c), state.change.has(c), color[c], counts((f) => f.change === c), () => toggle(state.change, c)))
+      );
+    }
+    $("#f-ev").replaceChildren(
+      ...EVIDENCE.map((e) => chip(capital(e), state.evidence.has(e), null, void 0, () => toggle(state.evidence, e), el("span", { class: `ev-swatch ${e}` })))
+    );
+  }
+  function renderList(visible, sel) {
+    const list = $("#list");
+    list.replaceChildren();
+    const mapped = visible.filter(onMap);
+    const unmapped = visible.filter((f) => !onMap(f));
+    const row = (f) => {
+      const r = el("button", {
+        class: `row${live(f) ? "" : " fixed"}`,
+        type: "button",
+        style: `--c:${sevVar(f.severity)}`,
+        "aria-current": String(sel?.id === f.id),
+        onclick: () => select(sel?.id === f.id ? null : f.id)
+      });
+      r.append(el("span", { class: "sev", "aria-label": f.severity }, SEV_LETTER[f.severity]));
+      const body = el("span");
+      const t = el("div", { class: "t" });
+      if (compare && f.change && f.change !== "unchanged") t.append(el("span", { class: `chg ${f.change}` }, f.change), " ");
+      t.append(f.title);
+      body.append(t, el("div", { class: "m" }, `${f.accepted ? "accepted \xB7 " : ""}${toolsOf(f).join(" + ")} \xB7 ${name(f.component)} \xB7 ${locText(f)}`));
+      r.append(body);
+      return r;
+    };
+    if (!visible.length) list.append(el("div", { class: "empty" }, "No findings match these filters."));
+    if (state.grouped) {
+      const groups = /* @__PURE__ */ new Map();
+      for (const f of mapped) {
+        const key = `${f.component}|${f.resource ?? f.location?.file ?? ""}`;
+        const group = groups.get(key);
+        if (group) group.push(f);
+        else groups.set(key, [f]);
+      }
+      const worst = (g) => Math.min(...g.map((f) => SEV_RANK[f.severity]));
+      for (const g of [...groups.values()].sort((a, b) => worst(a) - worst(b) || b.length - a.length)) {
+        const first = g[0];
+        const head = el("div", { class: "group-head" });
+        head.append(el("span", {}, `${name(first.component)} \xB7 ${first.resource ?? first.location?.file ?? "no location"}`), el("span", { class: "n" }, String(g.length)));
+        list.append(head, ...g.map(row));
+      }
+    } else list.append(...mapped.map(row));
+    if (unmapped.length) list.append(el("div", { class: "label subhead" }, "Not on the map"), ...unmapped.map(row));
+    $("#list-count").textContent = `${visible.length} of ${findings.length}`;
+  }
+  function fixTask(f) {
+    const lines = [
+      `Fix ${f.id}: ${f.title}`,
+      "",
+      `- Severity: ${f.severity}`,
+      `- Found by: ${f.tool}${f.rule ? ` (${f.rule})` : ""}`,
+      `- Location: ${locText(f)}`,
+      `- Component: ${name(f.component)}`
+    ];
+    const hops = hopsOf(f);
+    if (hops.length) lines.push(`- Spreads: ${[hops[0].from, ...hops.map((h) => h.to)].map(name).join(" \u2192 ")}`);
+    if (f.impact.length) lines.push(`- At risk: ${f.impact.map(name).join(", ")}`);
+    if (f.note) lines.push("", f.note);
+    if (f.fix) lines.push("", `Suggested fix: ${f.fix}`);
+    return lines.join("\n");
+  }
+  function renderPassport(sel) {
+    const p = $("#passport");
+    p.replaceChildren();
+    if (!sel) {
+      p.append(
+        el("div", { class: "label" }, "Finding"),
+        el("p", { class: "note" }, "Select a finding from the list or a badge on the map to see where it starts, how it spreads and what it puts at risk.")
+      );
+      return;
+    }
+    p.style.setProperty("--c", sevVar(sel.severity));
+    const head = el("div");
+    const tagline = el("div", { class: "tagline" });
+    tagline.append(el("span", { class: "sevtag" }, sel.severity), el("span", { class: "label" }, sel.id));
+    if (sel.also?.length) tagline.append(el("span", { class: "label", style: "color:var(--backend-stroke)" }, `${toolsOf(sel).length} scanners agree`));
+    if (compare && sel.change && sel.change !== "unchanged") tagline.append(el("span", { class: `chg ${sel.change}` }, sel.change));
+    if (sel.accepted) tagline.append(el("span", { class: "label" }, "accepted"));
+    if (sel.exposed) tagline.append(el("span", { class: "label", style: "color:var(--security-stroke)" }, live(sel) ? "internet-exposed" : "was internet-exposed"));
+    head.append(tagline, el("h2", {}, sel.title));
+    p.append(head);
+    const kv = el("dl", { class: "kv" });
+    const add = (k, v, cls) => {
+      if (v) kv.append(el("dt", {}, k), el("dd", cls ? { class: cls } : {}, v));
+    };
+    add("Scanner", toolsOf(sel).join(" + "));
+    add("Rule", [sel.rule ?? "", ...(sel.also ?? []).map((a) => a.rule)].filter(Boolean).join(" \xB7 "));
+    add("Location", locText(sel), "loc");
+    add("Component", name(sel.component));
+    add("Resource", sel.resource);
+    add("CWE", sel.cwe);
+    p.append(kv);
+    if (sel.note) p.append(el("p", { class: "note" }, sel.note));
+    const chainBox = el("div", { class: "group" });
+    chainBox.append(el("div", { class: "label" }, "How it spreads"));
+    const hops = hopsOf(sel);
+    if (hops.length) {
+      const ol = el("ol", { class: "chain" });
+      for (const h of hops) {
+        const li = el("li");
+        li.append(el("span", {}, `${name(h.from)} \u2192 ${name(h.to)}`), el("span", { class: `ev ${h.evidence}` }, h.evidence));
+        ol.append(li);
+      }
+      chainBox.append(ol);
+    } else {
+      chainBox.append(el("p", { class: "note" }, sel.paths.length ? "Its paths are hidden by the evidence filter." : "Contained: no path leaves this component."));
+    }
+    p.append(chainBox);
+    if (sel.accepted) {
+      const acc = el("div", { class: "group" });
+      acc.append(el("div", { class: "label" }, "Accepted"), el("p", { class: "note" }, sel.accepted));
+      p.append(acc);
+    }
+    const through = visibleFindings().filter(
+      (f) => f !== sel && f.component !== sel.component && hopsOf(f).some((h) => h.to === sel.component || h.from === sel.component)
+    );
+    if (through.length && sel.component) {
+      const group = el("div", { class: "group" });
+      group.append(el("div", { class: "label" }, `Also on the path of ${through.length}`));
+      const chips = el("div", { class: "chips" });
+      for (const f of through.slice(0, 12)) chips.append(chip(`${f.id} ${SEV_LETTER[f.severity]}`, false, sevVar(f.severity), void 0, () => select(f.id)));
+      if (through.length > 12) chips.append(el("span", { class: "label" }, `+${through.length - 12} more`));
+      group.append(chips);
+      p.append(group);
+    }
+    const risk = el("div", { class: "group" });
+    risk.append(el("div", { class: "label" }, "Blast radius"));
+    if (sel.impact.length) {
+      const rl = el("div", { class: "risk-list" });
+      for (const id of sel.impact) rl.append(el("span", {}, name(id)));
+      risk.append(rl);
+    } else risk.append(el("p", { class: "note" }, "No data store or secret in reach."));
+    p.append(risk);
+    if (sel.fix) {
+      const fix = el("div", { class: "group" });
+      fix.append(el("div", { class: "label" }, "Fix"), el("p", { class: "note", style: "color:var(--ink)" }, sel.fix));
+      p.append(fix);
+    }
+    const actions = el("div", { class: "actions" });
+    const copy = (text, btn) => {
+      void navigator.clipboard?.writeText(text).then(() => {
+        const old = btn.textContent;
+        btn.textContent = "Copied";
+        setTimeout(() => {
+          btn.textContent = old;
+        }, 1400);
+      });
+    };
+    const taskBtn = el("button", { class: "btn primary", type: "button" }, "Copy fix task");
+    taskBtn.addEventListener("click", () => copy(fixTask(sel), taskBtn));
+    const locBtn = el("button", { class: "btn", type: "button" }, "Copy location");
+    locBtn.addEventListener("click", () => copy(locText(sel), locBtn));
+    actions.append(taskBtn, locBtn);
+    p.append(actions);
+  }
+  function renderSummary(visible) {
+    const stat = (n, label, color) => {
+      const d = el("div", { class: "stat", style: color ? `--c:${color}` : "" });
+      d.append(el("b", color ? { style: `color:${color}` } : {}, String(n)), el("span", { class: "label" }, label));
+      return d;
+    };
+    const accepted = findings.filter((f) => f.accepted).length;
+    $("#summary").replaceChildren(
+      stat(visible.length, "shown"),
+      ...compare ? [
+        stat(visible.filter((f) => f.change === "new").length, "new", "var(--frontend-stroke)"),
+        stat(visible.filter((f) => f.change === "fixed").length, "fixed", "var(--backend-stroke)")
+      ] : [],
+      ...!state.showAccepted && accepted ? [stat(accepted, "accepted, hidden")] : [],
+      stat(visible.filter((f) => live(f) && f.severity === "critical").length, "critical", sevVar("critical")),
+      stat(visible.filter((f) => live(f) && f.exposed).length, "internet-exposed", "var(--security-stroke)"),
+      stat(new Set(visible.filter(live).flatMap((f) => f.impact)).size, "assets at risk")
+    );
+  }
+  function select(id) {
+    state.selected = id;
+    state.explicitNone = id === null;
+    update();
+  }
+  function update() {
+    const visible = visibleFindings();
+    const sel = currentSelection(visible);
+    renderFilters();
+    renderSummary(visible);
+    renderList(visible, sel);
+    renderMap(visible, sel);
+    renderPassport(sel);
+  }
+  var checkbox = (selector, set) => $(selector).addEventListener("change", (ev) => {
+    set(ev.target.checked);
+    update();
+  });
+  document.title = data.title ? `${data.title} \xB7 blastmap` : "blastmap";
+  $("#title").textContent = data.title ?? "Blast radius map";
+  $("#subtitle").textContent = [compare && `Comparing ${compare.head} with ${compare.base}`, data.subtitle].filter(Boolean).join(" \xB7 ");
+  $("#q").addEventListener("input", (ev) => {
+    state.query = ev.target.value.trim().toLowerCase();
+    update();
+  });
+  checkbox("#exposed", (on) => {
+    state.exposedOnly = on;
+  });
+  checkbox("#group", (on) => {
+    state.grouped = on;
+  });
+  checkbox("#accepted", (on) => {
+    state.showAccepted = on;
+  });
+  checkbox("#showall", (on) => {
+    state.showAll = on;
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && ev.target?.id !== "q") select(null);
+  });
+  buildMap();
+  update();
+})();
+</script>
+</body>
+</html>

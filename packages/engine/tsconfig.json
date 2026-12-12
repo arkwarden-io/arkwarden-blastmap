@@ -1,0 +1,8 @@
+{
+  // The engine on its own terms: no DOM and no Node types, so it runs in a browser or a
+  // server alike. A file that reaches for `document` or `node:fs` fails here.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "types": [] },
+  "include": ["src/**/*.ts"],
+  "exclude": ["node_modules"]
+}

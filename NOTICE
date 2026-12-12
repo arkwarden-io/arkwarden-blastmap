@@ -1,0 +1,14 @@
+ArkWarden Blastmap
+Copyright (C) 2026 Gabriel Ignat
+
+Licensed under the GNU Affero General Public License v3.0 only; see LICENSE.
+The JSON Schemas in schemas/ are licensed under the Apache License 2.0; see
+LICENSES/Apache-2.0.txt.
+
+The viewer's visual vocabulary (colour tokens, mono typography, card and
+boundary styling, arrowhead geometry) follows the design system of Archify,
+https://github.com/tt-a1i/archify, licensed under the Apache License 2.0.
+No Archify source code is included.
+
+The CLI bundle (packages/cli/dist) includes zod, https://github.com/colinhacks/zod,
+licensed under the MIT License; its licence text is appended to the bundle.

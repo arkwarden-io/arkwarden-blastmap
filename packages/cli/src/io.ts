@@ -1,0 +1,74 @@
+// Copyright 2026 Gabriel Ignat
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { readFileSync, writeFileSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
+
+import type { SourceReader } from "@arkwarden/blastmap-engine/bind";
+
+/** Where a command's output goes. Injected so tests run commands in-process. */
+export type Io = {
+  out(text: string): void;
+  err(text: string): void;
+  cwd: string;
+};
+
+export function processIo(): Io {
+  return {
+    out: (text) => void process.stdout.write(text),
+    err: (text) => void process.stderr.write(text),
+    cwd: process.cwd(),
+  };
+}
+
+/** Bad arguments: the message is shown with a pointer to `--help`, and the exit code is 2. */
+export class UsageError extends Error {
+  override name = "UsageError";
+}
+
+/** The command could not do what was asked (unreadable input, an invalid document): exit 1. */
+export class CommandError extends Error {
+  override name = "CommandError";
+}
+
+function readText(io: Io, path: string): string {
+  try {
+    return readFileSync(resolve(io.cwd, path), "utf8");
+  } catch (cause) {
+    throw new CommandError(`cannot read ${path}: ${(cause as NodeJS.ErrnoException).code ?? "error"}`);
+  }
+}
+
+export function readJson(io: Io, path: string): unknown {
+  const text = readText(io, path);
+  try {
+    return JSON.parse(text);
+  } catch (cause) {
+    throw new CommandError(`${path} is not JSON: ${(cause as Error).message}`);
+  }
+}
+
+export function writeText(io: Io, path: string, text: string): void {
+  try {
+    writeFileSync(resolve(io.cwd, path), text);
+  } catch (cause) {
+    throw new CommandError(`cannot write ${path}: ${(cause as NodeJS.ErrnoException).code ?? "error"}`);
+  }
+}
+
+/**
+ * The engine's source port, bound to a checkout on disk. A path a scanner reports is read
+ * only when it stays inside `root`, so a log that names `../../somewhere` reads nothing.
+ */
+export function sourceReader(root: string): SourceReader {
+  return (file) => {
+    const path = resolve(root, file);
+    const inside = relative(root, path);
+    if (!inside || inside.startsWith("..") || isAbsolute(inside)) return undefined;
+    try {
+      return readFileSync(path, "utf8");
+    } catch {
+      return undefined;
+    }
+  };
+}

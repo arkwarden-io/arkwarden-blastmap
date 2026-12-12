@@ -1,0 +1,28 @@
+{
+  "name": "@arkwarden/blastmap-engine",
+  "version": "0.1.0",
+  "description": "The blastmap engine: the document format, SARIF import, binding findings to components, how they spread, merging, comparing two scans and the standalone HTML map. Pure functions; reading source files comes in through a port.",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    "./bind": "./src/bind.ts",
+    "./diff": "./src/diff.ts",
+    "./format": "./src/format.ts",
+    "./html": "./src/html.ts",
+    "./import": "./src/import.ts",
+    "./merge": "./src/merge.ts",
+    "./rules": "./src/rules.ts",
+    "./sarif": "./src/sarif.ts",
+    "./spread": "./src/spread.ts",
+    "./text": "./src/text.ts",
+    "./validate": "./src/validate.ts"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
+}

@@ -1,0 +1,208 @@
+// Copyright 2026 Gabriel Ignat
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * Reads SARIF 2.1.0 logs into flat, tool-neutral findings. Nothing here knows about the
+ * architecture; binding and spreading happen later.
+ *
+ * Only the part of SARIF blastmap uses is read, and every field of it is optional: a log
+ * is refused only when it has no `runs` array, and a field of the wrong type is ignored.
+ */
+
+import { z } from "zod";
+
+import type { FindingKind, Location, Severity } from "./format.ts";
+import { escapeRegExp } from "./text.ts";
+
+const LEVEL_SEVERITY: Readonly<Record<string, Severity>> = { error: "high", warning: "medium", note: "low", none: "low" };
+const TOOL_NAMES: readonly (readonly [RegExp, string])[] = [
+  [/^semgrep/i, "Semgrep"],
+  [/^trivy/i, "Trivy"],
+  [/^checkov/i, "Checkov"],
+  [/^codeql/i, "CodeQL"],
+];
+const DEPENDENCY_RULE = /^(CVE|GHSA|PYSEC|RUSTSEC|GO|NSWG|OSV|SNYK)-/i;
+const IAC_FILE = /\.(tf|tf\.json|hcl)$/i;
+const IAC_TOOLS = new Set(["Checkov", "KICS", "tfsec", "Terrascan"]);
+
+/** A value of the wrong type reads as absent, so one odd field never sinks a whole log. */
+const lenient = <T extends z.ZodType>(schema: T) => schema.optional().catch(undefined);
+
+const text = z.looseObject({ text: lenient(z.string()) });
+const physicalLocation = z.looseObject({
+  artifactLocation: lenient(z.looseObject({ uri: lenient(z.string()), uriBaseId: lenient(z.string()) })),
+  region: lenient(z.looseObject({ startLine: lenient(z.number().int()) })),
+});
+const securitySeverity = lenient(z.looseObject({ "security-severity": lenient(z.union([z.string(), z.number()])), tags: lenient(z.array(z.string())) }));
+
+const ruleSchema = z.looseObject({
+  id: lenient(z.string()),
+  name: lenient(z.string()),
+  shortDescription: lenient(text),
+  defaultConfiguration: lenient(z.looseObject({ level: lenient(z.string()) })),
+  properties: securitySeverity,
+});
+type Rule = z.infer<typeof ruleSchema>;
+
+const resultSchema = z.looseObject({
+  ruleId: lenient(z.string()),
+  ruleIndex: lenient(z.number().int()),
+  level: lenient(z.string()),
+  message: lenient(text),
+  locations: lenient(z.array(z.looseObject({ physicalLocation: lenient(physicalLocation) }))),
+  codeFlows: lenient(
+    z.array(
+      z.looseObject({
+        threadFlows: lenient(
+          z.array(z.looseObject({ locations: lenient(z.array(z.looseObject({ location: lenient(z.looseObject({ physicalLocation: lenient(physicalLocation) })) }))) })),
+        ),
+      }),
+    ),
+  ),
+  properties: securitySeverity,
+});
+type Result = z.infer<typeof resultSchema>;
+
+const sarifSchema = z.looseObject({
+  runs: z.array(
+    z.looseObject({
+      tool: lenient(z.looseObject({ driver: lenient(z.looseObject({ name: lenient(z.string()), rules: lenient(z.array(ruleSchema)) })) })),
+      results: lenient(z.array(resultSchema)),
+      originalUriBaseIds: lenient(z.record(z.string(), z.looseObject({ uri: lenient(z.string()) }))),
+    }),
+  ),
+});
+type BaseIds = Record<string, { uri?: string | undefined }> | undefined;
+
+/** One SARIF result, before it is bound to a component. */
+export type RawFinding = {
+  tool: string;
+  rule: string;
+  kind: FindingKind;
+  severity: Severity;
+  title: string;
+  note?: string;
+  fix?: string;
+  cwe?: string;
+  location: Location | null;
+  flow: Location[];
+};
+
+function severityFromScore(score: number): Severity {
+  if (score >= 9) return "critical";
+  if (score >= 7) return "high";
+  if (score >= 4) return "medium";
+  return "low";
+}
+
+function toolName(raw: string): string {
+  for (const [re, name] of TOOL_NAMES) if (re.test(raw)) return name;
+  return raw;
+}
+
+function decode(uri: string): string {
+  try {
+    return decodeURIComponent(uri);
+  } catch {
+    return uri;
+  }
+}
+
+/**
+ * SARIF URIs arrive as "api\\src\\x.ts", "./api/x.ts" or "file:///…/x.ts". Relative paths
+ * are normalised; absolute ones are made relative to the run's base URI when one is given.
+ */
+export function normalizeUri(uri: string, baseUri?: string): string {
+  let path = decode(uri).replace(/\\/g, "/");
+  if (baseUri) {
+    const base = decode(baseUri).replace(/\\/g, "/");
+    if (path.startsWith(base)) path = path.slice(base.length);
+  }
+  return path.replace(/^file:\/\/\/?/, "").replace(/^\.\//, "");
+}
+
+function messageField(message: string, field: string): string | undefined {
+  return new RegExp(`^${field}:\\s*(.+)$`, "m").exec(message)?.[1]?.trim();
+}
+
+const firstLine = (message: string) => (message.split("\n")[0] ?? "").trim();
+
+function ruleTitle(rule: Rule | undefined, result: Result, ruleId: string): string {
+  const short = rule?.shortDescription?.text?.trim();
+  if (short && !/^Semgrep Finding:/i.test(short)) return short;
+  return firstLine(result.message?.text ?? "") || ruleId;
+}
+
+function classify(tool: string, rule: Rule | undefined, ruleId: string, file: string | undefined): FindingKind {
+  const ruleName = rule?.name ?? "";
+  if (DEPENDENCY_RULE.test(ruleId) || /PackageVulnerability$/.test(ruleName)) return "dependency";
+  if (ruleName === "Misconfiguration" || IAC_TOOLS.has(tool) || IAC_FILE.test(file ?? "")) return "config";
+  return "code";
+}
+
+function locationOf(physical: z.infer<typeof physicalLocation> | undefined, baseIds: BaseIds): Location | null {
+  const uri = physical?.artifactLocation?.uri;
+  if (!uri) return null;
+  const baseId = physical.artifactLocation?.uriBaseId;
+  const base = baseId === undefined ? undefined : baseIds?.[baseId]?.uri;
+  const line = physical.region?.startLine;
+  return { file: normalizeUri(uri, base), ...(line === undefined ? {} : { line }) };
+}
+
+/** One entry per SARIF result, across every run in the log. Throws when `log` is not SARIF. */
+export function readSarif(log: unknown): RawFinding[] {
+  const parsed = sarifSchema.safeParse(log);
+  if (!parsed.success) throw new Error("not a SARIF log: missing runs[]");
+  const out: RawFinding[] = [];
+  for (const run of parsed.data.runs) {
+    const driver = run.tool?.driver;
+    const tool = toolName(driver?.name ?? "unknown");
+    const rules = driver?.rules ?? [];
+    const byId = new Map(rules.map((r) => [r.id, r]));
+    const baseIds = run.originalUriBaseIds;
+
+    for (const result of run.results ?? []) {
+      const rule = (result.ruleIndex === undefined ? undefined : rules[result.ruleIndex]) ?? byId.get(result.ruleId);
+      const ruleId = result.ruleId ?? rule?.id ?? "unknown";
+      const location = locationOf(result.locations?.[0]?.physicalLocation, baseIds);
+      const message = result.message?.text ?? "";
+
+      const score = Number(result.properties?.["security-severity"] ?? rule?.properties?.["security-severity"] ?? Number.NaN);
+      const level = result.level ?? rule?.defaultConfiguration?.level ?? "warning";
+      const severity = Number.isFinite(score) ? severityFromScore(score) : (LEVEL_SEVERITY[level] ?? "medium");
+
+      const kind = classify(tool, rule, result.ruleId ?? "", location?.file);
+      let title = ruleTitle(rule, result, ruleId);
+      let fix: string | undefined;
+      let note: string | undefined;
+      if (kind === "dependency") {
+        const pkg = messageField(message, "Package");
+        const version = messageField(message, "Installed Version");
+        const fixed = messageField(message, "Fixed Version");
+        if (pkg) title = `${pkg}${version ? ` ${version}` : ""}: ${title.replace(new RegExp(`^${escapeRegExp(pkg)}:\\s*`, "i"), "")}`;
+        if (pkg && fixed) fix = `Upgrade ${pkg} to ${(fixed.split(",")[0] ?? fixed).trim()} or later.`;
+      } else {
+        note = messageField(message, "Message") ?? (firstLine(message) !== title ? firstLine(message) || undefined : undefined);
+      }
+
+      const cwe = (rule?.properties?.tags ?? []).map((t) => /CWE-\d+/.exec(t)?.[0]).find((t) => t !== undefined);
+      const flow = (result.codeFlows?.[0]?.threadFlows?.[0]?.locations ?? [])
+        .map((l) => locationOf(l.location?.physicalLocation, baseIds))
+        .filter((l): l is Location => l !== null);
+
+      out.push({
+        tool,
+        rule: ruleId,
+        kind,
+        severity,
+        title,
+        ...(note ? { note } : {}),
+        ...(fix ? { fix } : {}),
+        ...(cwe ? { cwe } : {}),
+        location,
+        flow,
+      });
+    }
+  }
+  return out;
+}

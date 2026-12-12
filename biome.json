@@ -1,0 +1,31 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": {
+    "includes": [
+      "packages/**/*.{ts,mts,mjs,js}",
+      "!packages/engine/src/viewer-assets.ts",
+      "scripts/**/*.{ts,mts,mjs,js}",
+      "tests/**/*.{ts,mts,mjs,js}",
+      "*.{ts,js,mjs,cjs}"
+    ]
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "suspicious": {
+        "noCommentText": "off",
+        "noTemplateCurlyInString": "off"
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["tests/**"],
+      "linter": { "rules": { "style": { "noNonNullAssertion": "off" } } }
+    }
+  ],
+  "formatter": { "enabled": false },
+  "assist": { "enabled": false }
+}

@@ -1,0 +1,224 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/arkwarden-io/arkwarden-blastmap/schemas/architecture.v1.schema.json",
+  "title": "Architecture file (blast.architecture/v1)",
+  "description": "A system's architecture as a person writes it once: components, boundaries and connections, plus how scanner results bind to the components, severity overrides and accepted risks. What `arkwarden-blastmap import` reads beside the SARIF logs.",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "blast.architecture/v1"
+    },
+    "title": {
+      "type": "string"
+    },
+    "subtitle": {
+      "type": "string"
+    },
+    "source": {
+      "description": "The scanned checkout, relative to this file: where resource blocks are read from.",
+      "type": "string"
+    },
+    "architecture": {
+      "type": "object",
+      "properties": {
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "label": {
+                "type": "string"
+              },
+              "sublabel": {
+                "type": "string"
+              },
+              "type": {
+                "description": "The tone the card is drawn in: frontend, backend, database, cloud, security, messagebus or external.",
+                "type": "string"
+              },
+              "kind": {
+                "description": "The small word above the label; the tone's own word when absent.",
+                "type": "string"
+              },
+              "pos": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "items": false,
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "[x, y] of the card's top-left corner."
+              },
+              "size": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "items": false,
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "[width, height] of the card."
+              },
+              "entry": {
+                "description": "Where an attacker starts: the internet, a public endpoint.",
+                "type": "boolean"
+              },
+              "asset": {
+                "description": "What an attacker is after: a data store, a secret.",
+                "type": "boolean"
+              },
+              "match": {
+                "type": "object",
+                "properties": {
+                  "paths": {
+                    "description": "Globs over repository-relative paths; ** spans folders. The longest matching glob wins.",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "resources": {
+                    "description": "Terraform addresses or Kubernetes Kind/name; a resource beats any glob.",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "pos",
+              "size"
+            ]
+          }
+        },
+        "boundaries": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "kind": {
+                "description": "region (the default) or security-group.",
+                "type": "string"
+              },
+              "wraps": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The ids of the components drawn inside."
+              }
+            },
+            "required": [
+              "label",
+              "wraps"
+            ]
+          }
+        },
+        "connections": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ]
+          }
+        }
+      },
+      "required": [
+        "components"
+      ]
+    },
+    "severity": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "tool": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string",
+            "description": "A glob over the rule id."
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low"
+            ]
+          }
+        },
+        "required": [
+          "rule",
+          "severity"
+        ]
+      }
+    },
+    "accept": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "rule": {
+            "type": "string",
+            "description": "A glob over the rule id of the finding or any scanner that also reported it."
+          },
+          "component": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule"
+        ]
+      }
+    }
+  },
+  "required": [
+    "architecture"
+  ]
+}

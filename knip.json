@@ -1,0 +1,24 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    ".": {
+      "entry": ["tests/**/*.test.ts", "scripts/*.{ts,mjs}"],
+      "project": ["tests/**/*.ts", "scripts/**/*.{ts,mjs}"],
+      "ignoreDependencies": ["@swc/core", "lefthook"]
+    },
+    "packages/engine": {
+      "entry": ["src/*.ts"],
+      "project": ["src/**/*.ts"],
+      "includeEntryExports": true
+    },
+    "packages/viewer": {
+      "entry": ["src/app.ts"],
+      "project": ["src/**/*.ts"]
+    },
+    "packages/cli": {
+      "entry": [],
+      "project": ["src/**/*.ts", "*.mjs"]
+    }
+  },
+  "exclude": ["nsExports", "nsTypes", "enumMembers", "duplicates"]
+}

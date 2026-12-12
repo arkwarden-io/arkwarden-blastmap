@@ -1,0 +1,191 @@
+// Copyright 2026 Gabriel Ignat
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { createBinder, globToRegExp, terraformBlocks } from "@arkwarden/blastmap-engine/bind";
+import { importSarif } from "@arkwarden/blastmap-engine/import";
+import { normalizeUri, readSarif } from "@arkwarden/blastmap-engine/sarif";
+import { createGraph, spread } from "@arkwarden/blastmap-engine/spread";
+import { validate } from "@arkwarden/blastmap-engine/validate";
+
+import { exampleRoot, readerFor, readExample } from "./helpers.ts";
+
+const log = (driver: object, results: object[], extra: object = {}) => ({ version: "2.1.0", runs: [{ tool: { driver }, results, ...extra }] });
+const at = (uri: string, line: number, uriBaseId?: string) => ({
+  physicalLocation: { artifactLocation: { uri, ...(uriBaseId ? { uriBaseId } : {}) }, region: { startLine: line } },
+});
+
+test("severity comes from security-severity, then from the SARIF level", () => {
+  const [scored, levelled, defaulted] = readSarif(
+    log(
+      {
+        name: "Semgrep OSS",
+        rules: [{ id: "a", properties: { "security-severity": "9.1" } }, { id: "b" }, { id: "c", defaultConfiguration: { level: "note" } }],
+      },
+      [
+        { ruleId: "a", level: "warning", message: { text: "x" }, locations: [at("a.ts", 1)] },
+        { ruleId: "b", level: "error", message: { text: "x" }, locations: [at("a.ts", 2)] },
+        { ruleId: "c", message: { text: "x" }, locations: [at("a.ts", 3)] },
+      ],
+    ),
+  );
+  assert.equal(scored.severity, "critical");
+  assert.equal(scored.tool, "Semgrep");
+  assert.equal(levelled.severity, "high");
+  assert.equal(defaulted.severity, "low");
+});
+
+test("a field of the wrong type is ignored, not fatal; a log without runs is refused", () => {
+  const [f] = readSarif(log({ name: 7, rules: "none" }, [{ ruleId: "r", level: 3, message: { text: "x" }, locations: [at("a.ts", 1)], codeFlows: {} }]));
+  assert.equal(f.tool, "unknown");
+  assert.equal(f.severity, "medium");
+  assert.deepEqual(f.flow, []);
+  assert.throws(() => readSarif({ version: "2.1.0" }), /not a SARIF log/);
+});
+
+test("URIs are normalised to repository-relative forward-slash paths", () => {
+  assert.equal(normalizeUri("api\\src\\orders.ts"), "api/src/orders.ts");
+  assert.equal(normalizeUri("./worker/x.py"), "worker/x.py");
+  assert.equal(normalizeUri("file:///D:/repo/terraform/main.tf", "file:///D:/repo/"), "terraform/main.tf");
+  assert.equal(normalizeUri("bad%zzname.ts"), "bad%zzname.ts");
+});
+
+test("a run's base URI id is applied to its locations", () => {
+  const [f] = readSarif(log({ name: "Trivy", rules: [{ id: "AWS-0001" }] }, [{ ruleId: "AWS-0001", message: { text: "x" }, locations: [at("/scan/terraform/main.tf", 4, "ROOT")] }], {
+    originalUriBaseIds: { ROOT: { uri: "/scan/" } },
+  }));
+  assert.deepEqual(f.location, { file: "terraform/main.tf", line: 4 });
+});
+
+test("a package vulnerability gets a package title and an upgrade fix", () => {
+  const [f] = readSarif(
+    log({ name: "Trivy", rules: [{ id: "CVE-1", name: "LanguageSpecificPackageVulnerability", shortDescription: { text: "PyYAML: code execution" } }] }, [
+      { ruleId: "CVE-1", ruleIndex: 0, level: "error", locations: [at("requirements.txt", 2)], message: { text: "Package: PyYAML\nInstalled Version: 5.3.1\nFixed Version: 5.4, 6.0" } },
+    ]),
+  );
+  assert.equal(f.kind, "dependency");
+  assert.equal(f.title, "PyYAML 5.3.1: code execution");
+  assert.equal(f.fix, "Upgrade PyYAML to 5.4 or later.");
+});
+
+test("codeFlow locations are kept for the spreading step", () => {
+  const [f] = readSarif(
+    log({ name: "CodeQL", rules: [{ id: "sqli" }] }, [
+      {
+        ruleId: "sqli",
+        level: "error",
+        message: { text: "x" },
+        locations: [at("db/q.ts", 9)],
+        codeFlows: [{ threadFlows: [{ locations: [{ location: at("web/h.ts", 3) }, { location: at("db/q.ts", 9) }] }] }],
+      },
+    ]),
+  );
+  assert.deepEqual(f.flow, [{ file: "web/h.ts", line: 3 }, { file: "db/q.ts", line: 9 }]);
+});
+
+test("globs: ** spans folders, * stays inside one", () => {
+  assert.ok(globToRegExp("api/**").test("api/src/x.ts"));
+  assert.ok(globToRegExp("**/*.tf").test("main.tf"));
+  assert.ok(!globToRegExp("api/*").test("api/src/x.ts"));
+  assert.ok(globToRegExp("a?.ts").test("ab.ts"));
+});
+
+test("terraform blocks are found with their line ranges", () => {
+  const src = 'provider "aws" {}\n\nresource "aws_s3_bucket" "a" {\n  tags = { x = "}" }\n}\nmodule "net" {\n}\ndata "aws_iam_policy_document" "p" {\n}\n';
+  assert.deepEqual(terraformBlocks(src), [
+    { address: "aws_s3_bucket.a", start: 3, end: 5 },
+    { address: "module.net", start: 6, end: 7 },
+    { address: "data.aws_iam_policy_document.p", start: 8, end: 9 },
+  ]);
+});
+
+test("a Terraform resource binds before a path glob", () => {
+  const bind = createBinder(
+    [
+      { id: "infra", match: { paths: ["terraform/**"] } },
+      { id: "bucket", match: { resources: ["aws_s3_bucket.invoices"] } },
+      { id: "api", match: { paths: ["api/**", "api/src/**"] } },
+    ],
+    readerFor(exampleRoot),
+  );
+  assert.deepEqual(bind({ file: "terraform/main.tf", line: 80 }), { component: "bucket", resource: "aws_s3_bucket.invoices" });
+  assert.equal(bind({ file: "terraform/main.tf", line: 2 }).component, "infra");
+  assert.equal(bind({ file: "api/src/orders.ts" }).component, "api");
+  assert.equal(bind({ file: "docs/x.md" }).component, undefined);
+  assert.deepEqual(bind(null), {});
+});
+
+test("without a source port only path globs bind", () => {
+  const bind = createBinder([{ id: "bucket", match: { resources: ["aws_s3_bucket.invoices"], paths: ["terraform/**"] } }]);
+  assert.deepEqual(bind({ file: "terraform/main.tf", line: 80 }), { component: "bucket" });
+});
+
+const graph = createGraph({
+  components: [{ id: "net", entry: true }, { id: "lb" }, { id: "api" }, { id: "db", asset: true }, { id: "q" }, { id: "w" }, { id: "role" }, { id: "bucket", asset: true }],
+  connections: [
+    ["net", "lb"],
+    ["lb", "api"],
+    ["api", "db"],
+    ["api", "q"],
+    ["q", "w"],
+    ["w", "role"],
+    ["role", "bucket"],
+  ].map(([from, to]) => ({ from: from!, to: to! })),
+});
+
+test("code: walked in from the internet, out to assets within two hops", () => {
+  assert.deepEqual(spread(graph, { kind: "code", severity: "critical", component: "api" }), {
+    paths: [{ evidence: "reachable", nodes: ["net", "lb", "api", "db"] }],
+    impact: ["db"],
+  });
+  assert.deepEqual(spread(graph, { kind: "code", severity: "high", component: "w" }).impact, ["bucket"]);
+});
+
+test("dependency: the same walk, marked inferred", () => {
+  const { paths } = spread(graph, { kind: "dependency", severity: "high", component: "api" });
+  assert.deepEqual(paths, [{ evidence: "inferred", nodes: ["net", "lb", "api", "db"] }]);
+});
+
+test("config: contained unless it exposes or grants", () => {
+  assert.deepEqual(spread(graph, { kind: "config", rule: "AWS-0080", severity: "high", component: "db" }), { paths: [], impact: ["db"] });
+  assert.deepEqual(spread(graph, { kind: "config", rule: "AWS-0092", severity: "high", component: "bucket" }).paths, [{ evidence: "reachable", nodes: ["net", "bucket"] }]);
+  assert.deepEqual(spread(graph, { kind: "config", rule: "AWS-0345", severity: "high", component: "role" }), {
+    paths: [{ evidence: "reachable", nodes: ["role", "bucket"] }],
+    impact: ["bucket"],
+  });
+});
+
+test("a cross-component codeFlow is proven and wins over weaker evidence", () => {
+  const { paths } = spread(graph, { kind: "code", severity: "high", component: "w", flowComponents: ["q", "w"] });
+  assert.deepEqual(paths, [
+    { evidence: "proven", nodes: ["q", "w"] },
+    { evidence: "reachable", nodes: ["net", "lb", "api", "q"] },
+    { evidence: "reachable", nodes: ["w", "role", "bucket"] },
+  ]);
+});
+
+test("low severity stays contained; an unbound finding goes nowhere", () => {
+  assert.deepEqual(spread(graph, { kind: "code", severity: "low", component: "api" }), { paths: [], impact: [] });
+  assert.deepEqual(spread(graph, { kind: "code", severity: "high" }), { paths: [], impact: [] });
+});
+
+test("the example imports into a valid document", () => {
+  const sarif = ["semgrep", "trivy", "checkov"].map((t) => readExample(`checkout-platform/sarif/${t}.sarif`));
+  const doc = importSarif(readExample("checkout-platform.arch.json"), sarif, { readSource: readerFor(exampleRoot) });
+  assert.deepEqual(validate(doc), []);
+  assert.equal(doc.schema, "blast.document/v1");
+  assert.equal(doc.findings.length, 55, "70 results, 15 merged across scanners");
+  assert.equal(doc.findings.filter((f) => f.accepted).length, 3);
+  assert.ok(doc.findings.every((f) => f.component), "every example finding lands on the map");
+  assert.equal(doc.findings[0].rule, "rules.express-sql-injection");
+  assert.ok(doc.findings.filter((f) => f.tool === "Checkov").every((f) => f.severity !== "low"));
+  assert.ok(!doc.architecture.components.some((c) => "match" in c));
+});
+
+test("the same result twice in one import counts once", () => {
+  const one = log({ name: "Semgrep", rules: [{ id: "r" }] }, [{ ruleId: "r", level: "error", message: { text: "x" }, locations: [at("api/a.ts", 1)] }]);
+  const arch = { architecture: { components: [{ id: "api", label: "API", pos: [0, 0], size: [10, 10], match: { paths: ["api/**"] } }] } };
+  assert.equal(importSarif(arch, [one, one]).findings.length, 1);
+});

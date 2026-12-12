@@ -1,0 +1,12 @@
+{
+  // The tests and scripts/, which no package's tsconfig includes. `npm run typecheck:all`
+  // runs this one beside the engine, the viewer and the CLI.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    // Tests index into known-shaped fixtures and assert on the result; a wrong index just
+    // fails the test.
+    "noUncheckedIndexedAccess": false
+  },
+  "include": ["tests/**/*.ts", "scripts/**/*.ts"],
+  "exclude": ["node_modules"]
+}

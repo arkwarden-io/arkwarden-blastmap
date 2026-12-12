@@ -1,0 +1,56 @@
+{
+  "name": "arkwarden-blastmap-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build:packages": "npm run build -w @arkwarden/blastmap",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck:engine": "tsc -p packages/engine --noEmit",
+    "typecheck:viewer": "tsc -p packages/viewer --noEmit",
+    "typecheck:cli": "tsc -p packages/cli --noEmit",
+    "typecheck:all": "npm run typecheck && npm run typecheck:engine && npm run typecheck:viewer && npm run typecheck:cli",
+    "lint": "biome check .",
+    "lint:ci": "biome ci .",
+    "lint:ox": "oxlint",
+    "lint:lockfile": "lockfile-lint --path package-lock.json --type npm --allowed-hosts npm --validate-https --validate-integrity --validate-package-names",
+    "test": "node --test \"tests/**/*.test.ts\"",
+    "test:packages": "node --test tests/schemas.test.ts tests/cli-bundle.test.ts",
+    "test:coverage": "c8 --all --src packages/engine/src --src packages/cli/src --include \"packages/engine/src/**\" --include \"packages/cli/src/**\" --exclude packages/cli/src/main.ts --exclude packages/engine/src/viewer-assets.ts --check-coverage --lines 95 --statements 95 --branches 85 --functions 95 --reporter text --reporter text-summary node --test \"tests/**/*.test.ts\"",
+    "schemas:gen": "node scripts/gen-schemas.ts",
+    "schemas:check": "node scripts/gen-schemas.ts --check",
+    "viewer:gen": "node scripts/gen-viewer.ts",
+    "viewer:check": "node scripts/gen-viewer.ts --check",
+    "check:imports": "depcruise packages/engine/src packages/viewer/src packages/cli/src --output-type err-long",
+    "knip": "knip",
+    "example:import": "node packages/cli/src/main.ts import examples/checkout-platform.arch.json examples/checkout-platform/sarif/semgrep.sarif examples/checkout-platform/sarif/trivy.sarif examples/checkout-platform/sarif/checkov.sarif",
+    "example:import-base": "node packages/cli/src/main.ts import examples/checkout-platform.arch.json examples/checkout-platform/sarif-base/semgrep.sarif examples/checkout-platform/sarif-base/trivy.sarif examples/checkout-platform/sarif-base/checkov.sarif -o examples/checkout-platform.base.blast.json",
+    "example:diff": "node packages/cli/src/main.ts diff examples/checkout-platform.base.blast.json examples/checkout-platform.blast.json -o examples/checkout-platform.diff.json --base-label main --head-label \"invoice callbacks\"",
+    "example:build": "node packages/cli/src/main.ts build examples/checkout-platform.blast.json && node packages/cli/src/main.ts build examples/checkout-platform.diff.json",
+    "example": "npm run example:import && npm run example:import-base && npm run example:diff && npm run example:build"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@arkwarden/blastmap-engine": "*",
+    "@swc/core": "^1.16.22",
+    "@types/node": "^26.6.11",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "c8": "^12.0.0",
+    "dependency-cruiser": "^18.9.0",
+    "esbuild": "^0.28.2",
+    "knip": "^6.48.0",
+    "lefthook": "^2.2.4",
+    "lockfile-lint": "^5.1.1",
+    "oxlint": "^1.95.0",
+    "typescript": "7.0.2",
+    "zod": "^4.6.7"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

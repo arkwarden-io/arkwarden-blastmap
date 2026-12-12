@@ -1,0 +1,343 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/arkwarden-io/arkwarden-blastmap/schemas/document.v1.schema.json",
+  "title": "Blast document (blast.document/v1)",
+  "description": "An architecture and the security findings on it: where each finding starts, how it spreads (paths graded proven, reachable or inferred) and which assets it puts at risk. What `arkwarden-blastmap import` and `arkwarden-blastmap diff` write and `arkwarden-blastmap build` draws. Every string is plain text, never markup.",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "blast.document/v1"
+    },
+    "title": {
+      "type": "string"
+    },
+    "subtitle": {
+      "type": "string"
+    },
+    "architecture": {
+      "type": "object",
+      "properties": {
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "label": {
+                "type": "string"
+              },
+              "sublabel": {
+                "type": "string"
+              },
+              "type": {
+                "description": "The tone the card is drawn in: frontend, backend, database, cloud, security, messagebus or external.",
+                "type": "string"
+              },
+              "kind": {
+                "description": "The small word above the label; the tone's own word when absent.",
+                "type": "string"
+              },
+              "pos": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "items": false,
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "[x, y] of the card's top-left corner."
+              },
+              "size": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "items": false,
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "[width, height] of the card."
+              },
+              "entry": {
+                "description": "Where an attacker starts: the internet, a public endpoint.",
+                "type": "boolean"
+              },
+              "asset": {
+                "description": "What an attacker is after: a data store, a secret.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "pos",
+              "size"
+            ]
+          }
+        },
+        "boundaries": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "kind": {
+                "description": "region (the default) or security-group.",
+                "type": "string"
+              },
+              "wraps": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The ids of the components drawn inside."
+              }
+            },
+            "required": [
+              "label",
+              "wraps"
+            ]
+          }
+        },
+        "connections": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ]
+          }
+        }
+      },
+      "required": [
+        "components"
+      ]
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "tool": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "code",
+              "dependency",
+              "config"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "cwe": {
+            "type": "string"
+          },
+          "component": {
+            "description": "The component it starts on; null or absent when it binds to none (listed, not drawn).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resource": {
+            "description": "The Terraform address or Kubernetes Kind/name it sits in.",
+            "type": "string"
+          },
+          "location": {
+            "type": "object",
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "file"
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "fix": {
+            "type": "string"
+          },
+          "paths": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "evidence": {
+                  "type": "string",
+                  "enum": [
+                    "proven",
+                    "reachable",
+                    "inferred"
+                  ]
+                },
+                "nodes": {
+                  "minItems": 2,
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Component ids, in the order the finding spreads through them."
+                }
+              },
+              "required": [
+                "evidence",
+                "nodes"
+              ]
+            }
+          },
+          "impact": {
+            "default": [],
+            "description": "The ids of the assets it puts at risk.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "also": {
+            "description": "Other scanners that reported the same check on the same component.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "rule": {
+                  "type": "string"
+                },
+                "location": {
+                  "type": "object",
+                  "properties": {
+                    "file": {
+                      "type": "string"
+                    },
+                    "line": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "file"
+                  ]
+                }
+              },
+              "required": [
+                "tool",
+                "rule"
+              ]
+            }
+          },
+          "accepted": {
+            "description": "Why the risk is accepted; accepted findings are hidden by default.",
+            "type": "string"
+          },
+          "change": {
+            "description": "Set in a comparison of two scans.",
+            "type": "string",
+            "enum": [
+              "new",
+              "fixed",
+              "unchanged"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "severity",
+          "tool",
+          "title"
+        ]
+      }
+    },
+    "compare": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "type": "string"
+        },
+        "head": {
+          "type": "string"
+        },
+        "new": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fixed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unchanged": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "base",
+        "head",
+        "new",
+        "fixed",
+        "unchanged"
+      ]
+    }
+  },
+  "required": [
+    "schema",
+    "architecture",
+    "findings"
+  ]
+}

@@ -1,0 +1,14 @@
+# Copyright 2026 Gabriel Ignat
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# zizmor configuration for the workflow lint in ci.yml. Each suppression is
+# scoped to the one workflow that needs it, so the same pattern anywhere else
+# still fails the build.
+rules:
+  # cla.yml needs pull_request_target to write the signature store and set
+  # the status on fork pull requests. It has no checkout step, so the pull
+  # request's code never runs with the elevated token, and its only action
+  # (actions/github-script, with an inline script) is pinned by SHA.
+  dangerous-triggers:
+    ignore:
+      - cla.yml

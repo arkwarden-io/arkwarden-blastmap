@@ -1,0 +1,161 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Cancel superseded runs on the same ref.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Least-privilege GITHUB_TOKEN: nothing by default, and each job grants only the read
+# scopes it uses. No job here writes anything.
+#
+# Public-repo safe: `pull_request` only (never `pull_request_target`), and every checkout
+# drops its credentials. Every dependency is on the public npm registry, so a fork PR's
+# `npm ci` needs no token.
+permissions: {}
+
+jobs:
+  verify:
+    name: Typecheck · Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Install
+        run: npm ci
+      # The tests and scripts (the root tsconfig), then the engine, the viewer and the
+      # CLI, each on its own terms.
+      - name: Typecheck (tests + scripts + engine + viewer + CLI)
+        run: npm run typecheck:all
+      - name: Unit tests (with coverage floor)
+        # Fails if coverage of the engine and the CLI drops below the floor in
+        # package.json. A drop here means logic lost a test.
+        run: npm run test:coverage
+
+  # What a user gets rather than what runs from the repo: the generated schemas and
+  # viewer are current, the CLI bundles into one file that runs on a bare Node, and the
+  # committed examples are what the code writes today.
+  packages:
+    name: Packages (schemas · viewer · CLI bundle · examples)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      # schemas/ is generated from the engine's zod schemas; a stale file fails here.
+      - name: Schemas are current
+        run: npm run schemas:check
+      # packages/engine/src/viewer-assets.ts is generated from packages/viewer.
+      - name: Viewer assets are current
+        run: npm run viewer:check
+      - name: Build the CLI bundle
+        run: npm run build:packages
+      - name: Package tests
+        run: npm run test:packages
+      - name: CLI smoke test
+        run: node packages/cli/dist/arkwarden-blastmap.mjs --version
+      - name: Examples are current
+        run: |
+          npm run example
+          git diff --exit-code -- examples/
+
+  lint:
+    name: Lint (Biome · oxlint · lockfile · imports · knip)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      # `biome ci`: the read-only, CI-reporting form of `biome check`.
+      - run: npm run lint:ci
+      # oxlint's correctness rules (.oxlintrc.json): errors gate, warnings are advisory.
+      - run: npm run lint:ox
+      # Every resolved package comes from the public registry, over https, with an
+      # integrity hash and a URL that matches its name.
+      - run: npm run lint:lockfile
+      # Import gate (.dependency-cruiser.cjs): no cycles, the engine's dependency
+      # allow-list and no Node built-ins in it, the viewer takes only types, and no npm
+      # import in the CLI.
+      - run: npm run check:imports
+      # Unused files, exports and dependencies (knip.json).
+      - run: npm run knip
+
+  # Every file has a copyright and a licence, from its own SPDX header or from
+  # REUSE.toml, and every licence used is in LICENSES/ (REUSE spec 3.3).
+  licences:
+    name: Licences (reuse lint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: reuse lint
+        uses: fsfe/reuse-action@676e2d560c9a403aa252096d99fcab3e1132b0f5 # v6.0.0
+
+  # Every third-party `uses:` is pinned to a full commit SHA whose version comment names
+  # the tag it carries. Check-only: it never commits.
+  pinact:
+    name: Action SHA pinning
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: suzuki-shunsuke/pinact-action@b1a1f46bb10f2908950d95f626ca8cc109e2cf7d # v3.1.0
+        with:
+          skip_push: "true"
+          fix: "false"
+          verify: "true"
+
+  # Static analysis of the workflows themselves: overbroad permissions, template
+  # injection, credential leakage, `pull_request_target` misuse. Suppressions live in
+  # .github/zizmor.yml, one justified rule at a time.
+  workflows:
+    name: Workflow lint (zizmor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          advanced-security: false
+          annotations: true
+          persona: regular

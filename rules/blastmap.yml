@@ -1,0 +1,41 @@
+rules:
+  - id: express-sql-injection
+    mode: taint
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: Request input reaches a SQL query built by string concatenation.
+    metadata:
+      cwe: ["CWE-89: Improper Neutralization of Special Elements used in an SQL Command"]
+      security-severity: "9.8"
+    pattern-sources:
+      - pattern: $REQ.query
+      - pattern: $REQ.body
+      - pattern: $REQ.params
+    pattern-sinks:
+      - patterns:
+          - pattern: $DB.query($SQL, ...)
+          - focus-metavariable: $SQL
+
+  - id: jwt-decode-without-verify
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: The token is decoded without verifying its signature, so any caller can forge claims.
+    metadata:
+      cwe: ["CWE-347: Improper Verification of Cryptographic Signature"]
+      security-severity: "8.1"
+    pattern: jwt.decode(...)
+
+  - id: python-ssrf-from-queue-message
+    mode: taint
+    languages: [python]
+    severity: WARNING
+    message: A URL taken from a queue message is requested by the worker without an allow-list.
+    metadata:
+      cwe: ["CWE-918: Server-Side Request Forgery"]
+      security-severity: "6.5"
+    pattern-sources:
+      - pattern: $MSG["Body"]
+    pattern-sinks:
+      - patterns:
+          - pattern: requests.$METHOD($URL, ...)
+          - focus-metavariable: $URL

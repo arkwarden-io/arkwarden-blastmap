@@ -1,0 +1,99 @@
+# ArkWarden Blastmap
+
+Plot security findings on an architecture map, then trace how each one spreads:
+where it starts, which components it travels through, and what it puts at risk.
+
+![The checkout-platform example](docs/screenshot.png)
+
+`arkwarden-blastmap import` reads SARIF from any scanner (Semgrep, Trivy, Checkov,
+CodeQL and others). It binds each result to a component of your architecture by
+file path, Terraform resource or Kubernetes object, works out how the finding
+spreads across the connections, and writes one JSON document
+([format](docs/FORMAT.md)). `arkwarden-blastmap build` draws that document as a
+single standalone HTML file. Everything runs offline and gives the same output for
+the same input.
+
+## Try it
+
+Needs Node 24 or later.
+
+```sh
+npm ci
+npm run build:packages
+node packages/cli/dist/arkwarden-blastmap.mjs import examples/checkout-platform.arch.json \
+  examples/checkout-platform/sarif/*.sarif -o map.blast.json
+node packages/cli/dist/arkwarden-blastmap.mjs build map.blast.json -o map.html
+```
+
+Open `map.html`. It makes no network requests. The bundle in `packages/cli/dist`
+is one file with no runtime dependencies, so you can copy it anywhere Node runs.
+
+## In the viewer
+
+- Filter by severity, scanner and path evidence (proven, reachable or inferred).
+- **Only reachable from the internet** keeps only findings with a path from an
+  entry component.
+- **Show every path at once** overlays every visible path, faintly, so you can
+  see where they converge.
+- Click a finding or a badge on the map to trace it. The component it starts in
+  glows, and the components it puts at risk get a dashed outline.
+- **Copy fix task** copies a markdown task, including the path, for a coding agent.
+- When two scanners report the same check, they appear as one finding marked
+  "2 scanners agree".
+- Findings you have accepted in the architecture file stay hidden until you
+  turn on **Show accepted findings**.
+- The detail panel lists the other findings whose paths run through the
+  selected finding's component, so you can see where one fix cuts several paths.
+- **Group by resource** collects findings under the Terraform resource,
+  Kubernetes object or file they came from.
+- `arkwarden-blastmap diff` compares two scans. The viewer then shows what a change
+  introduces and what it fixes; see [Comparing two scans](docs/FORMAT.md#comparing-two-scans).
+
+Rule knowledge (what exposes a resource to the internet, what grants broad
+access, which Trivy and Checkov rules are the same check) covers AWS, Azure,
+GCP and Kubernetes, and lives in `packages/engine/src/rules.ts`.
+
+## What is in the repository
+
+| Path | What it is |
+| --- | --- |
+| `packages/engine` | `@arkwarden/blastmap-engine`: SARIF reading, binding, spreading, merging, diffing and the HTML renderer. Pure TypeScript: no Node built-ins, no DOM, and zod its only dependency. |
+| `packages/viewer` | The browser code and styles of the map, bundled into the engine by `npm run viewer:gen`. |
+| `packages/cli` | `@arkwarden/blastmap`: the `arkwarden-blastmap` command, bundled to one file by esbuild. |
+| `schemas/` | JSON Schemas for the blast document and the architecture file, generated from the engine's zod schemas (Apache-2.0). |
+| `examples/` | A small, deliberately vulnerable app, real scanner output for it, and the maps built from it. |
+
+## The example
+
+`examples/checkout-platform/` is a small, deliberately vulnerable app: an
+Express API, a Python worker and Terraform for AWS.
+`examples/checkout-platform/sarif/` holds real Semgrep (custom rules in
+`rules/`), Trivy and Checkov output for it, and `scripts/scan.sh` regenerates
+that output. `examples/checkout-platform.arch.json` maps the code and
+resources to components, and `npm run example` imports the SARIF and builds
+the map: 70 raw results, 55 findings after merging, 3 of them accepted.
+
+`examples/checkout-platform/sarif-base/` is the same app before a change that
+made the database private and added invoice callbacks (`scripts/scan-base.sh`
+recreates it). `examples/checkout-platform.diff.html` compares the two: the
+change adds 6 findings, including an SSRF path from the internet to the invoices
+bucket, and fixes the public database.
+
+## Development
+
+```sh
+npm ci
+npm test                 # node --test
+npm run typecheck:all    # tests and scripts, the engine, the viewer and the CLI
+npm run example          # re-import the example SARIF, diff it, rebuild both maps
+```
+
+[CONTRIBUTING.md](CONTRIBUTING.md) lists every gate CI runs, and [AGENTS.md](AGENTS.md)
+the conventions the code follows.
+
+Visual design follows [Archify](https://github.com/tt-a1i/archify)'s design system; see `NOTICE`.
+
+## License
+
+GNU Affero General Public License v3.0 only. See `LICENSE`. The JSON Schemas in
+`schemas/` are Apache-2.0, so anyone can validate or build against the formats.

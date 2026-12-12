@@ -1,0 +1,23 @@
+{
+  "name": "@arkwarden/blastmap",
+  "version": "0.1.0",
+  "description": "blastmap on the command line: import SARIF onto an architecture, compare two scans and build the standalone HTML map. One bundled file, no runtime dependencies.",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "bin": {
+    "arkwarden-blastmap": "./dist/arkwarden-blastmap.mjs"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@arkwarden/blastmap-engine": "*"
+  }
+}

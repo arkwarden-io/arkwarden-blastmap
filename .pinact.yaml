@@ -1,0 +1,2 @@
+# pinact config for the SHA-pinning check in ci.yml (pinact-action, verify on).
+version: 3

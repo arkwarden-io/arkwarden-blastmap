@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>__TITLE__</title>
+<style>
+/*__STYLES__*/
+</style>
+</head>
+<body>
+<header class="top">
+  <div>
+    <div class="label">blastmap</div>
+    <h1 id="title"></h1>
+    <div class="sub" id="subtitle"></div>
+  </div>
+  <div class="summary" id="summary" aria-live="polite"></div>
+</header>
+<main class="layout">
+  <aside class="panel rail" aria-label="Filters and findings">
+    <div class="group" id="g-change" hidden><div class="label">Change</div><div class="chips" id="f-change"></div></div>
+    <div class="group"><div class="label">Severity</div><div class="chips" id="f-sev"></div></div>
+    <div class="group"><div class="label">Scanner</div><div class="chips" id="f-tool"></div></div>
+    <div class="group"><div class="label">Path evidence</div><div class="chips" id="f-ev"></div></div>
+    <div class="group">
+      <label class="toggle"><input type="checkbox" id="exposed"> Only reachable from the internet</label>
+      <label class="toggle"><input type="checkbox" id="showall"> Show every path at once</label>
+      <label class="toggle"><input type="checkbox" id="accepted"> Show accepted findings</label>
+      <label class="toggle"><input type="checkbox" id="group"> Group by resource</label>
+    </div>
+    <input class="search" id="q" type="search" placeholder="Filter by rule, file, component…" aria-label="Filter findings">
+    <div class="group">
+      <div class="label" style="display:flex;justify-content:space-between"><span>Findings</span><span id="list-count"></span></div>
+      <div class="list" id="list"></div>
+    </div>
+  </aside>
+  <section class="panel stage" aria-label="Architecture map">
+    <div class="stage-head">
+      <div class="label">Architecture</div>
+      <div class="receipt" id="receipt" aria-live="polite"></div>
+    </div>
+    <div class="canvas-wrap"><svg class="map" id="map" role="img" aria-label="Architecture map with findings"></svg></div>
+    <div class="legend">
+      <span><i class="sw" style="--c:var(--sev-critical)"></i>Critical</span>
+      <span><i class="sw" style="--c:var(--sev-high)"></i>High</span>
+      <span><i class="sw" style="--c:var(--sev-medium)"></i>Medium</span>
+      <span><i class="sw" style="--c:var(--sev-low)"></i>Low</span>
+      <span><i class="ln dash"></i>Proven by the scanner</span>
+      <span><i class="ln"></i>Reachable through the architecture</span>
+      <span><i class="ln dot"></i>Inferred</span>
+      <span><i class="ring"></i>Where it starts</span>
+      <span><i class="ring risk"></i>At risk</span>
+    </div>
+  </section>
+  <aside class="panel passport" id="passport" aria-label="Finding detail" aria-live="polite"></aside>
+</main>
+<script type="application/json" id="blastmap-data">__DATA__</script>
+<script>
+/*__APP__*/
+</script>
+</body>
+</html>

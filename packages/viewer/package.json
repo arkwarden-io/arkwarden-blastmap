@@ -1,0 +1,14 @@
+{
+  "name": "@arkwarden/blastmap-viewer",
+  "version": "0.1.0",
+  "description": "The blastmap map viewer: the browser script, styles and page that the engine embeds into every standalone HTML map (npm run viewer:gen).",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "@arkwarden/blastmap-engine": "*"
+  }
+}

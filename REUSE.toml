@@ -1,0 +1,24 @@
+# Copyright 2026 Gabriel Ignat
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Copyright and licence of the files that carry no header of their own
+# (https://reuse.software/spec-3.3/): JSON, Markdown, YAML, SARIF, CSS, HTML and Terraform
+# files, the lockfile, images and anything else that cannot or does not take a comment. A
+# file with its own header, as every TypeScript and JavaScript source file has, keeps it
+# ("closest").
+version = 1
+
+[[annotations]]
+path = "**"
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright 2026 Gabriel Ignat"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
+# The JSON Schemas for blastmap's documents (schemas/), generated from the engine's zod
+# schemas by `npm run schemas:gen`. They are Apache-2.0, unlike the code that generates
+# them, so anyone can validate or build against the formats without taking on the AGPL.
+[[annotations]]
+path = "schemas/**"
+precedence = "override"
+SPDX-FileCopyrightText = "Copyright 2026 Gabriel Ignat"
+SPDX-License-Identifier = "Apache-2.0"
