@@ -90,18 +90,22 @@ jobs:
 ```
 
 On a push to the default branch the Action saves the blast document as the
-`blastmap-document` artifact. On a pull request it looks up the most recent
-successful push run of the **same workflow file** on the pull request's base
-branch, downloads that artifact and compares the pull request against it. When
-there is none (the first run, an expired artifact, a missing `actions: read`) the
-summary says why and shows the pull request's findings alone; `fail-on` is then
-not evaluated. `base: <path>` compares with a blast document an earlier step
-wrote instead, and `base: none` turns both the lookup and the saving off.
+`blastmap-document` artifact. On a pull request it looks for a successful push
+run of the **same workflow file** on the pull request's base branch, preferring
+the run of the pull request's base commit (`pull_request.base.sha`), downloads
+that artifact and compares the pull request against it. When the base commit
+has no run with that artifact, it falls back to the latest successful run that
+has one, and the summary says so: a finding the base branch gained or lost
+since the base commit may then show as new or fixed. When there is none (the
+first run, an expired artifact, a missing `actions: read`) the summary says why
+and shows the pull request's findings alone; `fail-on` is then not evaluated.
+`base: <path>` compares with a blast document an earlier step wrote instead,
+and `base: none` turns both the lookup and the saving off.
 
 | Input | Default | What it does |
 | --- | --- | --- |
 | `architecture` | (required) | The architecture file, relative to the workspace. |
-| `sarif` | (required) | SARIF files, one path or glob (`*`, `?`, `**`) per line. Symlinks are never followed. |
+| `sarif` | (required) | SARIF files, one path or glob (`*`, `?`, `**`) per line. Symlinks are never followed. The run fails when the patterns reach more than 200,000 files and folders, rather than search part of the tree. |
 | `source` | the file's `source` | The scanned checkout, to find the Terraform or Kubernetes block a result falls in. |
 | `base` | `artifact` | `artifact`, `none`, or the path of a base blast document. |
 | `comment` | `auto` | `full`, `summary`, `off`; `auto` is `full` on private and internal repositories, `summary` on public ones. |
