@@ -25,7 +25,7 @@ describe("arch-from over a Diagram model", () => {
   it("tones, entries, assets and match.resources from the real parse of the example", () => {
     const { file, notes } = architectureFrom(real, { source: "checkout-platform", addresses: exampleAddresses });
     const c = byId(file);
-    assert.equal(file.schema, "blast.architecture/v1");
+    assert.equal(file.schema, "blast.architecture/v2");
     assert.equal(file.source, "checkout-platform");
     assert.deepEqual(
       [...c.values()].map((x) => [x.id, x.type, x.entry ?? false, x.asset ?? false]),

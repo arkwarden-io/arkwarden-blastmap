@@ -10,7 +10,8 @@ import { CommandError, type Io, readJson, sourceReader, UsageError, writeText } 
 
 const HELP = `Usage: arkwarden-blastmap import <architecture.json> <scan.sarif>... [options]
 
-Binds every SARIF result to a component of the architecture, works out how it spreads,
+Binds every SARIF result to a component of the architecture (an architecture file, or an
+Archify architecture diagram whose components are all placed), works out how it spreads,
 merges what several scanners report for one check, applies the file's severity overrides
 and accepted risks, and writes a blast document.
 
@@ -39,7 +40,10 @@ export function importCommand(argv: string[], io: Io): number {
   const source = values.source ?? (declared === undefined ? undefined : resolve(io.cwd, dirname(archPath), declared));
   let doc: ReturnType<typeof importSarif>;
   try {
-    doc = importSarif(arch, sarifPaths.map((p) => readJson(io, p)), source === undefined ? {} : { readSource: sourceReader(resolve(io.cwd, source)) });
+    doc = importSarif(arch, sarifPaths.map((p) => readJson(io, p)), {
+      ...(source === undefined ? {} : { readSource: sourceReader(resolve(io.cwd, source)) }),
+      onWarning: (warning) => io.err(`warning: ${warning}\n`),
+    });
   } catch (error) {
     if (error instanceof Error && error.message.startsWith("not a SARIF log")) throw new CommandError(error.message);
     throw error;

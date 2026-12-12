@@ -1,45 +1,61 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/arkwarden-io/arkwarden-blastmap/schemas/document.v1.schema.json",
-  "title": "Blast document (blast.document/v1)",
+  "$id": "https://github.com/arkwarden-io/arkwarden-blastmap/schemas/document.v2.schema.json",
+  "title": "Blast document (blast.document/v2)",
   "description": "An architecture and the security findings on it: where each finding starts, how it spreads (paths graded proven, reachable or inferred) and which assets it puts at risk. What `arkwarden-blastmap import` and `arkwarden-blastmap diff` write and `arkwarden-blastmap build` draws. Every string is plain text, never markup.",
   "type": "object",
   "properties": {
     "schema": {
       "type": "string",
-      "const": "blast.document/v1"
+      "const": "blast.document/v2"
     },
     "title": {
-      "type": "string"
+      "type": "string",
+      "maxLength": 4096
     },
     "subtitle": {
-      "type": "string"
+      "type": "string",
+      "maxLength": 4096
     },
     "architecture": {
       "type": "object",
       "properties": {
         "components": {
+          "minItems": 1,
+          "maxItems": 5000,
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
               "id": {
                 "type": "string",
-                "minLength": 1
+                "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,127}$"
               },
               "label": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 4096
               },
               "sublabel": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 4096
               },
               "type": {
-                "description": "The tone the card is drawn in: frontend, backend, database, cloud, security, messagebus or external.",
-                "type": "string"
+                "description": "The tone the card is drawn in.",
+                "type": "string",
+                "enum": [
+                  "frontend",
+                  "backend",
+                  "database",
+                  "cloud",
+                  "security",
+                  "messagebus",
+                  "external"
+                ]
               },
               "kind": {
                 "description": "The small word above the label; the tone's own word when absent.",
-                "type": "string"
+                "type": "string",
+                "maxLength": 4096
               },
               "pos": {
                 "type": "array",
@@ -60,16 +76,18 @@
                 "type": "array",
                 "prefixItems": [
                   {
-                    "type": "number"
+                    "type": "number",
+                    "exclusiveMinimum": 0
                   },
                   {
-                    "type": "number"
+                    "type": "number",
+                    "exclusiveMinimum": 0
                   }
                 ],
                 "items": false,
                 "minItems": 2,
                 "maxItems": 2,
-                "description": "[width, height] of the card."
+                "description": "[width, height] of the card, both above zero."
               },
               "entry": {
                 "description": "Where an attacker starts: the internet, a public endpoint.",
@@ -90,22 +108,30 @@
         },
         "boundaries": {
           "default": [],
+          "maxItems": 1000,
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
               "label": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 4096
               },
               "kind": {
                 "description": "region (the default) or security-group.",
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "region",
+                  "security-group"
+                ]
               },
               "wraps": {
                 "minItems": 1,
+                "maxItems": 5000,
                 "type": "array",
                 "items": {
-                  "type": "string"
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,127}$"
                 },
                 "description": "The ids of the components drawn inside."
               }
@@ -118,18 +144,22 @@
         },
         "connections": {
           "default": [],
+          "maxItems": 20000,
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
               "from": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,127}$"
               },
               "to": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,127}$"
               },
               "label": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 4096
               }
             },
             "required": [
@@ -144,13 +174,19 @@
       ]
     },
     "findings": {
+      "maxItems": 10000,
       "type": "array",
       "items": {
         "type": "object",
         "properties": {
           "id": {
             "type": "string",
-            "minLength": 1
+            "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,127}$"
+          },
+          "fingerprint": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+            "description": "Stable across scans, unlike id, and unique within the document. What a comparison matches findings by."
           },
           "severity": {
             "type": "string",
@@ -162,10 +198,12 @@
             ]
           },
           "tool": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 4096
           },
           "rule": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 4096
           },
           "kind": {
             "type": "string",
@@ -176,30 +214,40 @@
             ]
           },
           "title": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 16384
           },
           "cwe": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 4096
           },
           "component": {
             "description": "The component it starts on; null or absent when it binds to none (listed, not drawn).",
-            "type": [
-              "string",
-              "null"
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,127}$"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "resource": {
             "description": "The Terraform address or Kubernetes Kind/name it sits in.",
-            "type": "string"
+            "type": "string",
+            "maxLength": 4096
           },
           "location": {
             "type": "object",
             "properties": {
               "file": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 4096
               },
               "line": {
-                "type": "integer"
+                "type": "integer",
+                "minimum": 1
               }
             },
             "required": [
@@ -207,13 +255,16 @@
             ]
           },
           "note": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 16384
           },
           "fix": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 16384
           },
           "paths": {
             "default": [],
+            "maxItems": 256,
             "type": "array",
             "items": {
               "type": "object",
@@ -228,9 +279,11 @@
                 },
                 "nodes": {
                   "minItems": 2,
+                  "maxItems": 256,
                   "type": "array",
                   "items": {
-                    "type": "string"
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,127}$"
                   },
                   "description": "Component ids, in the order the finding spreads through them."
                 }
@@ -244,31 +297,38 @@
           "impact": {
             "default": [],
             "description": "The ids of the assets it puts at risk.",
+            "maxItems": 5000,
             "type": "array",
             "items": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,127}$"
             }
           },
           "also": {
             "description": "Other scanners that reported the same check on the same component.",
+            "maxItems": 100,
             "type": "array",
             "items": {
               "type": "object",
               "properties": {
                 "tool": {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 4096
                 },
                 "rule": {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 4096
                 },
                 "location": {
                   "type": "object",
                   "properties": {
                     "file": {
-                      "type": "string"
+                      "type": "string",
+                      "maxLength": 4096
                     },
                     "line": {
-                      "type": "integer"
+                      "type": "integer",
+                      "minimum": 1
                     }
                   },
                   "required": [
@@ -284,7 +344,8 @@
           },
           "accepted": {
             "description": "Why the risk is accepted; accepted findings are hidden by default.",
-            "type": "string"
+            "type": "string",
+            "maxLength": 16384
           },
           "change": {
             "description": "Set in a comparison of two scans.",
@@ -298,6 +359,7 @@
         },
         "required": [
           "id",
+          "fingerprint",
           "severity",
           "tool",
           "title"
@@ -305,13 +367,16 @@
       }
     },
     "compare": {
+      "description": "Set by a comparison: each count equals the findings marked so.",
       "type": "object",
       "properties": {
         "base": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 4096
         },
         "head": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 4096
         },
         "new": {
           "type": "integer",

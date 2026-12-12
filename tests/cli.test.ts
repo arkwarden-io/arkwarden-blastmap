@@ -139,4 +139,13 @@ describe("blastmap reports failures with an exit status", () => {
     assert.equal((await cli("import", "checkout-platform.arch.json", "escape.sarif", "-o", "escape.json")).code, 0);
     assert.equal(JSON.parse(read("escape.json")).findings[0].resource, undefined);
   });
+
+  it("import reads an Archify diagram and lists the fields it drops on stderr", async () => {
+    cpSync(fileURLToPath(new URL("fixtures/archify.architecture.json", import.meta.url)), join(scratch, "archify.json"));
+    const { code, err } = await cli("import", "archify.json", ...sarif("sarif"), "-o", "archify.blast.json");
+    assert.equal(code, 0);
+    assert.match(err, /^warning: Archify field cards is not used by blastmap and was dropped\n/m);
+    assert.match(err, /^warning: Archify field connections\[\]\.via is not used by blastmap and was dropped \(1 of 4\)\n/m);
+    assert.equal(JSON.parse(read("archify.blast.json")).title, "Invoice service");
+  });
 });

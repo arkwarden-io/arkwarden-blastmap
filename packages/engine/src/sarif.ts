@@ -12,7 +12,7 @@
 import { z } from "zod";
 
 import type { FindingKind, Location, Severity } from "./format.ts";
-import { escapeRegExp } from "./text.ts";
+import { compareText, escapeRegExp } from "./text.ts";
 
 const LEVEL_SEVERITY: Readonly<Record<string, Severity>> = { error: "high", warning: "medium", note: "low", none: "low" };
 const TOOL_NAMES: readonly (readonly [RegExp, string])[] = [
@@ -31,7 +31,7 @@ const lenient = <T extends z.ZodType>(schema: T) => schema.optional().catch(unde
 const text = z.looseObject({ text: lenient(z.string()) });
 const physicalLocation = z.looseObject({
   artifactLocation: lenient(z.looseObject({ uri: lenient(z.string()), uriBaseId: lenient(z.string()) })),
-  region: lenient(z.looseObject({ startLine: lenient(z.number().int()) })),
+  region: lenient(z.looseObject({ startLine: lenient(z.number().int().min(1)) })),
 });
 const securitySeverity = lenient(z.looseObject({ "security-severity": lenient(z.union([z.string(), z.number()])), tags: lenient(z.array(z.string())) }));
 
@@ -59,6 +59,7 @@ const resultSchema = z.looseObject({
       }),
     ),
   ),
+  partialFingerprints: lenient(z.record(z.string(), z.string())),
   properties: securitySeverity,
 });
 type Result = z.infer<typeof resultSchema>;
@@ -86,6 +87,8 @@ export type RawFinding = {
   cwe?: string;
   location: Location | null;
   flow: Location[];
+  /** The result's SARIF `partialFingerprints`, as `name=value` pairs sorted by name and joined with `,`. */
+  partialFingerprints?: string;
 };
 
 function severityFromScore(score: number): Severity {
@@ -190,6 +193,11 @@ export function readSarif(log: unknown): RawFinding[] {
         .map((l) => locationOf(l.location?.physicalLocation, baseIds))
         .filter((l): l is Location => l !== null);
 
+      const partial = Object.entries(result.partialFingerprints ?? {})
+        .sort(([a], [b]) => compareText(a, b))
+        .map(([name, value]) => `${name}=${value}`)
+        .join(",");
+
       out.push({
         tool,
         rule: ruleId,
@@ -201,6 +209,7 @@ export function readSarif(log: unknown): RawFinding[] {
         ...(cwe ? { cwe } : {}),
         location,
         flow,
+        ...(partial ? { partialFingerprints: partial } : {}),
       });
     }
   }

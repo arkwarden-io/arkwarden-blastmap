@@ -16,6 +16,7 @@
     "./arch-from": "./src/arch-from.ts",
     "./bind": "./src/bind.ts",
     "./diff": "./src/diff.ts",
+    "./fingerprint": "./src/fingerprint.ts",
     "./format": "./src/format.ts",
     "./html": "./src/html.ts",
     "./import": "./src/import.ts",

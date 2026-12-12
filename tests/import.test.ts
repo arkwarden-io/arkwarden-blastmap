@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { createBinder, globToRegExp, terraformBlocks } from "@arkwarden/blastmap-engine/bind";
@@ -175,7 +176,7 @@ test("the example imports into a valid document", () => {
   const sarif = ["semgrep", "trivy", "checkov"].map((t) => readExample(`checkout-platform/sarif/${t}.sarif`));
   const doc = importSarif(readExample("checkout-platform.arch.json"), sarif, { readSource: readerFor(exampleRoot) });
   assert.deepEqual(validate(doc), []);
-  assert.equal(doc.schema, "blast.document/v1");
+  assert.equal(doc.schema, "blast.document/v2");
   assert.equal(doc.findings.length, 55, "70 results, 15 merged across scanners");
   assert.equal(doc.findings.filter((f) => f.accepted).length, 3);
   assert.ok(doc.findings.every((f) => f.component), "every example finding lands on the map");
@@ -188,4 +189,39 @@ test("the same result twice in one import counts once", () => {
   const one = log({ name: "Semgrep", rules: [{ id: "r" }] }, [{ ruleId: "r", level: "error", message: { text: "x" }, locations: [at("api/a.ts", 1)] }]);
   const arch = { architecture: { components: [{ id: "api", label: "API", pos: [0, 0], size: [10, 10], match: { paths: ["api/**"] } }] } };
   assert.equal(importSarif(arch, [one, one]).findings.length, 1);
+});
+
+test("a result's partialFingerprints are kept, sorted by name; a line below 1 is ignored", () => {
+  const [f] = readSarif(
+    log({ name: "CodeQL", rules: [{ id: "r" }] }, [
+      { ruleId: "r", message: { text: "x" }, locations: [at("a.ts", 0)], partialFingerprints: { primaryLocationLineHash: "abc:1", alpha: "z" } },
+    ]),
+  );
+  assert.equal(f.partialFingerprints, "alpha=z,primaryLocationLineHash=abc:1");
+  assert.deepEqual(f.location, { file: "a.ts" });
+});
+
+test("two hits of one rule in one file get different fingerprints, stable when their lines move", () => {
+  const arch = { architecture: { components: [{ id: "api", label: "API", pos: [0, 0], size: [10, 10], match: { paths: ["api/**"] } }] } };
+  const hit = (line: number, hash: string) => ({ ruleId: "r", level: "error", message: { text: "x" }, locations: [at("api/a.ts", line)], partialFingerprints: { primaryLocationLineHash: hash } });
+  const before = importSarif(arch, [log({ name: "Semgrep", rules: [{ id: "r" }] }, [hit(3, "one"), hit(9, "two")])]);
+  const after = importSarif(arch, [log({ name: "Semgrep", rules: [{ id: "r" }] }, [hit(1, "new"), hit(5, "one"), hit(11, "two")])]);
+  const fps = (doc: typeof before) => doc.findings.map((f) => f.fingerprint);
+  assert.notEqual(fps(before)[0], fps(before)[1]);
+  assert.deepEqual(fps(after).slice(1), fps(before));
+});
+
+test("the importer refuses to return a document it could not read back", () => {
+  const arch = { architecture: { components: [{ id: "api", label: "API", pos: [0, 0], size: [10, 10], match: { paths: ["api/**"] } }] } };
+  const long = log({ name: "Semgrep", rules: [{ id: "r", shortDescription: { text: "x".repeat(16385) } }] }, [{ ruleId: "r", message: { text: "x" }, locations: [at("api/a.ts", 1)] }]);
+  assert.throws(() => importSarif(arch, [long]), /The importer wrote an invalid blast document:\n {2}findings\[0\]\.title: /);
+});
+
+test("an Archify diagram is imported, and what it drops is passed to onWarning", () => {
+  const diagram = JSON.parse(readFileSync(new URL("fixtures/archify.architecture.json", import.meta.url), "utf8"));
+  const warnings: string[] = [];
+  const doc = importSarif(diagram, [log({ name: "Semgrep", rules: [] }, [])], { onWarning: (w) => warnings.push(w) });
+  assert.equal(doc.title, "Invoice service");
+  assert.equal(doc.architecture.components.length, 5);
+  assert.ok(warnings.some((w) => w.startsWith("Archify field connections[].via ")));
 });

@@ -42,10 +42,10 @@ function terraformBlocks(source) {
   const lines = source.split(/\r?\n/);
   const blocks = [];
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] ?? "";
-    const m = /^\s*(?:resource|data)\s+"([^"]+)"\s+"([^"]+)"|^\s*module\s+"([^"]+)"/.exec(line);
+    const line2 = lines[i] ?? "";
+    const m = /^\s*(?:resource|data)\s+"([^"]+)"\s+"([^"]+)"|^\s*module\s+"([^"]+)"/.exec(line2);
     if (!m) continue;
-    const address = m[3] ? `module.${m[3]}` : `${/^\s*data/.test(line) ? "data." : ""}${m[1]}.${m[2]}`;
+    const address = m[3] ? `module.${m[3]}` : `${/^\s*data/.test(line2) ? "data." : ""}${m[1]}.${m[2]}`;
     let depth = 0;
     let end = i;
     let opened = false;
@@ -69,23 +69,23 @@ function terraformBlocks(source) {
 function manifestBlocks(source) {
   const lines = source.split(/\r?\n/);
   const blocks = [];
-  const value = (line) => line.replace(/^\s*\w+:\s*/, "").replace(/["']/g, "").trim();
+  const value = (line2) => line2.replace(/^\s*\w+:\s*/, "").replace(/["']/g, "").trim();
   const close = (start2, end) => {
     let kind;
     let name;
     let inMetadata = false;
     let childIndent;
     for (let i = start2; i < end; i++) {
-      const line = lines[i] ?? "";
-      if (/^kind:/.test(line)) kind = value(line);
-      else if (/^metadata:\s*$/.test(line)) {
+      const line2 = lines[i] ?? "";
+      if (/^kind:/.test(line2)) kind = value(line2);
+      else if (/^metadata:\s*$/.test(line2)) {
         inMetadata = true;
         childIndent = void 0;
-      } else if (/^\S/.test(line)) inMetadata = false;
-      else if (inMetadata && /\S/.test(line)) {
-        const indent = line.length - line.trimStart().length;
+      } else if (/^\S/.test(line2)) inMetadata = false;
+      else if (inMetadata && /\S/.test(line2)) {
+        const indent = line2.length - line2.trimStart().length;
         childIndent ??= indent;
-        if (indent === childIndent && /^\s+name:/.test(line)) name ??= value(line);
+        if (indent === childIndent && /^\s+name:/.test(line2)) name ??= value(line2);
       }
     }
     if (kind && name) blocks.push({ address: `${kind}/${name}`, start: start2 + 1, end });
@@ -104,16 +104,16 @@ function createBinder(components, readSource) {
   const globs = components.flatMap((c) => (c.match?.paths ?? []).map((g) => ({ id: c.id, re: globToRegExp(g), weight: g.length })));
   const resources = new Map(components.flatMap((c) => (c.match?.resources ?? []).map((r) => [r, c.id])));
   const cache = /* @__PURE__ */ new Map();
-  const resourceAt = (file2, line) => {
+  const resourceAt = (file2, line2) => {
     const parse3 = /\.tf$/i.test(file2) ? terraformBlocks : /\.ya?ml$/i.test(file2) ? manifestBlocks : null;
-    if (!readSource || !line || !parse3) return void 0;
+    if (!readSource || !line2 || !parse3) return void 0;
     let blocks = cache.get(file2);
     if (!blocks) {
       const source = readSource(file2);
       blocks = source === void 0 ? [] : parse3(source);
       cache.set(file2, blocks);
     }
-    return blocks.find((b) => line >= b.start && line <= b.end)?.address;
+    return blocks.find((b) => line2 >= b.start && line2 <= b.end)?.address;
   };
   return (location) => {
     if (!location?.file) return {};
@@ -2711,8 +2711,8 @@ var Doc = class {
     const lines = content.split("\n").filter((x) => x);
     const minIndent = Math.min(...lines.map((x) => x.length - x.trimStart().length));
     const dedented = lines.map((x) => x.slice(minIndent)).map((x) => " ".repeat(this.indent * 2) + x);
-    for (const line of dedented) {
-      this.content.push(line);
+    for (const line2 of dedented) {
+      this.content.push(line2);
     }
   }
   compile() {
@@ -3688,7 +3688,7 @@ var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
     }
     return propValues;
   });
-  const isObject2 = isObject;
+  const isObject3 = isObject;
   const catchall = def.catchall;
   let value;
   const memo2 = globalConfig.memoizer;
@@ -3696,7 +3696,7 @@ var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
   inst._zod.parse = (payload, ctx) => {
     value ?? (value = _normalized.value);
     const input3 = payload.value;
-    if (!isObject2(input3)) {
+    if (!isObject3(input3)) {
       payload.issues.push({
         expected: "object",
         code: "invalid_type",
@@ -3744,15 +3744,15 @@ var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) =>
     const syms = normalized.symbolKeys;
     const doc = new Doc(["payload", "ctx"], { shape, inst, memo: memo2, syms });
     const parseStr = (k) => `shape[${k}]._zod.run({ value: input[${k}], issues: [] }, ctx)`;
-    const prefixStr = (id, k) => `
-          let ${id}_ab = false;
-          for (let i = 0; i < ${id}.issues.length; i++) {
-            const iss = ${id}.issues[i];
+    const prefixStr = (id2, k) => `
+          let ${id2}_ab = false;
+          for (let i = 0; i < ${id2}.issues.length; i++) {
+            const iss = ${id2}.issues[i];
             iss.path = iss.path ? [${k}, ...iss.path] : [${k}];
             payload.issues.push(iss);
-            if (iss.continue !== true) ${id}_ab = true;
+            if (iss.continue !== true) ${id2}_ab = true;
           }
-          if (${id}_ab && ctx && ctx.abortEarly) {
+          if (${id2}_ab && ctx && ctx.abortEarly) {
             payload.value = newResult;
             return payload;
           }`;
@@ -3766,34 +3766,34 @@ var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) =>
     for (const key of normalized.allKeys) {
       if (key === "__proto__")
         continue;
-      const id = ids[key];
+      const id2 = ids[key];
       const k = typeof key === "symbol" ? `syms[${syms.indexOf(key)}]` : esc(key);
       const isPresent = `${k} in input`;
       const schema = shape[key];
       const optin = schema?._zod?.optin;
       const isOptionalIn = optin !== void 0;
       const isOptionalOut = schema?._zod?.optout === "optional";
-      doc.write(`const ${id} = ${parseStr(k)};`);
+      doc.write(`const ${id2} = ${parseStr(k)};`);
       if (isOptionalIn && isOptionalOut) {
-        const assign = optin === "optional" ? `${id}_present` : `${id}.value !== undefined || ${id}_present`;
+        const assign = optin === "optional" ? `${id2}_present` : `${id2}.value !== undefined || ${id2}_present`;
         doc.write(`
-        const ${id}_present = ${isPresent};
-        if (!${id}.issues.length || ${id}_present) {
-          if (${id}.issues.length) {${prefixStr(id, k)}
+        const ${id2}_present = ${isPresent};
+        if (!${id2}.issues.length || ${id2}_present) {
+          if (${id2}.issues.length) {${prefixStr(id2, k)}
           }
 
           if (${assign}) {
-            newResult[${k}] = ${id}.value;
+            newResult[${k}] = ${id2}.value;
           }
         }
 
       `);
       } else if (!isOptionalIn) {
         doc.write(`
-        const ${id}_present = ${isPresent};
-        if (${id}.issues.length) {${prefixStr(id, k)}
+        const ${id2}_present = ${isPresent};
+        if (${id2}.issues.length) {${prefixStr(id2, k)}
         }
-        if (!${id}_present && !${id}.issues.length) {
+        if (!${id2}_present && !${id2}.issues.length) {
           payload.issues.push({
             code: "invalid_type",
             expected: "nonoptional",
@@ -3806,22 +3806,22 @@ var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) =>
           }
         }
 
-        if (${id}_present) {
-          newResult[${k}] = ${id}.value;
+        if (${id2}_present) {
+          newResult[${k}] = ${id2}.value;
         }
 
       `);
       } else {
         doc.write(`
-        if (${id}.issues.length) {${prefixStr(id, k)}
+        if (${id2}.issues.length) {${prefixStr(id2, k)}
         }
       `);
         if (optin === "defaulted") {
-          doc.write(`newResult[${k}] = ${id}.value;`);
+          doc.write(`newResult[${k}] = ${id2}.value;`);
         } else {
           doc.write(`
-        if (${id}.value !== undefined || ${isPresent}) {
-          newResult[${k}] = ${id}.value;
+        if (${id2}.value !== undefined || ${isPresent}) {
+          newResult[${k}] = ${id2}.value;
         }
       `);
         }
@@ -3832,7 +3832,7 @@ var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) =>
     return doc.compile();
   };
   let fastpass;
-  const isObject2 = isObject;
+  const isObject3 = isObject;
   const jit = !globalConfig.jitless;
   const allowsEval2 = allowsEval;
   const fastEnabled = jit && allowsEval2.value;
@@ -3841,7 +3841,7 @@ var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) =>
   inst._zod.parse = (payload, ctx) => {
     value ?? (value = _normalized.value);
     const input3 = payload.value;
-    if (!isObject2(input3)) {
+    if (!isObject3(input3)) {
       payload.issues.push({
         expected: "object",
         code: "invalid_type",
@@ -15849,26 +15849,26 @@ function extractDefs(ctx, schema) {
     return;
   const idToSchema = /* @__PURE__ */ new Map();
   for (const entry of ctx.seen.entries()) {
-    const id = ctx.metadataRegistry.get(entry[0])?.id;
-    if (id) {
-      const existing = idToSchema.get(id);
+    const id2 = ctx.metadataRegistry.get(entry[0])?.id;
+    if (id2) {
+      const existing = idToSchema.get(id2);
       if (existing && existing !== entry[0]) {
-        throw new Error(`Duplicate schema id "${id}" detected during JSON Schema conversion. Two different schemas cannot share the same id when converted together.`);
+        throw new Error(`Duplicate schema id "${id2}" detected during JSON Schema conversion. Two different schemas cannot share the same id when converted together.`);
       }
-      idToSchema.set(id, entry[0]);
+      idToSchema.set(id2, entry[0]);
     }
   }
   const makeURI = (entry) => {
     const defsSegment = ctx.target === "draft-2020-12" ? "$defs" : "definitions";
     if (ctx.external) {
       const externalId = ctx.external.registry.get(entry[0])?.id;
-      const uriGenerator = ctx.external.uri ?? ((id2) => id2);
+      const uriGenerator = ctx.external.uri ?? ((id3) => id3);
       if (externalId) {
         return { ref: uriGenerator(externalId) };
       }
-      const id = entry[1].defId ?? entry[1].schema.id ?? `schema${ctx.counter++}`;
-      entry[1].defId = id;
-      return { defId: id, ref: `${uriGenerator("__shared")}#/${defsSegment}/${encodeJSONPointerSegment(id)}` };
+      const id2 = entry[1].defId ?? entry[1].schema.id ?? `schema${ctx.counter++}`;
+      entry[1].defId = id2;
+      return { defId: id2, ref: `${uriGenerator("__shared")}#/${defsSegment}/${encodeJSONPointerSegment(id2)}` };
     }
     const uriPrefix = `#`;
     const defUriPrefix = `${uriPrefix}/${defsSegment}/`;
@@ -15916,8 +15916,8 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
         continue;
       }
     }
-    const id = ctx.metadataRegistry.get(entry[0])?.id;
-    if (id) {
+    const id2 = ctx.metadataRegistry.get(entry[0])?.id;
+    if (id2) {
       extractToDef(entry);
       continue;
     }
@@ -16150,10 +16150,10 @@ function finalize(ctx, schema) {
   } else {
   }
   if (ctx.external?.uri) {
-    const id = ctx.external.registry.get(schema)?.id;
-    if (!id)
+    const id2 = ctx.external.registry.get(schema)?.id;
+    if (!id2)
       throw new Error("Schema is missing an `id` property");
-    result.$id = ctx.external.uri(id);
+    result.$id = ctx.external.uri(id2);
   }
   assignProps(result, root.defId ? root.schema : root.def ?? root.schema);
   const rootMetaId = ctx.metadataRegistry.get(schema)?.id;
@@ -16759,7 +16759,7 @@ function stringifyKeyNames(bySchema, json2, visited) {
   const values = json2.enum ?? (json2.const !== void 0 ? [json2.const] : void 0);
   if (!numericType && !values?.some((v) => typeof v === "number"))
     return json2;
-  const { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf, format, id, ...rest } = json2;
+  const { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf, format, id: id2, ...rest } = json2;
   if (rest.enum)
     rest.enum = rest.enum.map((v) => typeof v === "number" ? String(v) : v);
   else if (typeof rest.const === "number")
@@ -19844,110 +19844,122 @@ function date4(params) {
 }
 
 // ../packages/engine/src/format.ts
-var DOCUMENT_SCHEMA = "blast.document/v1";
-var ARCHITECTURE_SCHEMA = "blast.architecture/v1";
+var DOCUMENT_SCHEMA = "blast.document/v2";
+var ARCHITECTURE_SCHEMA = "blast.architecture/v2";
 var SEVERITIES = ["critical", "high", "medium", "low"];
 var EVIDENCE = ["proven", "reachable", "inferred"];
 var FINDING_KINDS = ["code", "dependency", "config"];
 var CHANGES = ["new", "fixed", "unchanged"];
+var TONES = ["frontend", "backend", "database", "cloud", "security", "messagebus", "external"];
+var BOUNDARY_KINDS = ["region", "security-group"];
+var ID_PATTERN = /^[A-Za-z][A-Za-z0-9_.:-]{0,127}$/;
+var id = external_exports.string().regex(ID_PATTERN, "must start with a letter and hold only letters, digits, _ . : - (at most 128)");
+var LINE = 4096;
+var PROSE = 16384;
+var line = () => external_exports.string().max(LINE);
+var prose = () => external_exports.string().max(PROSE);
 var point = external_exports.tuple([external_exports.number(), external_exports.number()]);
+var extent = external_exports.tuple([external_exports.number().positive(), external_exports.number().positive()]);
 var componentSchema = external_exports.object({
-  id: external_exports.string().min(1),
-  label: external_exports.string(),
-  sublabel: external_exports.string().optional(),
-  type: external_exports.string().optional().describe("The tone the card is drawn in: frontend, backend, database, cloud, security, messagebus or external."),
-  kind: external_exports.string().optional().describe("The small word above the label; the tone's own word when absent."),
+  id,
+  label: line(),
+  sublabel: line().optional(),
+  type: external_exports.enum(TONES).optional().describe("The tone the card is drawn in."),
+  kind: line().optional().describe("The small word above the label; the tone's own word when absent."),
   pos: point.describe("[x, y] of the card's top-left corner."),
-  size: point.describe("[width, height] of the card."),
+  size: extent.describe("[width, height] of the card, both above zero."),
   entry: external_exports.boolean().optional().describe("Where an attacker starts: the internet, a public endpoint."),
   asset: external_exports.boolean().optional().describe("What an attacker is after: a data store, a secret.")
 });
+var MAX_COMPONENTS = 5e3;
 var boundarySchema = external_exports.object({
-  label: external_exports.string(),
-  kind: external_exports.string().optional().describe("region (the default) or security-group."),
-  wraps: external_exports.array(external_exports.string()).min(1).describe("The ids of the components drawn inside.")
+  label: line(),
+  kind: external_exports.enum(BOUNDARY_KINDS).optional().describe("region (the default) or security-group."),
+  wraps: external_exports.array(id).min(1).max(MAX_COMPONENTS).describe("The ids of the components drawn inside.")
 });
 var connectionSchema = external_exports.object({
-  from: external_exports.string(),
-  to: external_exports.string(),
-  label: external_exports.string().optional()
+  from: id,
+  to: id,
+  label: line().optional()
 });
 var architectureSchema = external_exports.object({
-  components: external_exports.array(componentSchema),
-  boundaries: external_exports.array(boundarySchema).default([]),
-  connections: external_exports.array(connectionSchema).default([])
+  components: external_exports.array(componentSchema).min(1).max(MAX_COMPONENTS),
+  boundaries: external_exports.array(boundarySchema).max(1e3).default([]),
+  connections: external_exports.array(connectionSchema).max(2e4).default([])
 });
 var locationSchema = external_exports.object({
-  file: external_exports.string(),
-  line: external_exports.number().int().optional()
+  file: line(),
+  line: external_exports.number().int().min(1).optional()
 });
 var pathSchema = external_exports.object({
   evidence: external_exports.enum(EVIDENCE),
-  nodes: external_exports.array(external_exports.string()).min(2).describe("Component ids, in the order the finding spreads through them.")
+  nodes: external_exports.array(id).min(2).max(256).describe("Component ids, in the order the finding spreads through them.")
 });
 var reporterSchema = external_exports.object({
-  tool: external_exports.string(),
-  rule: external_exports.string(),
+  tool: line(),
+  rule: line(),
   location: locationSchema.optional()
 });
+var FINGERPRINT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 var findingSchema = external_exports.object({
-  id: external_exports.string().min(1),
+  id,
+  fingerprint: external_exports.string().regex(FINGERPRINT_PATTERN, "must be letters, digits and _ . : - (at most 128)").describe("Stable across scans, unlike id, and unique within the document. What a comparison matches findings by."),
   severity: external_exports.enum(SEVERITIES),
-  tool: external_exports.string(),
-  rule: external_exports.string().optional(),
+  tool: line(),
+  rule: line().optional(),
   kind: external_exports.enum(FINDING_KINDS).optional(),
-  title: external_exports.string(),
-  cwe: external_exports.string().optional(),
-  component: external_exports.string().nullable().optional().describe("The component it starts on; null or absent when it binds to none (listed, not drawn)."),
-  resource: external_exports.string().optional().describe("The Terraform address or Kubernetes Kind/name it sits in."),
+  title: prose(),
+  cwe: line().optional(),
+  component: id.nullable().optional().describe("The component it starts on; null or absent when it binds to none (listed, not drawn)."),
+  resource: line().optional().describe("The Terraform address or Kubernetes Kind/name it sits in."),
   location: locationSchema.optional(),
-  note: external_exports.string().optional(),
-  fix: external_exports.string().optional(),
-  paths: external_exports.array(pathSchema).default([]),
-  impact: external_exports.array(external_exports.string()).default([]).describe("The ids of the assets it puts at risk."),
-  also: external_exports.array(reporterSchema).optional().describe("Other scanners that reported the same check on the same component."),
-  accepted: external_exports.string().optional().describe("Why the risk is accepted; accepted findings are hidden by default."),
+  note: prose().optional(),
+  fix: prose().optional(),
+  paths: external_exports.array(pathSchema).max(256).default([]),
+  impact: external_exports.array(id).max(MAX_COMPONENTS).default([]).describe("The ids of the assets it puts at risk."),
+  also: external_exports.array(reporterSchema).max(100).optional().describe("Other scanners that reported the same check on the same component."),
+  accepted: prose().optional().describe("Why the risk is accepted; accepted findings are hidden by default."),
   change: external_exports.enum(CHANGES).optional().describe("Set in a comparison of two scans.")
 });
 var compareSchema = external_exports.object({
-  base: external_exports.string(),
-  head: external_exports.string(),
+  base: line(),
+  head: line(),
   new: external_exports.number().int().min(0),
   fixed: external_exports.number().int().min(0),
   unchanged: external_exports.number().int().min(0)
 });
 var blastDocumentSchema = external_exports.object({
   schema: external_exports.literal(DOCUMENT_SCHEMA),
-  title: external_exports.string().optional(),
-  subtitle: external_exports.string().optional(),
+  title: line().optional(),
+  subtitle: line().optional(),
   architecture: architectureSchema,
-  findings: external_exports.array(findingSchema),
-  compare: compareSchema.optional()
+  findings: external_exports.array(findingSchema).max(1e4),
+  compare: compareSchema.optional().describe("Set by a comparison: each count equals the findings marked so.")
 });
 var matchSchema = external_exports.object({
-  paths: external_exports.array(external_exports.string()).optional().describe("Globs over repository-relative paths; ** spans folders. The longest matching glob wins."),
-  resources: external_exports.array(external_exports.string()).optional().describe("Terraform addresses or Kubernetes Kind/name; a resource beats any glob.")
+  paths: external_exports.array(line()).max(1e3).optional().describe("Globs over repository-relative paths; ** spans folders. The longest matching glob wins."),
+  resources: external_exports.array(line()).max(1e3).optional().describe("Terraform addresses or Kubernetes Kind/name; a resource beats any glob.")
 });
 var severityOverrideSchema = external_exports.object({
-  tool: external_exports.string().optional(),
-  rule: external_exports.string().describe("A glob over the rule id."),
+  tool: line().optional(),
+  rule: line().describe("A glob over the rule id."),
   severity: external_exports.enum(SEVERITIES)
 });
 var acceptSchema = external_exports.object({
-  rule: external_exports.string().describe("A glob over the rule id of the finding or any scanner that also reported it."),
-  component: external_exports.string().optional(),
-  reason: external_exports.string().optional()
+  rule: line().describe("A glob over the rule id of the finding or any scanner that also reported it."),
+  component: id.optional(),
+  reason: prose().optional()
 });
 var architectureFileSchema = external_exports.object({
   schema: external_exports.literal(ARCHITECTURE_SCHEMA).optional(),
-  title: external_exports.string().optional(),
-  subtitle: external_exports.string().optional(),
-  source: external_exports.string().optional().describe("The scanned checkout, relative to this file: where resource blocks are read from."),
+  title: line().optional(),
+  subtitle: line().optional(),
+  source: line().optional().describe("The scanned checkout, relative to this file: where resource blocks are read from."),
   architecture: architectureSchema.extend({
-    components: external_exports.array(componentSchema.extend({ match: matchSchema.optional() }))
+    components: external_exports.array(componentSchema.extend({ match: matchSchema.optional() })).min(1).max(MAX_COMPONENTS)
   }),
-  severity: external_exports.array(severityOverrideSchema).default([]),
-  accept: external_exports.array(acceptSchema).default([])
+  severity: external_exports.array(severityOverrideSchema).max(1e3).default([]),
+  accept: external_exports.array(acceptSchema).max(1e3).default([])
 });
 var DocumentError = class extends Error {
   name = "DocumentError";
@@ -20175,11 +20187,11 @@ function pathFromEntry(graph, target) {
   const prev = /* @__PURE__ */ new Map([[target, null]]);
   const queue = [target];
   for (let head = 0; head < queue.length; head++) {
-    const id = queue[head];
-    if (graph.entries.includes(id)) return trace(prev, id, false);
-    for (const from of graph.into.get(id) ?? []) {
+    const id2 = queue[head];
+    if (graph.entries.includes(id2)) return trace(prev, id2, false);
+    for (const from of graph.into.get(id2) ?? []) {
       if (!prev.has(from)) {
-        prev.set(from, id);
+        prev.set(from, id2);
         queue.push(from);
       }
     }
@@ -20192,10 +20204,10 @@ function pathsToAssets(graph, origin, hops = BLAST_HOPS) {
   const found = [];
   for (let depth = 0; depth < hops && frontier.length; depth++) {
     const next = [];
-    for (const id of frontier) {
-      for (const to of graph.out.get(id) ?? []) {
+    for (const id2 of frontier) {
+      for (const to of graph.out.get(id2) ?? []) {
         if (prev.has(to)) continue;
-        prev.set(to, id);
+        prev.set(to, id2);
         if (graph.assets.has(to)) found.push(trace(prev, to, true));
         else next.push(to);
       }
@@ -20241,7 +20253,7 @@ function spread(graph, finding) {
     if (finding.kind === "config") {
       const rule = normalizeRuleId(finding.rule ?? "");
       if (EXPOSES.has(rule) && !graph.entries.includes(origin)) {
-        const entry = graph.entries.find((id) => graph.out.get(id)?.includes(origin)) ?? graph.entries[0];
+        const entry = graph.entries.find((id2) => graph.out.get(id2)?.includes(origin)) ?? graph.entries[0];
         if (entry) paths.push({ evidence: "reachable", nodes: [entry, origin] });
       }
       if (GRANTS.has(rule)) outward("reachable");
@@ -20257,17 +20269,23 @@ function spread(graph, finding) {
 }
 
 // ../packages/engine/src/merge.ts
-var CANONICAL = new Map(EQUIVALENT_RULES.flatMap((row) => row.map((id) => [id, row[0]])));
+var CANONICAL = new Map(EQUIVALENT_RULES.flatMap((row) => row.map((id2) => [id2, row[0]])));
 var RANK2 = Object.fromEntries(SEVERITIES.map((s, i) => [s, i]));
 function canonicalRule(rule) {
-  const id = normalizeRuleId(rule);
-  return CANONICAL.get(id) ?? id;
+  const id2 = normalizeRuleId(rule);
+  return CANONICAL.get(id2) ?? id2;
+}
+function subjectOf(f) {
+  const file2 = f.location?.file ?? "";
+  if (!f.resource) return file2;
+  const name = f.resource.includes("/") ? f.resource.slice(f.resource.lastIndexOf("/") + 1) : f.resource.slice(f.resource.lastIndexOf(".") + 1);
+  return `${file2}#${name}`;
 }
 function mergeEquivalent(findings) {
   const groups = /* @__PURE__ */ new Map();
   for (const f of findings) {
     const canon = canonicalRule(f.rule ?? "");
-    const key = CANONICAL.has(canon) && f.component ? `${f.component}|${canon}` : `${f.tool}|${f.rule}|${f.location?.file}|${f.location?.line}`;
+    const key = CANONICAL.has(canon) && f.component ? `${f.component}|${canon}|${subjectOf(f)}` : `${f.tool}|${f.rule}|${f.location?.file}|${f.location?.line}`;
     const group = groups.get(key);
     if (group) group.push(f);
     else groups.set(key, [f]);
@@ -20288,9 +20306,130 @@ function applyAccepted(findings, accept = []) {
   const rules = accept.map((a) => ({ ...a, re: globToRegExp(a.rule) }));
   return findings.map((f) => {
     const ids = [f.rule ?? "", ...(f.also ?? []).map((a) => a.rule)];
-    const hit = rules.find((a) => ids.some((id) => a.re.test(id)) && (!a.component || a.component === f.component));
+    const hit = rules.find((a) => ids.some((id2) => a.re.test(id2)) && (!a.component || a.component === f.component));
     return hit ? { ...f, accepted: hit.reason ?? "accepted" } : f;
   });
+}
+
+// ../packages/engine/src/fingerprint.ts
+function utf8(text2) {
+  const bytes = [];
+  for (const char of text2) {
+    let cp = char.codePointAt(0);
+    if (cp >= 55296 && cp <= 57343) cp = 65533;
+    if (cp < 128) bytes.push(cp);
+    else if (cp < 2048) bytes.push(192 | cp >> 6, 128 | cp & 63);
+    else if (cp < 65536) bytes.push(224 | cp >> 12, 128 | cp >> 6 & 63, 128 | cp & 63);
+    else bytes.push(240 | cp >> 18, 128 | cp >> 12 & 63, 128 | cp >> 6 & 63, 128 | cp & 63);
+  }
+  return bytes;
+}
+function fnv1a64(text2) {
+  let h0 = 8997;
+  let h1 = 33826;
+  let h2 = 40164;
+  let h3 = 52210;
+  for (const byte of utf8(text2)) {
+    h0 ^= byte;
+    const t0 = h0 * 435;
+    let t1 = h1 * 435 + (t0 >>> 16);
+    let t2 = h2 * 435 + (h0 << 8) + (t1 >>> 16);
+    const t3 = h3 * 435 + (h1 << 8) + (t2 >>> 16);
+    h0 = t0 & 65535;
+    t1 &= 65535;
+    t2 &= 65535;
+    h1 = t1;
+    h2 = t2;
+    h3 = t3 & 65535;
+  }
+  return [h3, h2, h1, h0].map((limb) => limb.toString(16).padStart(4, "0")).join("");
+}
+function fingerprintKey(f, partial2) {
+  const rule = canonicalRule(f.rule ?? "");
+  let locus = subjectOf(f);
+  if (f.kind === "code" && !f.resource && partial2) locus = `${locus}#${partial2}`;
+  const parts = [rule, f.component ?? "", locus];
+  if (!rule || !locus) parts.push(f.title);
+  return parts.join("\0");
+}
+function withFingerprints(findings, partial2 = () => void 0) {
+  const seen = /* @__PURE__ */ new Map();
+  return findings.map((f) => {
+    const hash2 = fnv1a64(fingerprintKey(f, partial2(f)));
+    const n = (seen.get(hash2) ?? 0) + 1;
+    seen.set(hash2, n);
+    return { ...f, fingerprint: n === 1 ? hash2 : `${hash2}-${n}` };
+  });
+}
+
+// ../packages/engine/src/archify.ts
+var named = (key) => /^[A-Za-z0-9_$-]{1,64}$/.test(key) ? key : JSON.stringify(key.slice(0, 64));
+var isObject2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var KEEP = {
+  top: /* @__PURE__ */ new Set(["schema_version", "diagram_type", "meta", "components", "boundaries", "connections", "source", "severity", "accept"]),
+  meta: /* @__PURE__ */ new Set(["title", "subtitle"]),
+  components: /* @__PURE__ */ new Set(["id", "label", "sublabel", "type", "kind", "pos", "size", "entry", "asset", "match"]),
+  boundaries: /* @__PURE__ */ new Set(["label", "kind", "wraps"]),
+  connections: /* @__PURE__ */ new Set(["from", "to", "label"])
+};
+function isArchify(value) {
+  return isObject2(value) && "schema_version" in value && !("architecture" in value);
+}
+function pick2(items, keep, where3, warnings) {
+  if (!Array.isArray(items)) return items;
+  const dropped = /* @__PURE__ */ new Map();
+  const kept = items.map((item) => {
+    if (!isObject2(item)) return item;
+    const out = {};
+    for (const [key, value] of Object.entries(item)) {
+      if (keep.has(key)) out[key] = value;
+      else dropped.set(key, (dropped.get(key) ?? 0) + 1);
+    }
+    return out;
+  });
+  for (const [key, n] of [...dropped].sort(([a], [b]) => compareText(a, b))) {
+    warnings.push(`Archify field ${where3}[].${named(key)} is not used by blastmap and was dropped (${n} of ${items.length})`);
+  }
+  return kept;
+}
+function fromArchify(diagram) {
+  const problems = [];
+  if (diagram.schema_version !== 1) problems.push(`schema_version: expected 1, got ${JSON.stringify(diagram.schema_version) ?? "nothing"}`);
+  if (diagram.diagram_type !== "architecture") {
+    problems.push(`diagram_type: only Archify "architecture" diagrams can be read, got ${JSON.stringify(diagram.diagram_type) ?? "nothing"}`);
+  }
+  const components = Array.isArray(diagram.components) ? diagram.components : [];
+  const unplaced = components.flatMap((c, i) => isObject2(c) && Array.isArray(c.pos) && Array.isArray(c.size) ? [] : [isObject2(c) && typeof c.id === "string" ? c.id : `#${i}`]);
+  if (unplaced.length) {
+    const shown = unplaced.slice(0, 10).join(", ") + (unplaced.length > 10 ? ` and ${unplaced.length - 10} more` : "");
+    problems.push(
+      `components: ${shown} ${unplaced.length === 1 ? "has" : "have"} no pos and size. Archify grid/auto layouts aren't supported; place components by hand or use arch-from`
+    );
+  }
+  if (problems.length) return { ok: false, problems };
+  const warnings = [];
+  for (const key of Object.keys(diagram).sort(compareText)) {
+    if (!KEEP.top.has(key)) {
+      warnings.push(
+        key === "layout" ? "Archify field layout is not used by blastmap and was dropped: every component's own pos and size are drawn" : `Archify field ${named(key)} is not used by blastmap and was dropped`
+      );
+    }
+  }
+  const meta3 = isObject2(diagram.meta) ? diagram.meta : {};
+  for (const key of Object.keys(meta3).sort(compareText)) if (!KEEP.meta.has(key)) warnings.push(`Archify field meta.${named(key)} is not used by blastmap and was dropped`);
+  const file2 = {
+    ...typeof meta3.title === "string" ? { title: meta3.title } : {},
+    ...typeof meta3.subtitle === "string" ? { subtitle: meta3.subtitle } : {},
+    ..."source" in diagram ? { source: diagram.source } : {},
+    ..."severity" in diagram ? { severity: diagram.severity } : {},
+    ..."accept" in diagram ? { accept: diagram.accept } : {},
+    architecture: {
+      components: pick2(diagram.components, KEEP.components, "components", warnings),
+      ..."boundaries" in diagram ? { boundaries: pick2(diagram.boundaries, KEEP.boundaries, "boundaries", warnings) } : {},
+      ..."connections" in diagram ? { connections: pick2(diagram.connections, KEEP.connections, "connections", warnings) } : {}
+    }
+  };
+  return { ok: true, file: file2, warnings };
 }
 
 // ../packages/engine/src/validate.ts
@@ -20313,23 +20452,32 @@ function architectureProblems(architecture) {
     for (const end of [e.from, e.to]) if (!ids.has(end)) problems.push(`architecture.connections[${i}]: unknown component "${end}"`);
   });
   architecture.boundaries.forEach((b, i) => {
-    for (const id of b.wraps) if (!ids.has(id)) problems.push(`architecture.boundaries[${i}]: unknown component "${id}"`);
+    for (const id2 of b.wraps) if (!ids.has(id2)) problems.push(`architecture.boundaries[${i}]: unknown component "${id2}"`);
   });
   return { ids, problems };
 }
 function referenceProblems(doc) {
   const { ids, problems } = architectureProblems(doc.architecture);
   const findingIds = /* @__PURE__ */ new Set();
+  const fingerprints = /* @__PURE__ */ new Set();
   doc.findings.forEach((f, i) => {
     const at = `findings[${i}]`;
     if (findingIds.has(f.id)) problems.push(`${at}: duplicate id "${f.id}"`);
     findingIds.add(f.id);
+    if (fingerprints.has(f.fingerprint)) problems.push(`${at}: duplicate fingerprint "${f.fingerprint}"`);
+    fingerprints.add(f.fingerprint);
     if (f.component != null && !ids.has(f.component)) problems.push(`${at}: unknown component "${f.component}"`);
     f.paths.forEach((p, j) => {
-      for (const id of p.nodes) if (!ids.has(id)) problems.push(`${at}.paths[${j}]: unknown component "${id}"`);
+      for (const id2 of p.nodes) if (!ids.has(id2)) problems.push(`${at}.paths[${j}]: unknown component "${id2}"`);
     });
-    for (const id of f.impact) if (!ids.has(id)) problems.push(`${at}.impact: unknown component "${id}"`);
+    for (const id2 of f.impact) if (!ids.has(id2)) problems.push(`${at}.impact: unknown component "${id2}"`);
   });
+  if (doc.compare) {
+    for (const change of ["new", "fixed", "unchanged"]) {
+      const marked = doc.findings.filter((f) => f.change === change).length;
+      if (doc.compare[change] !== marked) problems.push(`compare.${change}: says ${doc.compare[change]}, but ${marked} findings are marked ${change}`);
+    }
+  }
   return problems;
 }
 function readDocument(value) {
@@ -20343,8 +20491,15 @@ function parseDocument(value, what = "Invalid blast document") {
   if (!read.ok) throw new DocumentError(what, read.problems);
   return read.value;
 }
-function parseArchitectureFile(value) {
-  const parsed = architectureFileSchema.safeParse(value);
+function parseArchitectureFile(value, onWarning) {
+  let input3 = value;
+  if (isArchify(value)) {
+    const read = fromArchify(value);
+    if (!read.ok) throw new DocumentError("Unsupported Archify diagram", read.problems);
+    input3 = read.file;
+    for (const warning of read.warnings) onWarning?.(warning);
+  }
+  const parsed = architectureFileSchema.safeParse(input3);
   if (!parsed.success) throw new DocumentError("Invalid architecture file", shapeProblems(parsed.error));
   const { ids, problems } = architectureProblems(parsed.data.architecture);
   parsed.data.accept.forEach((a, i) => {
@@ -20355,40 +20510,46 @@ function parseArchitectureFile(value) {
 }
 
 // ../packages/engine/src/diff.ts
-function fingerprint(f) {
-  return [canonicalRule(f.rule ?? ""), f.component ?? "", f.resource ?? f.location?.file ?? "", f.title].join("|");
+function freshId(wanted, taken) {
+  let id2 = wanted;
+  for (let n = 2; taken.has(id2); n++) id2 = `${wanted}-${n}`;
+  taken.add(id2);
+  return id2;
 }
 function diffDocuments(base, head, { baseLabel = "base", headLabel = "head" } = {}) {
   const before = parseDocument(base, "Invalid base document");
   const after = parseDocument(head, "Invalid head document");
-  const pool = /* @__PURE__ */ new Map();
-  for (const f of before.findings) {
-    const key = fingerprint(f);
-    const same = pool.get(key);
-    if (same) same.push(f);
-    else pool.set(key, [f]);
-  }
-  const findings = after.findings.map((f) => ({ ...f, change: pool.get(fingerprint(f))?.shift() ? "unchanged" : "new" }));
+  const pool = new Map(before.findings.map((f) => [f.fingerprint, f]));
+  const findings = after.findings.map((f) => {
+    const match = pool.get(f.fingerprint);
+    const same = match !== void 0 && fingerprintKey(match) === fingerprintKey(f);
+    if (same) pool.delete(f.fingerprint);
+    return { ...f, change: same ? "unchanged" : "new" };
+  });
   const known = new Set(after.architecture.components.map((c) => c.id));
-  const onMap = (id) => id == null || known.has(id);
-  for (const rest of pool.values()) {
-    for (const f of rest) {
-      findings.push({
-        ...f,
-        id: `${f.id}-fixed`,
-        change: "fixed",
-        component: onMap(f.component) ? f.component : null,
-        paths: f.paths.filter((p) => p.nodes.every(onMap)),
-        impact: f.impact.filter(onMap)
-      });
-    }
+  const onMap = (id2) => id2 == null || known.has(id2);
+  const ids = new Set(after.findings.map((f) => f.id));
+  const fingerprints = new Set(after.findings.map((f) => f.fingerprint));
+  for (const f of pool.values()) {
+    findings.push({
+      ...f,
+      id: freshId(`${f.id}-fixed`, ids),
+      fingerprint: freshId(f.fingerprint, fingerprints),
+      change: "fixed",
+      component: onMap(f.component) ? f.component : null,
+      paths: f.paths.filter((p) => p.nodes.every(onMap)),
+      impact: f.impact.filter(onMap)
+    });
   }
   const count = (c) => findings.filter((f) => f.change === c).length;
-  return {
-    ...after,
-    compare: { base: baseLabel, head: headLabel, new: count("new"), fixed: count("fixed"), unchanged: count("unchanged") },
-    findings
-  };
+  return parseDocument(
+    {
+      ...after,
+      compare: { base: baseLabel, head: headLabel, new: count("new"), fixed: count("fixed"), unchanged: count("unchanged") },
+      findings
+    },
+    "The comparison is not a valid blast document"
+  );
 }
 
 // ../packages/engine/src/viewer-assets.ts
@@ -20701,7 +20862,7 @@ var lenient = (schema) => schema.optional().catch(void 0);
 var text = external_exports.looseObject({ text: lenient(external_exports.string()) });
 var physicalLocation = external_exports.looseObject({
   artifactLocation: lenient(external_exports.looseObject({ uri: lenient(external_exports.string()), uriBaseId: lenient(external_exports.string()) })),
-  region: lenient(external_exports.looseObject({ startLine: lenient(external_exports.number().int()) }))
+  region: lenient(external_exports.looseObject({ startLine: lenient(external_exports.number().int().min(1)) }))
 });
 var securitySeverity = lenient(external_exports.looseObject({ "security-severity": lenient(external_exports.union([external_exports.string(), external_exports.number()])), tags: lenient(external_exports.array(external_exports.string())) }));
 var ruleSchema = external_exports.looseObject({
@@ -20726,6 +20887,7 @@ var resultSchema = external_exports.looseObject({
       })
     )
   ),
+  partialFingerprints: lenient(external_exports.record(external_exports.string(), external_exports.string())),
   properties: securitySeverity
 });
 var sarifSchema = external_exports.looseObject({
@@ -20782,8 +20944,8 @@ function locationOf(physical, baseIds) {
   if (!uri) return null;
   const baseId = physical.artifactLocation?.uriBaseId;
   const base = baseId === void 0 ? void 0 : baseIds?.[baseId]?.uri;
-  const line = physical.region?.startLine;
-  return { file: normalizeUri(uri, base), ...line === void 0 ? {} : { line } };
+  const line2 = physical.region?.startLine;
+  return { file: normalizeUri(uri, base), ...line2 === void 0 ? {} : { line: line2 } };
 }
 function readSarif(log) {
   const parsed = sarifSchema.safeParse(log);
@@ -20818,6 +20980,7 @@ function readSarif(log) {
       }
       const cwe = (rule?.properties?.tags ?? []).map((t) => /CWE-\d+/.exec(t)?.[0]).find((t) => t !== void 0);
       const flow = (result.codeFlows?.[0]?.threadFlows?.[0]?.locations ?? []).map((l) => locationOf(l.location?.physicalLocation, baseIds)).filter((l) => l !== null);
+      const partial2 = Object.entries(result.partialFingerprints ?? {}).sort(([a], [b]) => compareText(a, b)).map(([name, value]) => `${name}=${value}`).join(",");
       out.push({
         tool,
         rule: ruleId,
@@ -20828,7 +20991,8 @@ function readSarif(log) {
         ...fix ? { fix } : {},
         ...cwe ? { cwe } : {},
         location,
-        flow
+        flow,
+        ...partial2 ? { partialFingerprints: partial2 } : {}
       });
     }
   }
@@ -20838,7 +21002,7 @@ function readSarif(log) {
 // ../packages/engine/src/import.ts
 var RANK3 = Object.fromEntries(SEVERITIES.map((s, i) => [s, i]));
 function importSarif(architectureFile, logs, options = {}) {
-  const arch = parseArchitectureFile(architectureFile);
+  const arch = parseArchitectureFile(architectureFile, options.onWarning);
   const components = arch.architecture.components;
   const bind = createBinder(components, options.readSource);
   const graph = createGraph(arch.architecture);
@@ -20854,8 +21018,8 @@ function importSarif(architectureFile, logs, options = {}) {
     const { component, resource } = bind(raw.location);
     const flowComponents = [];
     for (const loc of raw.flow) {
-      const id = bind(loc).component;
-      if (id && flowComponents.at(-1) !== id) flowComponents.push(id);
+      const id2 = bind(loc).component;
+      if (id2 && flowComponents.at(-1) !== id2) flowComponents.push(id2);
     }
     const { paths, impact } = spread(graph, { kind: raw.kind, rule: raw.rule, severity, component, flowComponents });
     drafts.push({
@@ -20871,7 +21035,8 @@ function importSarif(architectureFile, logs, options = {}) {
       ...raw.note ? { note: raw.note } : {},
       ...raw.fix ? { fix: raw.fix } : {},
       paths,
-      impact
+      impact,
+      ...raw.partialFingerprints ? { partialFingerprints: raw.partialFingerprints } : {}
     });
   }
   const findings = applyAccepted(mergeEquivalent(drafts), arch.accept);
@@ -20879,7 +21044,8 @@ function importSarif(architectureFile, logs, options = {}) {
     (a, b) => RANK3[a.severity] - RANK3[b.severity] || compareText(a.tool, b.tool) || compareText(a.location?.file ?? "", b.location?.file ?? "") || (a.location?.line ?? 0) - (b.location?.line ?? 0) || compareText(a.rule ?? "", b.rule ?? "")
   );
   const width = Math.max(2, String(findings.length).length);
-  return {
+  const fingerprinted = withFingerprints(findings, (f) => f.partialFingerprints);
+  return parseDocument({
     schema: DOCUMENT_SCHEMA,
     ...arch.title ? { title: arch.title } : {},
     ...arch.subtitle ? { subtitle: arch.subtitle } : {},
@@ -20888,8 +21054,8 @@ function importSarif(architectureFile, logs, options = {}) {
       boundaries: arch.architecture.boundaries,
       connections: arch.architecture.connections
     },
-    findings: findings.map((f, i) => ({ id: `F${String(i + 1).padStart(width, "0")}`, ...f }))
-  };
+    findings: fingerprinted.map(({ partialFingerprints: _partial, ...f }, i) => ({ id: `F${String(i + 1).padStart(width, "0")}`, ...f }))
+  }, "The importer wrote an invalid blast document");
 }
 
 // src/github.ts
@@ -21188,8 +21354,8 @@ ${text2}
      * that is fragile, so the text is printed inside a `stop-commands` window with an
      * unguessable token: the runner processes no command until the token is echoed back.
      */
-    log(line) {
-      untrusted([line]);
+    log(line2) {
+      untrusted([line2]);
     },
     notice(message) {
       command("notice", message);
@@ -21234,7 +21400,7 @@ function oneOf(name, value, allowed) {
 function readInputs(env) {
   const architecture = input2(env, "architecture");
   if (!architecture) throw new ActionError("input architecture is required: the path to the architecture file");
-  const sarif = (input2(env, "sarif") ?? "").split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== "");
+  const sarif = (input2(env, "sarif") ?? "").split(/\r?\n/).map((line2) => line2.trim()).filter((line2) => line2 !== "");
   if (sarif.length === 0) throw new ActionError("input sarif is required: one or more globs of SARIF files, one per line");
   const baseText = input2(env, "base") ?? "artifact";
   const base = baseText === "artifact" || baseText === "none" ? { from: baseText } : { from: "file", path: baseText };

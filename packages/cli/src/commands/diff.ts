@@ -11,7 +11,8 @@ const HELP = `Usage: arkwarden-blastmap diff <base.json> <head.json> [options]
 
 Compares two blast documents, such as the default branch and a pull request. Writes the
 head with every finding marked new or unchanged, plus the base's findings that are gone,
-marked fixed. A finding matches by its check, component and resource or file, not its line.
+marked fixed. A finding matches by its fingerprint: its check, component and resource or
+file, not its line.
 
 Options:
   -o, --output <file>   where to write it (default: <head>.diff.json)

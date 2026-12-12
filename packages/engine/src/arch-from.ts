@@ -279,7 +279,9 @@ function fromGraph(graph: z.infer<typeof graphExportSchema>, notes: string[]): {
   const ids = new Map<number, string>();
   const taken = new Set<string>();
   for (const d of [...described].sort((a, b) => compareText(a.sort, b.sort) || a.index - b.index)) {
-    const base = slug(d.name) || d.n.kind;
+    // A component id starts with a letter and is at most 128 characters, room left for a suffix.
+    const text = (slug(d.name) || slug(d.n.kind) || "node").slice(0, 100).replace(/-$/, "");
+    const base = /^[a-z]/.test(text) ? text : `n-${text}`;
     let id = base;
     for (let i = 2; taken.has(id); i++) id = `${base}-${i}`;
     taken.add(id);

@@ -1,49 +1,66 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/arkwarden-io/arkwarden-blastmap/schemas/architecture.v1.schema.json",
-  "title": "Architecture file (blast.architecture/v1)",
+  "$id": "https://github.com/arkwarden-io/arkwarden-blastmap/schemas/architecture.v2.schema.json",
+  "title": "Architecture file (blast.architecture/v2)",
   "description": "A system's architecture as a person writes it once: components, boundaries and connections, plus how scanner results bind to the components, severity overrides and accepted risks. What `arkwarden-blastmap import` reads beside the SARIF logs.",
   "type": "object",
   "properties": {
     "schema": {
       "type": "string",
-      "const": "blast.architecture/v1"
+      "const": "blast.architecture/v2"
     },
     "title": {
-      "type": "string"
+      "type": "string",
+      "maxLength": 4096
     },
     "subtitle": {
-      "type": "string"
+      "type": "string",
+      "maxLength": 4096
     },
     "source": {
       "description": "The scanned checkout, relative to this file: where resource blocks are read from.",
-      "type": "string"
+      "type": "string",
+      "maxLength": 4096
     },
     "architecture": {
       "type": "object",
       "properties": {
         "components": {
+          "minItems": 1,
+          "maxItems": 5000,
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
               "id": {
                 "type": "string",
-                "minLength": 1
+                "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,127}$"
               },
               "label": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 4096
               },
               "sublabel": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 4096
               },
               "type": {
-                "description": "The tone the card is drawn in: frontend, backend, database, cloud, security, messagebus or external.",
-                "type": "string"
+                "description": "The tone the card is drawn in.",
+                "type": "string",
+                "enum": [
+                  "frontend",
+                  "backend",
+                  "database",
+                  "cloud",
+                  "security",
+                  "messagebus",
+                  "external"
+                ]
               },
               "kind": {
                 "description": "The small word above the label; the tone's own word when absent.",
-                "type": "string"
+                "type": "string",
+                "maxLength": 4096
               },
               "pos": {
                 "type": "array",
@@ -64,16 +81,18 @@
                 "type": "array",
                 "prefixItems": [
                   {
-                    "type": "number"
+                    "type": "number",
+                    "exclusiveMinimum": 0
                   },
                   {
-                    "type": "number"
+                    "type": "number",
+                    "exclusiveMinimum": 0
                   }
                 ],
                 "items": false,
                 "minItems": 2,
                 "maxItems": 2,
-                "description": "[width, height] of the card."
+                "description": "[width, height] of the card, both above zero."
               },
               "entry": {
                 "description": "Where an attacker starts: the internet, a public endpoint.",
@@ -88,16 +107,20 @@
                 "properties": {
                   "paths": {
                     "description": "Globs over repository-relative paths; ** spans folders. The longest matching glob wins.",
+                    "maxItems": 1000,
                     "type": "array",
                     "items": {
-                      "type": "string"
+                      "type": "string",
+                      "maxLength": 4096
                     }
                   },
                   "resources": {
                     "description": "Terraform addresses or Kubernetes Kind/name; a resource beats any glob.",
+                    "maxItems": 1000,
                     "type": "array",
                     "items": {
-                      "type": "string"
+                      "type": "string",
+                      "maxLength": 4096
                     }
                   }
                 }
@@ -113,22 +136,30 @@
         },
         "boundaries": {
           "default": [],
+          "maxItems": 1000,
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
               "label": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 4096
               },
               "kind": {
                 "description": "region (the default) or security-group.",
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "region",
+                  "security-group"
+                ]
               },
               "wraps": {
                 "minItems": 1,
+                "maxItems": 5000,
                 "type": "array",
                 "items": {
-                  "type": "string"
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,127}$"
                 },
                 "description": "The ids of the components drawn inside."
               }
@@ -141,18 +172,22 @@
         },
         "connections": {
           "default": [],
+          "maxItems": 20000,
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
               "from": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,127}$"
               },
               "to": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,127}$"
               },
               "label": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 4096
               }
             },
             "required": [
@@ -168,15 +203,18 @@
     },
     "severity": {
       "default": [],
+      "maxItems": 1000,
       "type": "array",
       "items": {
         "type": "object",
         "properties": {
           "tool": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 4096
           },
           "rule": {
             "type": "string",
+            "maxLength": 4096,
             "description": "A glob over the rule id."
           },
           "severity": {
@@ -197,19 +235,23 @@
     },
     "accept": {
       "default": [],
+      "maxItems": 1000,
       "type": "array",
       "items": {
         "type": "object",
         "properties": {
           "rule": {
             "type": "string",
+            "maxLength": 4096,
             "description": "A glob over the rule id of the finding or any scanner that also reported it."
           },
           "component": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,127}$"
           },
           "reason": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 16384
           }
         },
         "required": [

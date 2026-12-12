@@ -5,59 +5,72 @@
  * Compares two blast documents, such as the default branch and a pull request. The result
  * is the head document with every finding marked new or unchanged, plus the base findings
  * that no longer appear, marked fixed.
+ *
+ * Findings match by their `fingerprint` (fingerprint.ts): the canonical rule, component and
+ * resource or file, never the line or the title. So a moved line still matches, and so does
+ * a check that Trivy reported on one side and Checkov on the other. A fingerprint is a hash
+ * anyone can aim at (a pull request controls its file paths and resource names), so a match
+ * counts only when the key it hashes (rule, component, subject, and the title where the key
+ * uses it) agrees too; a forged collision reads as new.
  */
 
+import { fingerprintKey } from "./fingerprint.ts";
 import type { BlastDocument, Change, Finding } from "./format.ts";
-import { canonicalRule } from "./merge.ts";
 import { parseDocument } from "./validate.ts";
-
-/**
- * What makes two findings the same finding. Line numbers are left out: they move whenever
- * code above them changes. The canonical rule id means a check reported by Trivy on one
- * side and Checkov on the other still matches.
- */
-export function fingerprint(f: Pick<Finding, "rule" | "component" | "resource" | "location" | "title">): string {
-  return [canonicalRule(f.rule ?? ""), f.component ?? "", f.resource ?? f.location?.file ?? "", f.title].join("|");
-}
 
 export type DiffLabels = { baseLabel?: string; headLabel?: string };
 
-/** Throws a DocumentError when either side is not a valid blast document. */
+/** `wanted`, or `wanted-2`, `wanted-3`… whichever is first not in `taken`; adds it to `taken`. Used for ids and fingerprints. */
+function freshId(wanted: string, taken: Set<string>): string {
+  let id = wanted;
+  for (let n = 2; taken.has(id); n++) id = `${wanted}-${n}`;
+  taken.add(id);
+  return id;
+}
+
+/**
+ * Throws a DocumentError when either side is not a valid blast document. The result is read
+ * back through `parseDocument`, so a document the engine cannot read again is never returned.
+ */
 export function diffDocuments(base: unknown, head: unknown, { baseLabel = "base", headLabel = "head" }: DiffLabels = {}): BlastDocument {
   const before = parseDocument(base, "Invalid base document");
   const after = parseDocument(head, "Invalid head document");
 
-  // Several findings can share a fingerprint (two identical results), so match them as a
-  // multiset.
-  const pool = new Map<string, Finding[]>();
-  for (const f of before.findings) {
-    const key = fingerprint(f);
-    const same = pool.get(key);
-    if (same) same.push(f);
-    else pool.set(key, [f]);
-  }
-  const findings: Finding[] = after.findings.map((f) => ({ ...f, change: pool.get(fingerprint(f))?.shift() ? "unchanged" : "new" }));
+  // Fingerprints are unique within a document, so each finding has at most one match.
+  const pool = new Map(before.findings.map((f) => [f.fingerprint, f]));
+  const findings: Finding[] = after.findings.map((f) => {
+    const match = pool.get(f.fingerprint);
+    const same = match !== undefined && fingerprintKey(match) === fingerprintKey(f);
+    if (same) pool.delete(f.fingerprint);
+    return { ...f, change: same ? "unchanged" : "new" };
+  });
 
   // A fixed finding keeps its place only if its component is still drawn.
   const known = new Set(after.architecture.components.map((c) => c.id));
   const onMap = (id: string | null | undefined) => id == null || known.has(id);
-  for (const rest of pool.values()) {
-    for (const f of rest) {
-      findings.push({
-        ...f,
-        id: `${f.id}-fixed`,
-        change: "fixed",
-        component: onMap(f.component) ? f.component : null,
-        paths: f.paths.filter((p) => p.nodes.every(onMap)),
-        impact: f.impact.filter(onMap),
-      });
-    }
+  const ids = new Set(after.findings.map((f) => f.id));
+  // A head finding can carry a fixed one's fingerprint (a forged collision), so a fixed
+  // finding's fingerprint is made unique the same way as its id.
+  const fingerprints = new Set(after.findings.map((f) => f.fingerprint));
+  for (const f of pool.values()) {
+    findings.push({
+      ...f,
+      id: freshId(`${f.id}-fixed`, ids),
+      fingerprint: freshId(f.fingerprint, fingerprints),
+      change: "fixed",
+      component: onMap(f.component) ? f.component : null,
+      paths: f.paths.filter((p) => p.nodes.every(onMap)),
+      impact: f.impact.filter(onMap),
+    });
   }
 
   const count = (c: Change) => findings.filter((f) => f.change === c).length;
-  return {
-    ...after,
-    compare: { base: baseLabel, head: headLabel, new: count("new"), fixed: count("fixed"), unchanged: count("unchanged") },
-    findings,
-  };
+  return parseDocument(
+    {
+      ...after,
+      compare: { base: baseLabel, head: headLabel, new: count("new"), fixed: count("fixed"), unchanged: count("unchanged") },
+      findings,
+    },
+    "The comparison is not a valid blast document",
+  );
 }

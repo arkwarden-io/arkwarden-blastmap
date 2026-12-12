@@ -20,7 +20,7 @@ branding:
 
 inputs:
   architecture:
-    description: Path to the architecture file (blast.architecture/v1), relative to the workspace.
+    description: Path to the architecture file (blast.architecture/v2), relative to the workspace.
     required: true
   sarif:
     description: >-

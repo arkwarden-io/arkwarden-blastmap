@@ -4,34 +4,41 @@
 /** Turns an architecture file plus SARIF logs into a blast document. */
 
 import { createBinder, globToRegExp, type SourceReader } from "./bind.ts";
+import { withFingerprints } from "./fingerprint.ts";
 import { type BlastDocument, DOCUMENT_SCHEMA, SEVERITIES, type Severity } from "./format.ts";
 import { applyAccepted, type DraftFinding, mergeEquivalent } from "./merge.ts";
 import { readSarif } from "./sarif.ts";
 import { createGraph, spread } from "./spread.ts";
 import { compareText } from "./text.ts";
-import { parseArchitectureFile } from "./validate.ts";
+import { parseArchitectureFile, parseDocument } from "./validate.ts";
 
 const RANK = Object.fromEntries(SEVERITIES.map((s, i) => [s, i])) as Record<Severity, number>;
 
 export type ImportOptions = {
   /** Reads a file of the scanned checkout, to find the Terraform or Kubernetes block a result falls in. Without it only path globs bind. */
   readSource?: SourceReader;
+  /** Told what the architecture file held that is not used, such as an Archify diagram's routing. */
+  onWarning?: (warning: string) => void;
 };
+
+/** A draft plus its scanner's SARIF partialFingerprints, which only the fingerprint reads. */
+type Draft = DraftFinding & { partialFingerprints?: string };
 
 /**
  * `architectureFile` is an architecture file (docs/FORMAT.md, "Importing SARIF") and `logs`
  * are parsed SARIF documents. Throws a DocumentError for an invalid architecture file and
- * an Error for a log that is not SARIF.
+ * an Error for a log that is not SARIF. The result is read back through `parseDocument`, so a
+ * document the engine cannot read again is never returned.
  */
 export function importSarif(architectureFile: unknown, logs: readonly unknown[], options: ImportOptions = {}): BlastDocument {
-  const arch = parseArchitectureFile(architectureFile);
+  const arch = parseArchitectureFile(architectureFile, options.onWarning);
   const components = arch.architecture.components;
   const bind = createBinder(components, options.readSource);
   const graph = createGraph(arch.architecture);
   const overrides = arch.severity.map((o) => ({ re: globToRegExp(o.rule), tool: o.tool, severity: o.severity }));
 
   const seen = new Set<string>();
-  const drafts: DraftFinding[] = [];
+  const drafts: Draft[] = [];
   for (const raw of logs.flatMap((log) => readSarif(log))) {
     const key = [raw.tool, raw.rule, raw.location?.file, raw.location?.line].join("|");
     if (seen.has(key)) continue;
@@ -61,6 +68,7 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
       ...(raw.fix ? { fix: raw.fix } : {}),
       paths,
       impact,
+      ...(raw.partialFingerprints ? { partialFingerprints: raw.partialFingerprints } : {}),
     });
   }
 
@@ -74,8 +82,9 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
       compareText(a.rule ?? "", b.rule ?? ""),
   );
   const width = Math.max(2, String(findings.length).length);
+  const fingerprinted = withFingerprints(findings, (f) => f.partialFingerprints);
 
-  return {
+  return parseDocument({
     schema: DOCUMENT_SCHEMA,
     ...(arch.title ? { title: arch.title } : {}),
     ...(arch.subtitle ? { subtitle: arch.subtitle } : {}),
@@ -84,6 +93,6 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
       boundaries: arch.architecture.boundaries,
       connections: arch.architecture.connections,
     },
-    findings: findings.map((f, i) => ({ id: `F${String(i + 1).padStart(width, "0")}`, ...f })),
-  };
+    findings: fingerprinted.map(({ partialFingerprints: _partial, ...f }, i) => ({ id: `F${String(i + 1).padStart(width, "0")}`, ...f })),
+  }, "The importer wrote an invalid blast document");
 }

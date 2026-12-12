@@ -21,6 +21,7 @@ const HOSTILE = "x | y\n## <img src=x onerror=alert(1)> [click](https://evil.exa
 function hostileDocument(): BlastDocument {
   const finding: Finding = {
     id: "f1",
+    fingerprint: "0123456789abcdef",
     severity: "high",
     tool: "Semgrep",
     rule: "rule|<b>",
@@ -32,7 +33,7 @@ function hostileDocument(): BlastDocument {
     change: "new",
   };
   return {
-    schema: "blast.document/v1",
+    schema: "blast.document/v2",
     architecture: { components: [{ id: "api", label: "API @team | [x](y)", pos: [0, 0], size: [1, 1] }], boundaries: [], connections: [] },
     findings: [finding],
     compare: { base: "main", head: "#1", new: 1, fixed: 0, unchanged: 0 },

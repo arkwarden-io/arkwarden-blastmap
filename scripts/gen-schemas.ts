@@ -28,14 +28,14 @@ type SchemaSpec = { file: string; title: string; description: string; schema: z.
 
 const SCHEMAS: SchemaSpec[] = [
   {
-    file: "document.v1.schema.json",
+    file: "document.v2.schema.json",
     title: `Blast document (${DOCUMENT_SCHEMA})`,
     description:
       "An architecture and the security findings on it: where each finding starts, how it spreads (paths graded proven, reachable or inferred) and which assets it puts at risk. What `arkwarden-blastmap import` and `arkwarden-blastmap diff` write and `arkwarden-blastmap build` draws. Every string is plain text, never markup.",
     schema: blastDocumentSchema,
   },
   {
-    file: "architecture.v1.schema.json",
+    file: "architecture.v2.schema.json",
     title: `Architecture file (${ARCHITECTURE_SCHEMA})`,
     description:
       "A system's architecture as a person writes it once: components, boundaries and connections, plus how scanner results bind to the components, severity overrides and accepted risks. What `arkwarden-blastmap import` reads beside the SARIF logs.",

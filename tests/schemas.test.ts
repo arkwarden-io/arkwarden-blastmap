@@ -16,8 +16,8 @@ const ajv = new Ajv2020({ strict: false, allErrors: true });
 addFormats.default(ajv);
 
 describe("the JSON Schemas", () => {
-  const document = ajv.compile(schema("document.v1.schema.json"));
-  const architecture = ajv.compile(schema("architecture.v1.schema.json"));
+  const document = ajv.compile(schema("document.v2.schema.json"));
+  const architecture = ajv.compile(schema("architecture.v2.schema.json"));
 
   for (const file of ["checkout-platform.blast.json", "checkout-platform.base.blast.json", "checkout-platform.diff.json"]) {
     it(`accept examples/${file}`, () => assert.ok(document(readExample(file)), JSON.stringify(document.errors)));

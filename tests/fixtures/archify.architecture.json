@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Invoice service",
+    "subtitle": "drawn in Archify",
+    "output": "invoice-service.html",
+    "visual_preset": "blueprint"
+  },
+  "components": [
+    { "id": "users", "type": "external", "label": "Users", "pos": [40, 200], "size": [120, 60] },
+    { "id": "gateway", "type": "cloud", "label": "API gateway", "sublabel": "TLS", "pos": [220, 200], "size": [130, 60], "icon": "cloud" },
+    { "id": "invoices_api", "type": "backend", "label": "Invoices API", "pos": [420, 200], "size": [130, 60], "tag": "team billing" },
+    { "id": "ledger", "type": "database", "label": "Ledger", "sublabel": "PostgreSQL", "pos": [620, 200], "size": [130, 60], "emphasis": true },
+    { "id": "events", "type": "messagebus", "label": "Invoice events", "pos": [420, 360], "size": [130, 60], "tag": "async" }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "eu-west-1", "wraps": ["gateway", "invoices_api", "ledger", "events"], "pad": 30 },
+    { "kind": "security-group", "label": "Private subnet", "wraps": ["invoices_api", "ledger"] }
+  ],
+  "connections": [
+    { "id": "request", "from": "users", "to": "gateway", "label": "HTTPS", "variant": "emphasis" },
+    { "from": "gateway", "to": "invoices_api" },
+    { "id": "write", "from": "invoices_api", "to": "ledger", "label": "SQL", "route": "straight" },
+    { "id": "publish", "from": "invoices_api", "to": "events", "variant": "dashed", "fromSide": "bottom", "toSide": "top", "via": [[485, 300]], "labelAt": [500, 310] }
+  ],
+  "cards": [{ "dot": "cyan", "title": "Notes", "items": ["Hand-placed for blastmap"] }]
+}

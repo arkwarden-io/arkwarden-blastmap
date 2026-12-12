@@ -106,7 +106,7 @@ describe("the Action's base run and artifact selection", () => {
 describe("the Action's artifact archive", () => {
   it("reads the one JSON file, deflated or stored", () => {
     for (const deflate of [true, false]) {
-      assert.deepEqual(documentFromArchive(zip({ "blastmap.blast.json": '{"schema":"blast.document/v1"}' }, deflate)), { schema: "blast.document/v1" });
+      assert.deepEqual(documentFromArchive(zip({ "blastmap.blast.json": '{"schema":"blast.document/v2"}' }, deflate)), { schema: "blast.document/v2" });
     }
   });
 

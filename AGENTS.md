@@ -47,8 +47,9 @@ Never run Biome or any formatter with `--write` over the whole tree; format only
   same input must give byte-identical output on every machine.
 - **One format, in zod.** `format.ts` holds `blastDocumentSchema` and `architectureFileSchema`, and
   `validate.ts` the checks that span fields (unknown component ids, duplicate ids). Change a shape
-  there, run `npm run schemas:gen` and commit `schemas/`. Ids are `blast.document/v1` and
-  `blast.architecture/v1`; a change an older document would fail is a new version, not an edit.
+  there, run `npm run schemas:gen` and commit `schemas/`. Ids are `blast.document/v2` and
+  `blast.architecture/v2`; a change an older document would fail is a new version, not an edit,
+  and the schema files are named after it (`schemas/document.v2.schema.json`).
 - **Rule knowledge** (`rules.ts`): `EXPOSES`, `GRANTS` and `EQUIVALENT_RULES` decide how a config
   finding spreads and which rules of different scanners are one check. A new rule needs a test in
   `tests/rules.test.ts`.

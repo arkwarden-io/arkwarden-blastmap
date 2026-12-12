@@ -4,10 +4,10 @@
 /**
  * The two documents blastmap reads and writes, as zod schemas, and their types.
  *
- * - The **blast document** (`blast.document/v1`): an architecture plus the findings on it,
+ * - The **blast document** (`blast.document/v2`): an architecture plus the findings on it,
  *   with how each one spreads. `arkwarden-blastmap import` writes it, `arkwarden-blastmap diff` marks two of them
  *   up, and `arkwarden-blastmap build` turns one into the standalone HTML map.
- * - The **architecture file** (`blast.architecture/v1`): what a person writes once per
+ * - The **architecture file** (`blast.architecture/v2`): what a person writes once per
  *   system. The same architecture, plus how scanner results bind to its components and
  *   which severities and accepted risks apply.
  *
@@ -15,14 +15,17 @@
  * properties are accepted and dropped, so a newer producer does not break an older reader.
  * The shapes here are checked first; `validate.ts` then checks that every id a document
  * names exists.
+ *
+ * Every string and list has an upper bound, so a hostile document costs a reader a bounded
+ * amount of work before it is refused.
  */
 
 import { z } from "zod";
 
 /** The id a blast document carries in its `schema` field. */
-export const DOCUMENT_SCHEMA = "blast.document/v1" as const;
+export const DOCUMENT_SCHEMA = "blast.document/v2" as const;
 /** The id an architecture file may carry in its `schema` field. */
-export const ARCHITECTURE_SCHEMA = "blast.architecture/v1" as const;
+export const ARCHITECTURE_SCHEMA = "blast.architecture/v2" as const;
 
 /** Worst first: the order of the severity filter, the badges and the default sort. */
 export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
@@ -38,82 +41,110 @@ export type FindingKind = (typeof FINDING_KINDS)[number];
 const CHANGES = ["new", "fixed", "unchanged"] as const;
 export type Change = (typeof CHANGES)[number];
 
+/** The tones a card is drawn in. */
+const TONES = ["frontend", "backend", "database", "cloud", "security", "messagebus", "external"] as const;
+
+const BOUNDARY_KINDS = ["region", "security-group"] as const;
+
+/**
+ * Component and finding ids: a letter, then letters, digits and `_ . : -`. Never `>`, which
+ * the engine and the viewer use to join two ids into a hop's key, and never whitespace.
+ */
+const ID_PATTERN = /^[A-Za-z][A-Za-z0-9_.:-]{0,127}$/;
+const id = z.string().regex(ID_PATTERN, "must start with a letter and hold only letters, digits, _ . : - (at most 128)");
+
+/** Bounds on text, so no field can carry an unbounded payload. */
+const LINE = 4096;
+const PROSE = 16384;
+const line = () => z.string().max(LINE);
+const prose = () => z.string().max(PROSE);
+
 const point = z.tuple([z.number(), z.number()]);
+const extent = z.tuple([z.number().positive(), z.number().positive()]);
 
 const componentSchema = z.object({
-  id: z.string().min(1),
-  label: z.string(),
-  sublabel: z.string().optional(),
-  type: z.string().optional().describe("The tone the card is drawn in: frontend, backend, database, cloud, security, messagebus or external."),
-  kind: z.string().optional().describe("The small word above the label; the tone's own word when absent."),
+  id,
+  label: line(),
+  sublabel: line().optional(),
+  type: z.enum(TONES).optional().describe("The tone the card is drawn in."),
+  kind: line().optional().describe("The small word above the label; the tone's own word when absent."),
   pos: point.describe("[x, y] of the card's top-left corner."),
-  size: point.describe("[width, height] of the card."),
+  size: extent.describe("[width, height] of the card, both above zero."),
   entry: z.boolean().optional().describe("Where an attacker starts: the internet, a public endpoint."),
   asset: z.boolean().optional().describe("What an attacker is after: a data store, a secret."),
 });
 export type Component = z.infer<typeof componentSchema>;
 
+const MAX_COMPONENTS = 5000;
+
 const boundarySchema = z.object({
-  label: z.string(),
-  kind: z.string().optional().describe("region (the default) or security-group."),
-  wraps: z.array(z.string()).min(1).describe("The ids of the components drawn inside."),
+  label: line(),
+  kind: z.enum(BOUNDARY_KINDS).optional().describe("region (the default) or security-group."),
+  wraps: z.array(id).min(1).max(MAX_COMPONENTS).describe("The ids of the components drawn inside."),
 });
 
 const connectionSchema = z.object({
-  from: z.string(),
-  to: z.string(),
-  label: z.string().optional(),
+  from: id,
+  to: id,
+  label: line().optional(),
 });
 
 const architectureSchema = z.object({
-  components: z.array(componentSchema),
-  boundaries: z.array(boundarySchema).default([]),
-  connections: z.array(connectionSchema).default([]),
+  components: z.array(componentSchema).min(1).max(MAX_COMPONENTS),
+  boundaries: z.array(boundarySchema).max(1000).default([]),
+  connections: z.array(connectionSchema).max(20000).default([]),
 });
 export type Architecture = z.infer<typeof architectureSchema>;
 
 const locationSchema = z.object({
-  file: z.string(),
-  line: z.number().int().optional(),
+  file: line(),
+  line: z.number().int().min(1).optional(),
 });
 export type Location = z.infer<typeof locationSchema>;
 
 const pathSchema = z.object({
   evidence: z.enum(EVIDENCE),
-  nodes: z.array(z.string()).min(2).describe("Component ids, in the order the finding spreads through them."),
+  nodes: z.array(id).min(2).max(256).describe("Component ids, in the order the finding spreads through them."),
 });
 export type Path = z.infer<typeof pathSchema>;
 
 const reporterSchema = z.object({
-  tool: z.string(),
-  rule: z.string(),
+  tool: line(),
+  rule: line(),
   location: locationSchema.optional(),
 });
 
+/** A finding's fingerprint: the same check on the same thing keeps it from one scan to the next. */
+const FINGERPRINT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+
 const findingSchema = z.object({
-  id: z.string().min(1),
+  id,
+  fingerprint: z
+    .string()
+    .regex(FINGERPRINT_PATTERN, "must be letters, digits and _ . : - (at most 128)")
+    .describe("Stable across scans, unlike id, and unique within the document. What a comparison matches findings by."),
   severity: z.enum(SEVERITIES),
-  tool: z.string(),
-  rule: z.string().optional(),
+  tool: line(),
+  rule: line().optional(),
   kind: z.enum(FINDING_KINDS).optional(),
-  title: z.string(),
-  cwe: z.string().optional(),
-  component: z.string().nullable().optional().describe("The component it starts on; null or absent when it binds to none (listed, not drawn)."),
-  resource: z.string().optional().describe("The Terraform address or Kubernetes Kind/name it sits in."),
+  title: prose(),
+  cwe: line().optional(),
+  component: id.nullable().optional().describe("The component it starts on; null or absent when it binds to none (listed, not drawn)."),
+  resource: line().optional().describe("The Terraform address or Kubernetes Kind/name it sits in."),
   location: locationSchema.optional(),
-  note: z.string().optional(),
-  fix: z.string().optional(),
-  paths: z.array(pathSchema).default([]),
-  impact: z.array(z.string()).default([]).describe("The ids of the assets it puts at risk."),
-  also: z.array(reporterSchema).optional().describe("Other scanners that reported the same check on the same component."),
-  accepted: z.string().optional().describe("Why the risk is accepted; accepted findings are hidden by default."),
+  note: prose().optional(),
+  fix: prose().optional(),
+  paths: z.array(pathSchema).max(256).default([]),
+  impact: z.array(id).max(MAX_COMPONENTS).default([]).describe("The ids of the assets it puts at risk."),
+  also: z.array(reporterSchema).max(100).optional().describe("Other scanners that reported the same check on the same component."),
+  accepted: prose().optional().describe("Why the risk is accepted; accepted findings are hidden by default."),
   change: z.enum(CHANGES).optional().describe("Set in a comparison of two scans."),
 });
 export type Finding = z.infer<typeof findingSchema>;
 
 const compareSchema = z.object({
-  base: z.string(),
-  head: z.string(),
+  base: line(),
+  head: line(),
   new: z.number().int().min(0),
   fixed: z.number().int().min(0),
   unchanged: z.number().int().min(0),
@@ -121,41 +152,41 @@ const compareSchema = z.object({
 
 export const blastDocumentSchema = z.object({
   schema: z.literal(DOCUMENT_SCHEMA),
-  title: z.string().optional(),
-  subtitle: z.string().optional(),
+  title: line().optional(),
+  subtitle: line().optional(),
   architecture: architectureSchema,
-  findings: z.array(findingSchema),
-  compare: compareSchema.optional(),
+  findings: z.array(findingSchema).max(10000),
+  compare: compareSchema.optional().describe("Set by a comparison: each count equals the findings marked so."),
 });
 export type BlastDocument = z.infer<typeof blastDocumentSchema>;
 
 const matchSchema = z.object({
-  paths: z.array(z.string()).optional().describe("Globs over repository-relative paths; ** spans folders. The longest matching glob wins."),
-  resources: z.array(z.string()).optional().describe("Terraform addresses or Kubernetes Kind/name; a resource beats any glob."),
+  paths: z.array(line()).max(1000).optional().describe("Globs over repository-relative paths; ** spans folders. The longest matching glob wins."),
+  resources: z.array(line()).max(1000).optional().describe("Terraform addresses or Kubernetes Kind/name; a resource beats any glob."),
 });
 
 const severityOverrideSchema = z.object({
-  tool: z.string().optional(),
-  rule: z.string().describe("A glob over the rule id."),
+  tool: line().optional(),
+  rule: line().describe("A glob over the rule id."),
   severity: z.enum(SEVERITIES),
 });
 
 const acceptSchema = z.object({
-  rule: z.string().describe("A glob over the rule id of the finding or any scanner that also reported it."),
-  component: z.string().optional(),
-  reason: z.string().optional(),
+  rule: line().describe("A glob over the rule id of the finding or any scanner that also reported it."),
+  component: id.optional(),
+  reason: prose().optional(),
 });
 
 export const architectureFileSchema = z.object({
   schema: z.literal(ARCHITECTURE_SCHEMA).optional(),
-  title: z.string().optional(),
-  subtitle: z.string().optional(),
-  source: z.string().optional().describe("The scanned checkout, relative to this file: where resource blocks are read from."),
+  title: line().optional(),
+  subtitle: line().optional(),
+  source: line().optional().describe("The scanned checkout, relative to this file: where resource blocks are read from."),
   architecture: architectureSchema.extend({
-    components: z.array(componentSchema.extend({ match: matchSchema.optional() })),
+    components: z.array(componentSchema.extend({ match: matchSchema.optional() })).min(1).max(MAX_COMPONENTS),
   }),
-  severity: z.array(severityOverrideSchema).default([]),
-  accept: z.array(acceptSchema).default([]),
+  severity: z.array(severityOverrideSchema).max(1000).default([]),
+  accept: z.array(acceptSchema).max(1000).default([]),
 });
 export type ArchitectureFile = z.infer<typeof architectureFileSchema>;
 export type Accept = z.infer<typeof acceptSchema>;
