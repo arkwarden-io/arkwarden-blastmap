@@ -61,6 +61,12 @@ A change to a document's shape needs `npm run schemas:gen`, a change under `pack
 
 Never commit credentials, tokens or customer data, in code, tests or fixtures. The example app is deliberately vulnerable; its placeholder values are not secrets, and a new one must not look like a real key.
 
+## Releases
+
+Releases are automated with [release-please](https://github.com/googleapis/release-please) (`.github/workflows/release.yml`). On every push to `main` it keeps a `chore(main): release X.Y.Z` pull request up to date, with the next version derived from the Conventional Commit subjects since the last release and the `CHANGELOG.md` entry they make. Merging that pull request tags `vX.Y.Z`, creates the GitHub release, and attaches the CLI bundle `arkwarden-blastmap.mjs`, its `SHA256SUMS` and a build provenance attestation to it.
+
+Never hand-edit a `version` in a `package.json`, `CHANGELOG.md` or `.release-please-manifest.json`: release-please owns all three, and `release-please-config.json` lists the files it keeps in step. While the version is below 1.0.0, a `feat` or a breaking change bumps the patch.
+
 ## Licence headers
 
 Every TypeScript and JavaScript file starts with:

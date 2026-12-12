@@ -28,6 +28,16 @@ node packages/cli/dist/arkwarden-blastmap.mjs build map.blast.json -o map.html
 Open `map.html`. It makes no network requests. The bundle in `packages/cli/dist`
 is one file with no runtime dependencies, so you can copy it anywhere Node runs.
 
+Or download the bundle from a [release](https://github.com/arkwarden-io/arkwarden-blastmap/releases)
+and check it before you run it:
+
+```sh
+gh release download <tag> -R arkwarden-io/arkwarden-blastmap -p arkwarden-blastmap.mjs -p SHA256SUMS
+sha256sum --check SHA256SUMS
+gh attestation verify arkwarden-blastmap.mjs -R arkwarden-io/arkwarden-blastmap
+node arkwarden-blastmap.mjs --version
+```
+
 ## In the viewer
 
 - Filter by severity, scanner and path evidence (proven, reachable or inferred).

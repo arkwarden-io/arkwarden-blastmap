@@ -76,6 +76,6 @@ vulnerable; that is its purpose.
 
 - Every TypeScript and JavaScript file starts with the two-line SPDX header (see CONTRIBUTING.md);
   everything else is covered by `REUSE.toml`.
-- Conventional Commits (`.github/COMMIT_CONVENTION.md`). Releases are not automated yet; do not
-  hand-edit a `version`.
+- Conventional Commits (`.github/COMMIT_CONVENTION.md`). release-please (`release.yml`) owns every
+  `version`, `CHANGELOG.md` and `.release-please-manifest.json`; never hand-edit them.
 - Pin every action to a full commit SHA with its version comment.
