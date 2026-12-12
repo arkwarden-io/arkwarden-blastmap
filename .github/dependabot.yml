@@ -57,3 +57,48 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
+
+  # examples/ is a DELIBERATELY vulnerable demo app: its old pinned versions are
+  # what produce the example's committed scanner findings (examples/**/sarif*),
+  # so a bump there silently breaks the demo. Keep Dependabot out of it entirely.
+  #
+  # Security updates have no on/off switch per directory; they follow the
+  # dependabot.yml entry for the matching ecosystem and directory. `ignore` is one
+  # of the options that applies to security updates as well as version updates,
+  # so `dependency-name: "*"` suppresses both. `open-pull-requests-limit: 0`
+  # turns off version updates (it does not govern security updates on its own).
+  # `exclude-paths` is no help here: GitHub documents it as version-updates only.
+  #
+  # `directories` takes globs, so a new example app is covered without an edit.
+  # The alerts themselves stay open on purpose — they are the demo.
+  # `cooldown` changes nothing with version updates off; it only satisfies
+  # zizmor's dependabot-cooldown audit, which checks every entry.
+  - package-ecosystem: npm
+    directories: ["/examples/**/*"]
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "*"
+
+  - package-ecosystem: pip
+    directories: ["/examples/**/*"]
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "*"
+
+  - package-ecosystem: terraform
+    directories: ["/examples/**/*"]
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "*"
