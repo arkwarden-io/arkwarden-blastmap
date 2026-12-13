@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import * as fc from "fast-check";
+
 import { compileGlob, manifestBlocks, terraformBlocks } from "@arkwarden/blastmap-engine/bind";
 
 /** Milliseconds `f` takes. */
@@ -31,14 +33,13 @@ function referenceGlob(glob: string): RegExp {
   return new RegExp(`^${re}$`);
 }
 
-/** A small seeded generator, so a failure reproduces. */
-function random(seed: number): () => number {
-  let s = seed;
-  return () => {
-    s = (s * 1103515245 + 12345) % 2147483648;
-    return s / 2147483648;
-  };
-}
+/** Short strings over `chars`: a small alphabet, so globs and paths often meet. */
+const over = (chars: string, minLength: number, maxLength: number) =>
+  fc.string({ unit: fc.constantFrom(...chars), minLength, maxLength });
+
+/** Globs of `a`, `b`, `/`, `.` and the glob characters, with no run of three stars. */
+const globs = over("ab/*?.", 1, 8).map((glob) => glob.replace(/\*\*\*+/g, "**"));
+const paths = over("ab/.", 0, 10);
 
 describe("globs", () => {
   it("** spans folders, * stays inside one, ? is one character", () => {
@@ -55,13 +56,24 @@ describe("globs", () => {
   });
 
   it("matches exactly what the old regular-expression translation matched", () => {
-    const next = random(7);
-    const pick = (chars: string, n: number) => Array.from({ length: n }, () => chars.charAt(Math.floor(next() * chars.length))).join("");
-    for (let n = 0; n < 3000; n++) {
-      const glob = pick("ab/*?.", 1 + Math.floor(next() * 8)).replace(/\*\*\*+/g, "**");
-      const text = pick("ab/.", Math.floor(next() * 10));
-      assert.equal(compileGlob(glob).matches(text), referenceGlob(glob).test(text), `${JSON.stringify(glob)} vs ${JSON.stringify(text)}`);
-    }
+    fc.assert(
+      fc.property(globs, paths, (glob, text) => compileGlob(glob).matches(text) === referenceGlob(glob).test(text)),
+      { numRuns: 3000 },
+    );
+  });
+
+  it("never rules out a folder that holds a match", () => {
+    fc.assert(
+      fc.property(globs, paths, (glob, text) => {
+        const compiled = compileGlob(glob);
+        if (!compiled.matches(text)) return true;
+        return text
+          .split("/")
+          .slice(0, -1)
+          .every((_, i, folders) => compiled.couldMatchBelow(`${folders.slice(0, i + 1).join("/")}/`));
+      }),
+      { numRuns: 3000 },
+    );
   });
 
   it("knows when nothing under a folder can match", () => {

@@ -30,10 +30,24 @@ if (!CONVENTIONAL.test(title)) {
   );
 }
 
-// Description must contain real prose — strip HTML comments (template hints),
-// markdown headings, and checkbox lines so an unfilled template counts as empty.
-const meaningful = body
-  .replace(/<!--[\s\S]*?-->/g, "")
+// HTML comments (the template's hints) carry no prose. An unclosed `<!--` hides the
+// rest of the description when GitHub renders it, so it counts as running to the end.
+function stripComments(text) {
+  let out = "";
+  let rest = text;
+  for (;;) {
+    const open = rest.indexOf("<!--");
+    if (open === -1) return out + rest;
+    out += rest.slice(0, open);
+    const close = rest.indexOf("-->", open + 4);
+    if (close === -1) return out;
+    rest = rest.slice(close + 3);
+  }
+}
+
+// Description must contain real prose — strip HTML comments, markdown headings,
+// and checkbox lines so an unfilled template counts as empty.
+const meaningful = stripComments(body)
   .replace(/^#{1,6}\s.*$/gm, "")
   .replace(/^\s*[-*]\s*\[[ xX]\].*$/gm, "")
   .trim();
