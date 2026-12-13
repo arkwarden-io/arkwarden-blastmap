@@ -417,6 +417,56 @@ describe("the Action's run, other paths", () => {
     assert.match(none.log, /::warning::fail-on new-critical was not evaluated/);
   });
 
+  it("shows the findings gate in the comment and the job summary, and leaves fail-on to decide the step", async () => {
+    for (const [gate, word] of [
+      ["pass", "pass"],
+      ["fail", "fail"],
+      ["inconclusive", "inconclusive"],
+    ] as const) {
+      // The example adds a high finding but no critical one: fail-on new-critical passes whatever the gate says.
+      const r = await runExample({ event: "pull_request", payload: PR("private"), runSha: "b".repeat(40), inputs: { INPUT_GATE: gate, INPUT_FAIL_ON: "new-critical" } });
+      assert.equal(r.code, 0, gate);
+      const line = new RegExp(`^\\*\\*Findings gate \\(ArkWarden Scan\\): ${word}\\.\\*\\* `, "m");
+      assert.match(r.posted[0] ?? "", line);
+      assert.match(r.posted[0] ?? "", /### New findings/);
+      assert.match(r.summary, line);
+    }
+    const tripped = await runExample({ event: "pull_request", payload: PR("private"), runSha: "b".repeat(40), inputs: { INPUT_GATE: "pass", INPUT_FAIL_ON: "new-high" } });
+    assert.equal(tripped.code, 1);
+    assert.match(tripped.log, /::error::fail-on new-high/);
+  });
+
+  it("shows the findings gate on a public repository too, beside counts only", async () => {
+    const r = await runExample({ event: "pull_request", payload: PR("public"), runSha: "b".repeat(40), inputs: { INPUT_GATE: "fail" } });
+    assert.equal(r.code, 0);
+    const comment = r.posted[0] ?? "";
+    assert.match(comment, /^\*\*ArkWarden Blastmap ran:\*\* 6 new, 1 fixed\. Finding details are withheld/m);
+    assert.match(comment, /^\*\*Findings gate \(ArkWarden Scan\): fail\.\*\* /m);
+    assert.doesNotMatch(comment, /###/);
+    assert.match(r.summary, /^\*\*Findings gate \(ArkWarden Scan\): fail\.\*\* /m);
+    assert.match(r.summary, /Finding details are withheld/);
+    assert.doesNotMatch(r.summary, /###/);
+  });
+
+  it("an empty gate leaves the comment and the summary byte for byte as without it", async () => {
+    for (const visibility of ["private", "public"]) {
+      const without = await runExample({ event: "pull_request", payload: PR(visibility), runSha: "b".repeat(40) });
+      const empty = await runExample({ event: "pull_request", payload: PR(visibility), runSha: "b".repeat(40), inputs: { INPUT_GATE: "" } });
+      assert.equal(empty.code, 0);
+      assert.equal(empty.posted[0], without.posted[0]);
+      assert.equal(empty.summary, without.summary);
+      assert.doesNotMatch(empty.posted[0] ?? "", /gate/i);
+    }
+  });
+
+  it("fails the run on a gate value it does not know, before posting anything", async () => {
+    const r = await runExample({ event: "pull_request", payload: PR("private"), runSha: "b".repeat(40), inputs: { INPUT_GATE: "**passed** [x](https://evil.example)" } });
+    assert.equal(r.code, 1);
+    assert.match(r.log, /^::error::input gate must be "pass", "fail", "inconclusive"/);
+    assert.deepEqual(r.posted, []);
+    assert.equal(r.summary, "");
+  });
+
   it("saves the document on a push to the default branch, with a notice on a public repository", async () => {
     const r = await runExample({ event: "push", payload: { ref: "refs/heads/main", repository: { visibility: "public", default_branch: "main" } } });
     assert.equal(r.code, 0);

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { type Dirent, existsSync, lstatSync, readdirSync } from "node:fs";
-import { relative, resolve, sep } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 
 import { containedPath, FileTooLargeError, isInside, readTextCapped } from "@arkwarden/blastmap/contain";
 import { compileGlob, type SourceReader } from "@arkwarden/blastmap-engine/bind";
@@ -80,7 +80,8 @@ const GLOB_CHARS = /[*?]/;
 
 /**
  * The regular files under `root` that match any of `patterns` (workspace-relative, `/`
- * separated, `*`, `?` and `**` as in the architecture file's path globs), sorted. A
+ * separated, `*`, `?` and `**` as in the architecture file's path globs, or an absolute
+ * path inside `root`), sorted. A
  * pattern with no glob characters names one file. `.git` is never walked, nor a directory
  * no match can be under, so only entries a pattern could reach count toward `maxEntries`.
  * Past that the run fails: a search that stopped early could miss a SARIF file, import
@@ -90,7 +91,10 @@ export function findFiles(root: string, patterns: readonly string[], maxEntries:
   const found = new Set<string>();
   let seen = 0;
   for (const raw of patterns) {
-    const pattern = raw.replaceAll("\\", "/").replace(/^\.\//, "");
+    // An absolute path inside the workspace (a scanner step's output path often is one)
+    // becomes the relative path it names; any other absolute path is refused below.
+    const inside = isAbsolute(raw) && isInside(resolve(root), resolve(raw)) ? relative(resolve(root), resolve(raw)) : raw;
+    const pattern = inside.replaceAll("\\", "/").replace(/^\.\//, "");
     if (pattern.startsWith("/") || /^[A-Za-z]:/.test(pattern) || pattern.split("/").includes("..")) {
       throw new ActionError(`sarif pattern "${raw}" must be relative to the workspace and stay inside it`);
     }

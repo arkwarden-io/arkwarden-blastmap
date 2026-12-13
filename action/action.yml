@@ -24,8 +24,9 @@ inputs:
     required: true
   sarif:
     description: >-
-      SARIF files the earlier steps of the job wrote, relative to the workspace: one path or glob per
-      line (`*`, `?` and `**`). The Action runs no scanner itself.
+      SARIF files the earlier steps of the job wrote, relative to the workspace (or an absolute path
+      inside it, such as ArkWarden Scan's `findings-sarif-path` output): one path or glob per line
+      (`*`, `?` and `**`). The Action runs no scanner itself.
     required: true
   source:
     description: >-
@@ -61,6 +62,15 @@ inputs:
       `none`, `new-critical` or `new-high`. Not evaluated (a warning) when there is no base to compare with.
     required: false
     default: none
+  gate:
+    description: >-
+      ArkWarden Scan's verdict, to show near the top of the comment and the job summary: pass its
+      `findings-gate` output (`steps.<id>.outputs.findings-gate`). `pass`, `fail` or `inconclusive`
+      (the scan could not reach a verdict, which is never a pass); any other value fails the run. The line holds no count and names no finding, so it is shown on a public
+      repository too. Display only: it does not change what `fail-on` decides, and does not fail the
+      step. Empty shows nothing.
+    required: false
+    default: ""
   github-token:
     description: Token for the GitHub API (the base artifact and the comment). The default job token needs the permissions listed above.
     required: false
@@ -113,6 +123,7 @@ runs:
         INPUT_COMMENT: ${{ inputs.comment }}
         INPUT_PUBLISH_MAP: ${{ inputs.publish-map }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_GATE: ${{ inputs.gate }}
         INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
       run: node "$GITHUB_ACTION_PATH/dist/index.mjs"
 

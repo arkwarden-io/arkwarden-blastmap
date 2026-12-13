@@ -4,7 +4,7 @@
 import { type BlastDocument, type Finding, SEVERITIES, type Severity } from "@arkwarden/blastmap-engine/format";
 import { compareText } from "@arkwarden/blastmap-engine/text";
 
-import type { FailOn } from "./inputs.ts";
+import type { FailOn, Gate } from "./inputs.ts";
 
 /**
  * The job summary and the pull-request comment, from a blast document (a comparison when
@@ -126,13 +126,24 @@ function findingTable(doc: BlastDocument, findings: readonly Finding[], limit: n
 const listed = (doc: BlastDocument, change: "new" | "fixed" | "open") =>
   doc.findings.filter((f) => f.accepted === undefined && (change === "open" ? f.change !== "fixed" : f.change === change));
 
+/**
+ * The findings gate's verdict as one line. It holds no count and names no finding, so it is
+ * shown on a public repository too; the text is fixed per verdict, never the input's own.
+ */
+const GATE_LINE: Record<Gate, string> = {
+  pass: "**Findings gate (ArkWarden Scan): pass.** No new finding is high or critical, and no open finding maps to a required control.",
+  fail: "**Findings gate (ArkWarden Scan): fail.** A new finding is high or critical, or an open finding maps to a required control.",
+  inconclusive:
+    "**Findings gate (ArkWarden Scan): inconclusive.** The scan could not reach a verdict (a scanner did not run, a root could not be validated or initialised, or the scan crashed). This is not a pass.",
+};
+
 const WITHHELD =
   "_Finding details are withheld: this repository is public, and anyone can read a public run's job summary. " +
   "Set the Action's `comment` input to `full` to publish them._";
 
-/** The job summary. With `details` false it carries counts only. */
-export function renderSummary(doc: BlastDocument, counts: Counts, base: BaseState, details: boolean): string {
-  const out = ["## ArkWarden Blastmap", "", md(base.detail, 400), ""];
+/** The job summary. With `details` false it carries counts only. A `gate` adds its verdict under the heading. */
+export function renderSummary(doc: BlastDocument, counts: Counts, base: BaseState, details: boolean, gate?: Gate): string {
+  const out = ["## ArkWarden Blastmap", "", ...(gate ? [GATE_LINE[gate], ""] : []), md(base.detail, 400), ""];
   out.push(counts.compared ? "| Severity | Findings | New | Fixed |" : "| Severity | Findings |");
   out.push(counts.compared ? "| --- | ---: | ---: | ---: |" : "| --- | ---: |");
   for (const s of SEVERITIES) {
@@ -155,16 +166,27 @@ export function renderSummary(doc: BlastDocument, counts: Counts, base: BaseStat
   return out.join("\n");
 }
 
-/** The pull-request comment: `marker` first, then the findings (`full`) or counts only (`summary`). */
-export function renderComment(doc: BlastDocument, counts: Counts, base: BaseState, mode: "full" | "summary", details: boolean, marker: string): string {
+/**
+ * The pull-request comment: `marker` first, then the findings (`full`) or counts only
+ * (`summary`). A `gate` adds its verdict near the top, in either mode.
+ */
+export function renderComment(
+  doc: BlastDocument,
+  counts: Counts,
+  base: BaseState,
+  mode: "full" | "summary",
+  details: boolean,
+  marker: string,
+  gate?: Gate,
+): string {
   const tally = counts.compared ? `${counts.new} new, ${counts.fixed} fixed` : `${counts.findings} finding(s), with no base to compare against`;
   if (mode === "summary") {
     const pointer = details
       ? "details are in the job summary for people with access."
       : "details are withheld because this repository is public (see the Action's `comment` input).";
-    return `${marker}\n**ArkWarden Blastmap ran:** ${tally}. Finding ${pointer}\n`;
+    return `${marker}\n**ArkWarden Blastmap ran:** ${tally}. Finding ${pointer}\n${gate ? `\n${GATE_LINE[gate]}\n` : ""}`;
   }
-  const out = [marker, "## ArkWarden Blastmap", "", md(base.detail, 400), "", `**${tally}.**`, ""];
+  const out = [marker, "## ArkWarden Blastmap", "", ...(gate ? [GATE_LINE[gate], ""] : []), md(base.detail, 400), "", `**${tally}.**`, ""];
   if (counts.compared) {
     const added = listed(doc, "new");
     out.push("### New findings", "", ...(added.length ? findingTable(doc, added, 20) : ["None."]));

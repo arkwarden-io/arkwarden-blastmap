@@ -76,6 +76,16 @@ describe("the Action's inputs", () => {
     assert.equal(inputs.comment, "auto");
     assert.equal(inputs.publishMap, "auto");
     assert.equal(inputs.failOn, "none");
+    assert.equal(inputs.gate, undefined);
+  });
+
+  it("takes the findings gate as exactly pass, fail or inconclusive, and empty as none", () => {
+    for (const gate of ["pass", "fail", "inconclusive"] as const) assert.equal(readInputs(env({ INPUT_GATE: gate })).gate, gate);
+    assert.equal(readInputs(env({ INPUT_GATE: "" })).gate, undefined);
+    assert.equal(readInputs(env({ INPUT_GATE: "  " })).gate, undefined);
+    for (const bad of ["PASS", "passed", "true", "skipped", "fail\npass"]) {
+      assert.throws(() => readInputs(env({ INPUT_GATE: bad })), /input gate must be "pass", "fail", "inconclusive"/);
+    }
   });
 
   it("takes a base path, and refuses values it does not know", () => {

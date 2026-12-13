@@ -8,9 +8,10 @@ name: Action self-test
 # default, so on this public repository it proves the privacy defaults (counts only, no
 # map), that the base-artifact lookup finds nothing for a workflow with no push runs and
 # says so, and that a comment the token may not post degrades to a warning. The second
-# compares with the committed base document and publishes the map; the third proves
-# fail-on fails the step. The Action runs from its committed bundle, so there is no
-# install here; ci.yml's `action-dist` job proves the bundle is what the source builds to.
+# compares with the committed base document and publishes the map, and shows that a
+# failing `gate` does not fail the step; the third proves fail-on fails the step. The
+# Action runs from its committed bundle, so there is no install here; ci.yml's
+# `action-dist` job proves the bundle is what the source builds to.
 #
 # Only a change to the Action, the engine it bundles, the example or this file can move
 # the result, so only those run it.
@@ -83,6 +84,8 @@ jobs:
           publish-map: "true"
           # The example's change adds a high finding but no critical one.
           fail-on: new-critical
+          # Display only: a failing findings gate does not fail the step.
+          gate: fail
 
       - name: Expect the example's comparison and a map artifact
         env:

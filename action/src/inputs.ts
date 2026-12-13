@@ -11,6 +11,12 @@ import { ActionError } from "./workflow.ts";
 export type FailOn = "none" | "new-critical" | "new-high";
 
 /**
+ * ArkWarden Scan's `findings-gate` verdict, shown in the comment and the job summary and
+ * nothing else: it never changes what `fail-on` decides.
+ */
+export type Gate = "pass" | "fail" | "inconclusive";
+
+/**
  * Where the base document comes from: the latest successful run of this workflow on the
  * pull request's base branch (`artifact`), nowhere (`none`), or a blast document an earlier
  * step wrote into the workspace (a path).
@@ -19,7 +25,7 @@ type BaseInput = { from: "artifact" } | { from: "none" } | { from: "file"; path:
 
 export type Inputs = {
   architecture: string;
-  /** Globs over workspace-relative paths, one per line. */
+  /** Globs over workspace-relative paths (or absolute paths inside the workspace), one per line. */
   sarif: string[];
   source: string | undefined;
   base: BaseInput;
@@ -27,6 +33,8 @@ export type Inputs = {
   publishMap: PublishMapInput;
   githubToken: string | undefined;
   failOn: FailOn;
+  /** Undefined when the input is empty: nothing is shown. */
+  gate: Gate | undefined;
 };
 
 /**
@@ -55,6 +63,7 @@ export function readInputs(env: Readonly<Record<string, string | undefined>>): I
   if (sarif.length === 0) throw new ActionError("input sarif is required: one or more globs of SARIF files, one per line");
   const baseText = input(env, "base") ?? "artifact";
   const base: BaseInput = baseText === "artifact" || baseText === "none" ? { from: baseText } : { from: "file", path: baseText };
+  const gate = input(env, "gate");
   return {
     architecture,
     sarif,
@@ -64,6 +73,7 @@ export function readInputs(env: Readonly<Record<string, string | undefined>>): I
     publishMap: oneOf("publish-map", input(env, "publish-map") ?? "auto", ["auto", "true", "false"] as const),
     githubToken: input(env, "github-token"),
     failOn: oneOf("fail-on", input(env, "fail-on") ?? "none", ["none", "new-critical", "new-high"] as const),
+    gate: gate === undefined ? undefined : oneOf("gate", gate, ["pass", "fail", "inconclusive"] as const),
   };
 }
 

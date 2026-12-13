@@ -145,7 +145,7 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   }
 
   const counts = countFindings(doc);
-  workflow.summary(renderSummary(doc, counts, base, privacy.details));
+  workflow.summary(renderSummary(doc, counts, base, privacy.details, inputs.gate));
 
   const outDir = join(host.env.RUNNER_TEMP || tmpdir(), OUTPUT_DIR);
   rmSync(outDir, { recursive: true, force: true });
@@ -188,7 +188,7 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
 
   if (pr && privacy.comment !== "off") {
     const marker = stickyMarker(toPosix(relative(root, archPath)));
-    await postComment(workflow, github, pr.number, renderComment(doc, counts, base, privacy.comment, privacy.details, marker), marker);
+    await postComment(workflow, github, pr.number, renderComment(doc, counts, base, privacy.comment, privacy.details, marker, inputs.gate), marker);
   }
 
   const verdict = evaluateFailOn(counts, inputs.failOn);

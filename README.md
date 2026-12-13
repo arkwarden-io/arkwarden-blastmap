@@ -44,10 +44,13 @@ node arkwarden-blastmap.mjs --version
 
 ## GitHub Action
 
-`action/` is a GitHub Action over the same engine. Your earlier steps run the
-scanners and write SARIF; the Action imports it onto your architecture file,
-compares a pull request with its base branch, writes the job summary and keeps
-one comment on the pull request up to date.
+`action/` is a GitHub Action over the same engine. An earlier step scans and
+writes SARIF; the Action imports it onto your architecture file, compares a pull
+request with its base branch, writes the job summary and keeps one comment on
+the pull request up to date. The recipe below scans with
+[ArkWarden Scan](https://github.com/arkwarden-io/arkwarden-scan) and shows its
+findings gate in the comment; [Other scanners](#other-scanners) feeds any SARIF
+in instead.
 
 ```yaml
 name: Blastmap
@@ -64,13 +67,79 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read         # find and download the base branch's blast document
-      pull-requests: write  # the sticky comment
+      actions: read          # find and download the base branch's blast document
+      pull-requests: write   # the sticky comment
+      security-events: write # upload the SARIF to code scanning
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      # Runs the scanners and writes their findings as one SARIF file;
+      # findings-gate is its verdict on them.
+      - id: scan
+        uses: arkwarden-io/arkwarden-scan@<commit of v0.1.0> # v0.1.0
+
+      # A fork's pull request has a read-only token, which cannot upload.
+      - if: ${{ !github.event.pull_request.head.repo.fork }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ steps.scan.outputs.findings-sarif-path }}
+
+      - uses: arkwarden-io/arkwarden-blastmap/action@92c80c0765512c25f91db7373361a079865a2d3c46a567d91638ad7bb06bcb3f # v0.2.0
+        with:
+          architecture: blastmap.arch.json
+          sarif: ${{ steps.scan.outputs.findings-sarif-path }}
+          gate: ${{ steps.scan.outputs.findings-gate }}
+          fail-on: new-high
+```
+
+`gate` puts Scan's verdict near the top of the comment and the job summary:
+`pass`, `fail` (a new finding is high or critical, or an open finding maps to a
+required control) or `inconclusive` (the scan could not reach a verdict, which
+is never a pass). It is display only: `fail-on` alone decides whether the
+Blastmap step fails. To block a pull request on the gate itself, fail a later
+step of the pull request's run on `steps.scan.outputs.findings-gate`; a failed
+push run on the default branch would leave later pull requests without a base.
+
+On a push to the default branch the Action saves the blast document as the
+`blastmap-document` artifact. On a pull request it looks for a successful push
+run of the **same workflow file** on the pull request's base branch, preferring
+the run of the pull request's base commit (`pull_request.base.sha`), downloads
+that artifact and compares the pull request against it. When the base commit
+has no run with that artifact, it falls back to the latest successful run that
+has one, and the summary says so: a finding the base branch gained or lost
+since the base commit may then show as new or fixed. When there is none (the
+first run, an expired artifact, a missing `actions: read`) the summary says why
+and shows the pull request's findings alone; `fail-on` is then not evaluated.
+`base: <path>` compares with a blast document an earlier step wrote instead,
+and `base: none` turns both the lookup and the saving off.
+
+| Input | Default | What it does |
+| --- | --- | --- |
+| `architecture` | (required) | The architecture file, relative to the workspace. |
+| `sarif` | (required) | SARIF files, one path or glob (`*`, `?`, `**`) per line, relative to the workspace or absolute inside it (such as Scan's `findings-sarif-path`). Symlinks are never followed. The run fails when the patterns reach more than 200,000 files and folders, rather than search part of the tree. |
+| `source` | the file's `source` | The scanned checkout, to find the Terraform or Kubernetes block a result falls in. |
+| `base` | `artifact` | `artifact`, `none`, or the path of a base blast document. |
+| `comment` | `auto` | `full`, `summary`, `off`; `auto` is `full` on private and internal repositories, `summary` on public ones. |
+| `publish-map` | `auto` | `true`, `false`; `auto` uploads the HTML map as the `blastmap-map` artifact on private and internal repositories only. |
+| `fail-on` | `none` | `new-critical` or `new-high` fails the step when the pull request introduces such a finding. |
+| `gate` | (empty) | ArkWarden Scan's `findings-gate` output: `pass`, `fail` or `inconclusive`, shown in the comment and the job summary; any other value fails the run. Display only: it does not change `fail-on`. Empty shows nothing. |
+| `github-token` | `github.token` | Token for the artifact lookup and the comment. |
+
+Outputs: `findings`, `new`, `fixed`, `unchanged` (accepted risks are not
+counted), `compared`, `comment` and `details` (what was published),
+`document-path` and `map-path` (files under `RUNNER_TEMP`), and
+`map-artifact-id`.
+
+### Other scanners
+
+Any scanner that writes SARIF can feed the Action directly. Blastmap then
+cannot see the suppressions or skips a pull request adds (an inline skip
+comment, a changed scanner config): the scanner drops those findings before it
+writes SARIF, so the pull request looks as if it fixed them.
+
+```yaml
       # Any scanner that writes SARIF. Let them exit 0 on findings: the Action decides.
       - name: Semgrep
         run: mkdir -p sarif && pipx run semgrep==1.186.0 scan --config auto --sarif --output sarif/semgrep.sarif
@@ -89,34 +158,8 @@ jobs:
           fail-on: new-high
 ```
 
-On a push to the default branch the Action saves the blast document as the
-`blastmap-document` artifact. On a pull request it looks for a successful push
-run of the **same workflow file** on the pull request's base branch, preferring
-the run of the pull request's base commit (`pull_request.base.sha`), downloads
-that artifact and compares the pull request against it. When the base commit
-has no run with that artifact, it falls back to the latest successful run that
-has one, and the summary says so: a finding the base branch gained or lost
-since the base commit may then show as new or fixed. When there is none (the
-first run, an expired artifact, a missing `actions: read`) the summary says why
-and shows the pull request's findings alone; `fail-on` is then not evaluated.
-`base: <path>` compares with a blast document an earlier step wrote instead,
-and `base: none` turns both the lookup and the saving off.
-
-| Input | Default | What it does |
-| --- | --- | --- |
-| `architecture` | (required) | The architecture file, relative to the workspace. |
-| `sarif` | (required) | SARIF files, one path or glob (`*`, `?`, `**`) per line. Symlinks are never followed. The run fails when the patterns reach more than 200,000 files and folders, rather than search part of the tree. |
-| `source` | the file's `source` | The scanned checkout, to find the Terraform or Kubernetes block a result falls in. |
-| `base` | `artifact` | `artifact`, `none`, or the path of a base blast document. |
-| `comment` | `auto` | `full`, `summary`, `off`; `auto` is `full` on private and internal repositories, `summary` on public ones. |
-| `publish-map` | `auto` | `true`, `false`; `auto` uploads the HTML map as the `blastmap-map` artifact on private and internal repositories only. |
-| `fail-on` | `none` | `new-critical` or `new-high` fails the step when the pull request introduces such a finding. |
-| `github-token` | `github.token` | Token for the artifact lookup and the comment. |
-
-Outputs: `findings`, `new`, `fixed`, `unchanged` (accepted risks are not
-counted), `compared`, `comment` and `details` (what was published),
-`document-path` and `map-path` (files under `RUNNER_TEMP`), and
-`map-artifact-id`.
+These steps replace the scan, the upload and the Blastmap step of the recipe
+above; the rest of the job stays as it is (without `security-events: write`).
 
 ### Public repositories
 
@@ -125,7 +168,9 @@ summary, and **any signed-in GitHub user can download a run's artifacts**. A
 finding's title, rule, file and component tell an attacker where to look, so by
 default the Action publishes counts only there:
 
-- the comment says how many findings are new and fixed, and nothing else;
+- the comment says how many findings are new and fixed and, with `gate`, the
+  findings gate's verdict, which holds no count and names no finding; nothing
+  else;
 - the job summary carries the counts table only, unless you set `comment: full`;
 - the HTML map is not uploaded, unless you set `publish-map: true`;
 - the `blastmap-document` artifact, which holds every finding, is still saved

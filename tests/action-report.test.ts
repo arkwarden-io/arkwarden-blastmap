@@ -142,6 +142,39 @@ describe("the Action's comment and job summary", () => {
     assert.match(text, /…and 42 more\./);
   });
 
+  it("shows the findings gate near the top of the comment and the summary, with no count", () => {
+    const counts = countFindings(diff);
+    const expected = { pass: /\*\*Findings gate \(ArkWarden Scan\): pass\.\*\* /, fail: /\*\*Findings gate \(ArkWarden Scan\): fail\.\*\* /, inconclusive: /\*\*Findings gate \(ArkWarden Scan\): inconclusive\.\*\* .*This is not a pass\./ };
+    for (const gate of ["pass", "fail", "inconclusive"] as const) {
+      const full = renderComment(diff, counts, compared, "full", true, marker, gate);
+      const summary = renderComment(diff, counts, compared, "summary", false, marker, gate);
+      const job = renderSummary(diff, counts, compared, false, gate);
+      for (const text of [full, summary, job]) {
+        const lines = text.split("\n");
+        const at = lines.findIndex((line) => expected[gate].test(line));
+        assert.ok(at > 0 && at <= 3, `the gate line is near the top:\n${text}`);
+        assert.doesNotMatch(lines[at]!, /\d/);
+        assert.equal(lines.filter((line) => line.includes("Findings gate")).length, 1);
+      }
+      // The gate only adds its line: everything else is what it was.
+      const strip = (text: string) => text.replace(/\n\*\*Findings gate [^\n]*\n/, "");
+      assert.equal(strip(full), renderComment(diff, counts, compared, "full", true, marker));
+      assert.equal(strip(summary), renderComment(diff, counts, compared, "summary", false, marker));
+      assert.equal(strip(job), renderSummary(diff, counts, compared, false));
+    }
+  });
+
+  it("without a gate the comment is what it always was", () => {
+    const counts = countFindings(diff);
+    assert.equal(
+      renderComment(diff, counts, compared, "summary", true, marker, undefined),
+      `${marker}\n**ArkWarden Blastmap ran:** 6 new, 1 fixed. Finding details are in the job summary for people with access.\n`,
+    );
+    for (const text of [renderComment(diff, counts, compared, "full", true, marker), renderSummary(diff, counts, compared, true)]) {
+      assert.doesNotMatch(text, /gate/i);
+    }
+  });
+
   it("gives each architecture file its own marker", () => {
     assert.notEqual(stickyMarker("a.arch.json"), stickyMarker("b.arch.json"));
     assert.match(stickyMarker("a.arch.json"), /^<!-- blastmap-action:sticky:[0-9a-f]{12} -->$/);

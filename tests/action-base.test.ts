@@ -271,6 +271,13 @@ describe("the Action's SARIF globs", () => {
     assert.throws(() => findFiles(root, ["/etc/*.sarif"]), /stay inside it/);
   });
 
+  it("takes an absolute path inside the workspace as the relative path it names", () => {
+    assert.deepEqual(findFiles(root, [join(root, "out", "a.sarif")]), ["out/a.sarif"]);
+    assert.deepEqual(findFiles(root, [`${root}/out/**/*.sarif`]), ["out/a.sarif", "out/deep/b.sarif"]);
+    assert.throws(() => findFiles(root, [join(root, "..", "x.sarif")]), /stay inside it/);
+    assert.throws(() => findFiles(root, [join(tmpdir(), "elsewhere.sarif")]), /stay inside it/);
+  });
+
   it("never follows a symlink", { skip: !linked }, () => {
     assert.deepEqual(findFiles(root, ["out/**/*.sarif"]), ["out/a.sarif", "out/deep/b.sarif"]);
     assert.throws(() => findFiles(root, ["out/link/*.sarif"]), /symlink/);

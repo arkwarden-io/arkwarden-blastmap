@@ -21863,6 +21863,7 @@ function readInputs(env) {
   if (sarif.length === 0) throw new ActionError("input sarif is required: one or more globs of SARIF files, one per line");
   const baseText = input2(env, "base") ?? "artifact";
   const base = baseText === "artifact" || baseText === "none" ? { from: baseText } : { from: "file", path: baseText };
+  const gate = input2(env, "gate");
   return {
     architecture,
     sarif,
@@ -21871,7 +21872,8 @@ function readInputs(env) {
     comment: oneOf("comment", input2(env, "comment") ?? "auto", ["auto", "full", "summary", "off"]),
     publishMap: oneOf("publish-map", input2(env, "publish-map") ?? "auto", ["auto", "true", "false"]),
     githubToken: input2(env, "github-token"),
-    failOn: oneOf("fail-on", input2(env, "fail-on") ?? "none", ["none", "new-critical", "new-high"])
+    failOn: oneOf("fail-on", input2(env, "fail-on") ?? "none", ["none", "new-critical", "new-high"]),
+    gate: gate === void 0 ? void 0 : oneOf("gate", gate, ["pass", "fail", "inconclusive"])
   };
 }
 function resolveInside(root, path2, what) {
@@ -21965,9 +21967,14 @@ function findingTable(doc, findings, limit) {
   return lines;
 }
 var listed = (doc, change) => doc.findings.filter((f) => f.accepted === void 0 && (change === "open" ? f.change !== "fixed" : f.change === change));
+var GATE_LINE = {
+  pass: "**Findings gate (ArkWarden Scan): pass.** No new finding is high or critical, and no open finding maps to a required control.",
+  fail: "**Findings gate (ArkWarden Scan): fail.** A new finding is high or critical, or an open finding maps to a required control.",
+  inconclusive: "**Findings gate (ArkWarden Scan): inconclusive.** The scan could not reach a verdict (a scanner did not run, a root could not be validated or initialised, or the scan crashed). This is not a pass."
+};
 var WITHHELD = "_Finding details are withheld: this repository is public, and anyone can read a public run's job summary. Set the Action's `comment` input to `full` to publish them._";
-function renderSummary(doc, counts, base, details) {
-  const out = ["## ArkWarden Blastmap", "", md(base.detail, 400), ""];
+function renderSummary(doc, counts, base, details, gate) {
+  const out = ["## ArkWarden Blastmap", "", ...gate ? [GATE_LINE[gate], ""] : [], md(base.detail, 400), ""];
   out.push(counts.compared ? "| Severity | Findings | New | Fixed |" : "| Severity | Findings |");
   out.push(counts.compared ? "| --- | ---: | ---: | ---: |" : "| --- | ---: |");
   for (const s of SEVERITIES) {
@@ -21989,15 +21996,17 @@ function renderSummary(doc, counts, base, details) {
   }
   return out.join("\n");
 }
-function renderComment(doc, counts, base, mode, details, marker) {
+function renderComment(doc, counts, base, mode, details, marker, gate) {
   const tally = counts.compared ? `${counts.new} new, ${counts.fixed} fixed` : `${counts.findings} finding(s), with no base to compare against`;
   if (mode === "summary") {
     const pointer = details ? "details are in the job summary for people with access." : "details are withheld because this repository is public (see the Action's `comment` input).";
     return `${marker}
 **ArkWarden Blastmap ran:** ${tally}. Finding ${pointer}
-`;
+${gate ? `
+${GATE_LINE[gate]}
+` : ""}`;
   }
-  const out = [marker, "## ArkWarden Blastmap", "", md(base.detail, 400), "", `**${tally}.**`, ""];
+  const out = [marker, "## ArkWarden Blastmap", "", ...gate ? [GATE_LINE[gate], ""] : [], md(base.detail, 400), "", `**${tally}.**`, ""];
   if (counts.compared) {
     const added = listed(doc, "new");
     out.push("### New findings", "", ...added.length ? findingTable(doc, added, 20) : ["None."]);
@@ -22013,7 +22022,7 @@ function renderComment(doc, counts, base, mode, details, marker) {
 
 // src/safe-fs.ts
 import { existsSync, lstatSync, readdirSync } from "node:fs";
-import { relative, resolve as resolve2, sep } from "node:path";
+import { isAbsolute, relative, resolve as resolve2, sep } from "node:path";
 function assertNoSymlinks(root, target, label) {
   const base = resolve2(root);
   const full = resolve2(target);
@@ -22060,7 +22069,8 @@ function findFiles(root, patterns, maxEntries = MAX_ENTRIES) {
   const found = /* @__PURE__ */ new Set();
   let seen = 0;
   for (const raw of patterns) {
-    const pattern = raw.replaceAll("\\", "/").replace(/^\.\//, "");
+    const inside = isAbsolute(raw) && isInside(resolve2(root), resolve2(raw)) ? relative(resolve2(root), resolve2(raw)) : raw;
+    const pattern = inside.replaceAll("\\", "/").replace(/^\.\//, "");
     if (pattern.startsWith("/") || /^[A-Za-z]:/.test(pattern) || pattern.split("/").includes("..")) {
       throw new ActionError(`sarif pattern "${raw}" must be relative to the workspace and stay inside it`);
     }
@@ -22194,7 +22204,7 @@ async function execute(host, workflow) {
     }
   }
   const counts = countFindings(doc);
-  workflow.summary(renderSummary(doc, counts, base, privacy.details));
+  workflow.summary(renderSummary(doc, counts, base, privacy.details, inputs.gate));
   const outDir = join(host.env.RUNNER_TEMP || tmpdir(), OUTPUT_DIR);
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
@@ -22230,7 +22240,7 @@ async function execute(host, workflow) {
   }
   if (pr && privacy.comment !== "off") {
     const marker = stickyMarker(toPosix(relative2(root, archPath)));
-    await postComment(workflow, github, pr.number, renderComment(doc, counts, base, privacy.comment, privacy.details, marker), marker);
+    await postComment(workflow, github, pr.number, renderComment(doc, counts, base, privacy.comment, privacy.details, marker, inputs.gate), marker);
   }
   const verdict = evaluateFailOn(counts, inputs.failOn);
   if (inputs.failOn !== "none" && !verdict.evaluated) {
