@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.1](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.2.0...v0.2.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **engine:** close the paired-check fail-on bypass and fit odd SARIF to bounds ([#26](https://github.com/arkwarden-io/arkwarden-blastmap/issues/26)) ([8c1550c](https://github.com/arkwarden-io/arkwarden-blastmap/commit/8c1550cb1feb8853ebaee4bdff7f72b094b88198220e45ef570667fcf37c11da))
+
+
+### Documentation
+
+* describe how the Action picks its base run ([#24](https://github.com/arkwarden-io/arkwarden-blastmap/issues/24)) ([a16e8be](https://github.com/arkwarden-io/arkwarden-blastmap/commit/a16e8bedf477672e817022de98f6011c20a37763ac80685cd092f7beae27d4fd))
+* pin the README's Action example to v0.2.0 ([#22](https://github.com/arkwarden-io/arkwarden-blastmap/issues/22)) ([c00cc47](https://github.com/arkwarden-io/arkwarden-blastmap/commit/c00cc47721a7d5854f44e7a4d1a7f0b3d2138389a4720e3ca2ab963b36e978f4))
+
 ## [0.2.0](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.1.2...v0.2.0) (2026-12-12)
 
 
