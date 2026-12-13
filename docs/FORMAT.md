@@ -299,6 +299,29 @@ overrides, `accept` baselines, the title, and any address listed on stderr. Noth
 entry when the input has no internet node or public principal, so set `entry` on whatever
 faces the internet.
 
+### Aggregated SARIF
+
+Some logs carry several scanners' results in one run. The importer reads each
+result as its own scanner's, so the tool column, the rule lists and the merging
+of twins work as they do on the scanners' own SARIF.
+
+- **ArkWarden** (driver `arkwarden`): rule ids are `<scanner>:<rule>`
+  (`trivy:AVD-AWS-0092`, `checkov:CKV_AWS_20`). The scanner is the result's
+  `arkwarden/scanner` property, else the prefix; the rule is its
+  `arkwarden/rule` property, else the id without the prefix. Only the scanners
+  ArkWarden runs are taken as a prefix (`trivy`, `checkov`, `tflint`,
+  `terraform-fmt`, `terraform-validate`, `betterleaks`, `arkwarden`); any other id
+  is kept whole. Every result is `config` (an advisory id is still `dependency`).
+  A result whose `arkwarden/category` is set and is not `security` (`style`,
+  `format`, `validate`…) is left out, since it spreads nowhere; how many is
+  reported as a warning. A result with no category is kept.
+- **MegaLinter** (`megalinter-report.sarif`, `SARIF_REPORTER: true`): with one
+  run per linter, each driver is the linter's own, named `Trivy (MegaLinter
+  REPOSITORY_TRIVY)`, and is read as `Trivy`. With the runs merged into one
+  (driver `MegaLinter`), rule ids are `<linter key>/<rule>` and the run's
+  `megalinterLinters` property names each key's linter; an id whose key it does
+  not list is kept whole.
+
 ### What the importer does
 
 1. **Reads** each result: tool, rule, title, CWE, location and any
@@ -315,10 +338,16 @@ faces the internet.
    characters is left out, and a result whose rule id is over 4,096 characters
    is skipped. Skipped results and dropped paths are reported as warnings,
    counts only (`arkwarden-blastmap import` prints them on stderr, the Action
-   in its log).
+   in its log). A result the log suppresses (a non-empty `suppressions`, each
+   with no `status` or `accepted`) is imported as accepted, with the first
+   justification as its reason; one `underReview` or `rejected` leaves it open.
+   Aggregated logs are read per result, as below.
 2. **Classifies** it as `dependency` (CVE, GHSA and similar advisories),
    `config` (Terraform or a scanner's misconfiguration rule) or `code`.
-3. **Binds** it to a component. If the line sits inside a Terraform
+3. **Binds** it to a component. A resource address the result names (a
+   `logicalLocations` entry of kind `resource`) is used first, read as the block
+   it names (`module.store.aws_s3_bucket.logs[0]` is `aws_s3_bucket.logs`); a
+   component listing either form wins. Otherwise, if the line sits inside a Terraform
    `resource`/`module` block, or a Kubernetes object in a `.yaml` manifest,
    whose address a component lists, that component wins. Otherwise the longest matching path glob wins. Anything unmatched
    gets `component: null`.
@@ -350,6 +379,7 @@ faces the internet.
    than `also` can hold (100 besides the primary) is split into several
    findings, in a fixed order, rather than written over the limit. The pairs
    are `EQUIVALENT_RULES` in `packages/engine/src/rules.ts`.
+   A merged finding is accepted only when every report in it was suppressed.
 6. **Accepts** findings matched by `accept`.
 7. **Fingerprints and numbers** the findings, worst first, and checks the
    document it wrote reads back; an import never returns a document that fails

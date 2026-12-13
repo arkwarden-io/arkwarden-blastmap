@@ -71,12 +71,18 @@ export function mergeEquivalent<T extends DraftFinding>(findings: readonly T[]):
   });
 }
 
-/** One finding from a group: the first is primary, the rest go under `also`. */
+/**
+ * One finding from a group: the first is primary, the rest go under `also`. It is accepted
+ * (a scanner suppressed it) only when every report in the group is: one scanner silencing a
+ * check does not hide another scanner's open report of it.
+ */
 function fold<T extends DraftFinding>(group: T[]): T {
   if (group.length === 1) return group[0] as T;
   const [primary, ...others] = group as [T, ...T[]];
+  const { accepted, ...rest } = primary;
   return {
-    ...primary,
+    ...(rest as T),
+    ...(accepted !== undefined && others.every((o) => o.accepted !== undefined) ? { accepted } : {}),
     also: others.map((o) => ({ tool: o.tool, rule: o.rule ?? "", ...(o.location ? { location: o.location } : {}) })),
     paths: mergePaths(group.flatMap((g) => g.paths)),
     impact: [...new Set(group.flatMap((g) => g.impact))],

@@ -186,6 +186,31 @@ function manifestBlocks(source) {
   close(start, lines.length);
   return blocks;
 }
+function blockAddress(address) {
+  const parts = [];
+  let part = "";
+  let depth = 0;
+  let quoted = false;
+  for (let i = 0; i < address.length; i++) {
+    const ch = address.charAt(i);
+    if (quoted) {
+      if (ch === "\\") i++;
+      else if (ch === '"') quoted = false;
+    } else if (depth > 0) {
+      if (ch === '"') quoted = true;
+      else if (ch === "[") depth++;
+      else if (ch === "]") depth--;
+    } else if (ch === "[") depth++;
+    else if (ch === ".") {
+      parts.push(part);
+      part = "";
+    } else part += ch;
+  }
+  parts.push(part);
+  let start = 0;
+  while (parts.length - start > 2 && parts[start] === "module") start += 2;
+  return parts.slice(start).join(".");
+}
 function createBinder(components, readSource) {
   const globs = components.flatMap((c) => (c.match?.paths ?? []).map((g) => ({ id: c.id, glob: compileGlob(g), weight: g.length })));
   const resources = new Map(components.flatMap((c) => (c.match?.resources ?? []).map((r) => [r, c.id])));
@@ -201,13 +226,17 @@ function createBinder(components, readSource) {
     }
     return blocks.find((b) => line2 >= b.start && line2 <= b.end)?.address;
   };
-  return (location) => {
-    if (!location?.file) return {};
-    const resource = resourceAt(location.file, location.line);
-    const byResource = resource === void 0 ? void 0 : resources.get(resource);
+  return (location, given) => {
+    const named2 = given === void 0 ? void 0 : blockAddress(given);
+    if (!location?.file && named2 === void 0) return {};
+    const resource = named2 ?? (location?.file ? resourceAt(location.file, location.line) : void 0);
+    const byResource = (given === void 0 ? void 0 : resources.get(given)) ?? (resource === void 0 ? void 0 : resources.get(resource));
     if (resource !== void 0 && byResource !== void 0) return { component: byResource, resource };
     let best;
-    for (const g of globs) if ((!best || g.weight > best.weight) && g.glob.matches(location.file)) best = g;
+    const file2 = location?.file;
+    if (file2) {
+      for (const g of globs) if ((!best || g.weight > best.weight) && g.glob.matches(file2)) best = g;
+    }
     return { ...best ? { component: best.id } : {}, ...resource === void 0 ? {} : { resource } };
   };
 }
@@ -20403,8 +20432,10 @@ function mergeEquivalent(findings) {
 function fold(group) {
   if (group.length === 1) return group[0];
   const [primary, ...others] = group;
+  const { accepted, ...rest } = primary;
   return {
-    ...primary,
+    ...rest,
+    ...accepted !== void 0 && others.every((o) => o.accepted !== void 0) ? { accepted } : {},
     also: others.map((o) => ({ tool: o.tool, rule: o.rule ?? "", ...o.location ? { location: o.location } : {} })),
     paths: mergePaths(group.flatMap((g) => g.paths)),
     impact: [...new Set(group.flatMap((g) => g.impact))]
@@ -21041,6 +21072,8 @@ var TOOL_NAMES = [
   [/^codeql/i, "CodeQL"]
 ];
 var DEPENDENCY_RULE = /^(CVE|GHSA|PYSEC|RUSTSEC|GO|NSWG|OSV|SNYK)-/i;
+var ARKWARDEN_SCANNERS = /* @__PURE__ */ new Set(["arkwarden", "betterleaks", "checkov", "terraform-fmt", "terraform-validate", "tflint", "trivy"]);
+var MEGALINTER_SUFFIX = " (MegaLinter ";
 var IAC_FILE = /\.(tf|tf\.json|hcl)$/i;
 var IAC_TOOLS = /* @__PURE__ */ new Set(["Checkov", "KICS", "tfsec", "Terrascan"]);
 var lenient = (schema) => schema.optional().catch(void 0);
@@ -21050,6 +21083,13 @@ var physicalLocation = external_exports.looseObject({
   region: lenient(external_exports.looseObject({ startLine: lenient(external_exports.number().int().min(1)) }))
 });
 var securitySeverity = lenient(external_exports.looseObject({ "security-severity": lenient(external_exports.union([external_exports.string(), external_exports.number()])), tags: lenient(external_exports.array(external_exports.string())) }));
+var logicalLocation = external_exports.looseObject({
+  name: lenient(external_exports.string()),
+  fullyQualifiedName: lenient(external_exports.string()),
+  kind: lenient(external_exports.string()),
+  index: lenient(external_exports.number().int().min(0))
+});
+var logicalLocations = lenient(external_exports.array(logicalLocation));
 var ruleSchema = external_exports.looseObject({
   id: lenient(external_exports.string()),
   name: lenient(external_exports.string()),
@@ -21062,7 +21102,8 @@ var resultSchema = external_exports.looseObject({
   ruleIndex: lenient(external_exports.number().int()),
   level: lenient(external_exports.string()),
   message: lenient(text),
-  locations: lenient(external_exports.array(external_exports.looseObject({ physicalLocation: lenient(physicalLocation) }))),
+  locations: lenient(external_exports.array(external_exports.looseObject({ physicalLocation: lenient(physicalLocation), logicalLocations }))),
+  logicalLocations,
   codeFlows: lenient(
     external_exports.array(
       external_exports.looseObject({
@@ -21073,14 +21114,25 @@ var resultSchema = external_exports.looseObject({
     )
   ),
   partialFingerprints: lenient(external_exports.record(external_exports.string(), external_exports.string())),
-  properties: securitySeverity
+  // A status is kept whatever its type: only an absent one or "accepted" suppresses.
+  suppressions: lenient(external_exports.array(external_exports.looseObject({ status: external_exports.unknown().optional(), justification: lenient(external_exports.string()) }))),
+  properties: lenient(
+    external_exports.looseObject({
+      "security-severity": lenient(external_exports.union([external_exports.string(), external_exports.number()])),
+      "arkwarden/scanner": lenient(external_exports.string()),
+      "arkwarden/rule": lenient(external_exports.string()),
+      "arkwarden/category": lenient(external_exports.string())
+    })
+  )
 });
 var sarifSchema = external_exports.looseObject({
   runs: external_exports.array(
     external_exports.looseObject({
       tool: lenient(external_exports.looseObject({ driver: lenient(external_exports.looseObject({ name: lenient(external_exports.string()), rules: lenient(external_exports.array(ruleSchema)) })) })),
       results: lenient(external_exports.array(resultSchema)),
-      originalUriBaseIds: lenient(external_exports.record(external_exports.string(), external_exports.looseObject({ uri: lenient(external_exports.string()) })))
+      originalUriBaseIds: lenient(external_exports.record(external_exports.string(), external_exports.looseObject({ uri: lenient(external_exports.string()) }))),
+      logicalLocations,
+      properties: lenient(external_exports.looseObject({ megalinterLinters: lenient(external_exports.array(external_exports.looseObject({ key: lenient(external_exports.string()), name: lenient(external_exports.string()) }))) }))
     })
   )
 });
@@ -21091,8 +21143,49 @@ function severityFromScore(score) {
   return "low";
 }
 function toolName(raw) {
-  for (const [re, name] of TOOL_NAMES) if (re.test(raw)) return name;
-  return raw;
+  const suffix = raw.lastIndexOf(MEGALINTER_SUFFIX);
+  const name = suffix > 0 && raw.endsWith(")") ? raw.slice(0, suffix) : raw;
+  for (const [re, known] of TOOL_NAMES) if (re.test(name)) return known;
+  return name;
+}
+var arkwarden = (ruleId, result) => {
+  const colon = ruleId.indexOf(":");
+  const prefix = colon > 0 && ARKWARDEN_SCANNERS.has(ruleId.slice(0, colon).toLowerCase()) ? ruleId.slice(0, colon) : void 0;
+  const scanner = result.properties?.["arkwarden/scanner"]?.trim() || prefix;
+  const rule = result.properties?.["arkwarden/rule"]?.trim() || (prefix === void 0 ? ruleId : ruleId.slice(colon + 1)) || ruleId;
+  return { tool: scanner ? toolName(scanner) : "arkwarden", rule };
+};
+function megalinter(linters) {
+  const byKey = /* @__PURE__ */ new Map();
+  for (const l of linters) {
+    if (l.key) byKey.set(l.key, toolName(l.name || l.key.slice(l.key.indexOf("_") + 1)));
+  }
+  return (ruleId) => {
+    const slash = ruleId.indexOf("/");
+    const tool = byKey.get(slash > 0 ? ruleId.slice(0, slash) : ruleId);
+    return tool === void 0 ? void 0 : { tool, rule: (slash > 0 ? ruleId.slice(slash + 1) : "") || ruleId };
+  };
+}
+function attributionOf(run2) {
+  const name = run2.tool?.driver?.name?.trim();
+  if (name?.toLowerCase() === "arkwarden") return arkwarden;
+  const linters = run2.properties?.megalinterLinters;
+  return name === "MegaLinter" && linters ? megalinter(linters) : void 0;
+}
+function suppressionOf(result) {
+  const list = result.suppressions ?? [];
+  if (list.length === 0 || !list.every((s) => s.status === void 0 || s.status === "accepted")) return void 0;
+  const why = list.map((s) => oneLine(s.justification ?? "")).find((j) => j !== "");
+  return clip(why ?? "Suppressed in the scanner's SARIF, with no justification given.", PROSE);
+}
+function resourceOf(result, table) {
+  for (const own2 of [...result.locations?.[0]?.logicalLocations ?? [], ...result.logicalLocations ?? []]) {
+    const indexed = own2.index === void 0 ? void 0 : table[own2.index];
+    const kind = own2.kind ?? indexed?.kind;
+    const address = (own2.fullyQualifiedName ?? own2.name ?? indexed?.fullyQualifiedName ?? indexed?.name)?.trim();
+    if (kind === "resource" && address && address.length <= LINE) return address;
+  }
+  return void 0;
 }
 function decode3(uri) {
   try {
@@ -21153,10 +21246,10 @@ function ruleTitle(rule, result, ruleId) {
   if (short && !/^Semgrep Finding:/i.test(short)) return short;
   return firstLine(result.message?.text ?? "") || ruleId;
 }
-function classify(tool, rule, ruleId, file2) {
+function classify(tool, rule, ruleId, file2, iac) {
   const ruleName = rule?.name ?? "";
   if (DEPENDENCY_RULE.test(ruleId) || /PackageVulnerability$/.test(ruleName)) return "dependency";
-  if (ruleName === "Misconfiguration" || IAC_TOOLS.has(tool) || IAC_FILE.test(file2 ?? "")) return "config";
+  if (iac || ruleName === "Misconfiguration" || IAC_TOOLS.has(tool) || IAC_FILE.test(file2 ?? "")) return "config";
   return "code";
 }
 function locationOf(physical, baseIds, tooLong) {
@@ -21177,16 +21270,28 @@ function readSarif(log, onWarning) {
   const parsed = sarifSchema.safeParse(log);
   if (!parsed.success) throw new Error("not a SARIF log: missing runs[]");
   const tooLong = { rules: 0, paths: 0 };
+  let notSecurity = 0;
   const out = [];
   for (const run2 of parsed.data.runs) {
     const driver = run2.tool?.driver;
-    const tool = clip(toolName(driver?.name ?? "unknown"), LINE);
+    const runTool = toolName(driver?.name ?? "unknown");
     const rules = driver?.rules ?? [];
     const byId = new Map(rules.map((r) => [r.id, r]));
     const baseIds = run2.originalUriBaseIds;
+    const attribute = attributionOf(run2);
     for (const result of run2.results ?? []) {
       const rule = (result.ruleIndex === void 0 ? void 0 : rules[result.ruleIndex]) ?? byId.get(result.ruleId);
-      const ruleId = result.ruleId ?? rule?.id ?? "unknown";
+      const fullId = result.ruleId ?? rule?.id ?? "unknown";
+      if (attribute === arkwarden) {
+        const category = result.properties?.["arkwarden/category"]?.trim().toLowerCase();
+        if (category && category !== "security") {
+          notSecurity++;
+          continue;
+        }
+      }
+      const attributed = attribute?.(fullId, result);
+      const tool = clip(attributed?.tool ?? runTool, LINE);
+      const ruleId = attributed?.rule ?? fullId;
       if (ruleId.length > LINE) {
         tooLong.rules++;
         continue;
@@ -21196,7 +21301,7 @@ function readSarif(log, onWarning) {
       const score = scoreOf(result.properties?.["security-severity"]) ?? scoreOf(rule?.properties?.["security-severity"]);
       const level = result.level ?? rule?.defaultConfiguration?.level ?? "warning";
       const severity = score !== void 0 ? severityFromScore(score) : LEVEL_SEVERITY.get(level) ?? "medium";
-      const kind = classify(tool, rule, result.ruleId ?? "", location?.file);
+      const kind = classify(tool, rule, attributed ? ruleId : result.ruleId ?? "", location?.file, attribute === arkwarden);
       let title = ruleTitle(rule, result, ruleId);
       let fix;
       let note;
@@ -21215,6 +21320,8 @@ function readSarif(log, onWarning) {
       const cwe = (rule?.properties?.tags ?? []).map((t) => /CWE-\d+/.exec(t)?.[0]).find((t) => t !== void 0 && t.length <= LINE);
       const flow = (result.codeFlows?.[0]?.threadFlows?.[0]?.locations ?? []).map((l) => locationOf(l.location?.physicalLocation, baseIds, tooLong)).filter((l) => l !== null);
       const partial2 = Object.entries(result.partialFingerprints ?? {}).sort(([a], [b]) => compareText(a, b)).map(([name, value]) => `${name}=${value}`).join(",");
+      const resource = resourceOf(result, run2.logicalLocations ?? []);
+      const accepted = suppressionOf(result);
       out.push({
         tool,
         rule: ruleId,
@@ -21226,11 +21333,14 @@ function readSarif(log, onWarning) {
         ...cwe ? { cwe } : {},
         location,
         flow,
-        ...partial2 ? { partialFingerprints: partial2 } : {}
+        ...partial2 ? { partialFingerprints: partial2 } : {},
+        ...resource ? { resource } : {},
+        ...accepted ? { accepted } : {}
       });
     }
   }
   if (tooLong.rules) onWarning?.(`skipped ${tooLong.rules} SARIF result(s) whose rule id is longer than ${LINE} characters`);
+  if (notSecurity) onWarning?.(`left out ${notSecurity} ArkWarden SARIF result(s) whose arkwarden/category is not security`);
   if (tooLong.paths) onWarning?.(`dropped ${tooLong.paths} SARIF location(s) whose path is longer than ${LINE} characters`);
   return out;
 }
@@ -21251,7 +21361,7 @@ function importSarif(architectureFile, logs, options = {}) {
     seen.add(key);
     const override = overrides.find((o) => o.glob.matches(raw.rule) && (!o.tool || o.tool === raw.tool));
     const severity = override?.severity ?? raw.severity;
-    const { component, resource } = bind(raw.location);
+    const { component, resource } = bind(raw.location, raw.resource);
     const flowComponents = [];
     for (const loc of raw.flow) {
       const id2 = bind(loc).component;
@@ -21273,6 +21383,7 @@ function importSarif(architectureFile, logs, options = {}) {
       ...raw.fix ? { fix: raw.fix } : {},
       paths,
       impact,
+      ...raw.accepted ? { accepted: raw.accepted } : {},
       ...raw.partialFingerprints ? { partialFingerprints: raw.partialFingerprints } : {}
     });
   }

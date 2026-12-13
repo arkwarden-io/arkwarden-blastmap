@@ -47,7 +47,7 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
 
     const override = overrides.find((o) => o.glob.matches(raw.rule) && (!o.tool || o.tool === raw.tool));
     const severity = override?.severity ?? raw.severity;
-    const { component, resource } = bind(raw.location);
+    const { component, resource } = bind(raw.location, raw.resource);
     const flowComponents: string[] = [];
     for (const loc of raw.flow) {
       const id = bind(loc).component;
@@ -70,6 +70,7 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
       ...(raw.fix ? { fix: raw.fix } : {}),
       paths,
       impact,
+      ...(raw.accepted ? { accepted: raw.accepted } : {}),
       ...(raw.partialFingerprints ? { partialFingerprints: raw.partialFingerprints } : {}),
     });
   }

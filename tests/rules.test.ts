@@ -9,6 +9,9 @@ import { EQUIVALENT_RULES, EXPOSES, GRANTS, normalizeRuleId } from "@arkwarden/b
 import { readSarif } from "@arkwarden/blastmap-engine/sarif";
 import { createGraph, spread } from "@arkwarden/blastmap-engine/spread";
 import { createBinder } from "@arkwarden/blastmap-engine/bind";
+import { importSarif } from "@arkwarden/blastmap-engine/import";
+
+import { exampleRoot, readerFor, readExample } from "./helpers.ts";
 
 test("Trivy's id spellings normalise to one form", () => {
   assert.equal(normalizeRuleId("KSV017"), "KSV-0017");
@@ -69,4 +72,32 @@ test("a manifest object binds through its Kind/name", () => {
   );
   assert.deepEqual(bind({ file: "k8s/api.yaml", line: 5 }), { component: "api", resource: "Deployment/api" });
   assert.deepEqual(bind({ file: "k8s/other.yaml", line: 5 }), { component: "cluster" });
+});
+
+test("ArkWarden's namespaced rule ids reach the rule lists", () => {
+  for (const rule of [...EXPOSES, ...GRANTS]) {
+    const ruleId = `${rule.startsWith("CKV") ? "checkov" : "trivy"}:${rule.startsWith("CKV") ? rule : `AVD-${rule}`}`;
+    const [f] = readSarif({ runs: [{ tool: { driver: { name: "arkwarden" } }, results: [{ ruleId, message: { text: "x" } }] }] });
+    const normal = normalizeRuleId(f?.rule ?? "");
+    assert.equal(normal, rule, ruleId);
+    assert.equal(EXPOSES.has(normal), EXPOSES.has(rule), ruleId);
+    assert.equal(GRANTS.has(normal), GRANTS.has(rule), ruleId);
+  }
+});
+
+test("trivy:AVD-AWS-0092 in ArkWarden's SARIF spreads exactly as Trivy's own AWS-0092", () => {
+  const result = (ruleId: string) => ({
+    ruleId,
+    level: "error",
+    message: { text: "x" },
+    properties: { "security-severity": "8.0" },
+    locations: [{ physicalLocation: { artifactLocation: { uri: "terraform/main.tf" }, region: { startLine: 92 } } }],
+  });
+  const options = { readSource: readerFor(exampleRoot) };
+  const [ark] = importSarif(readExample("checkout-platform.arch.json"), [{ runs: [{ tool: { driver: { name: "arkwarden" } }, results: [result("trivy:AVD-AWS-0092")] }] }], options).findings;
+  const [own] = importSarif(readExample("checkout-platform.arch.json"), [{ runs: [{ tool: { driver: { name: "Trivy" } }, results: [result("AWS-0092")] }] }], options).findings;
+  assert.equal(ark?.tool, "Trivy");
+  assert.equal(ark?.rule, "AVD-AWS-0092");
+  assert.deepEqual({ ...ark, rule: own?.rule }, own);
+  assert.deepEqual(ark?.paths, [{ evidence: "reachable", nodes: ["internet", "invoices"] }]);
 });

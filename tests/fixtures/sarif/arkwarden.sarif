@@ -1,0 +1,178 @@
+{
+  "version": "2.1.0",
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "arkwarden",
+          "rules": [
+            {
+              "id": "checkov:CKV_AWS_20",
+              "shortDescription": {
+                "text": "S3 Bucket has an ACL defined which allows public READ access."
+              }
+            },
+            {
+              "id": "checkov:CKV_AWS_293",
+              "shortDescription": {
+                "text": "Ensure that AWS database instances have deletion protection enabled"
+              }
+            },
+            {
+              "id": "tflint:terraform_required_providers",
+              "shortDescription": {
+                "text": "Missing version constraint for provider \"aws\" in `required_providers`"
+              }
+            },
+            {
+              "id": "trivy:AVD-AWS-0054",
+              "shortDescription": {
+                "text": "Listener for application load balancer does not use HTTPS."
+              }
+            },
+            {
+              "id": "trivy:AVD-AWS-0092",
+              "shortDescription": {
+                "text": "Bucket has a public ACL: \"public-read\"."
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "trivy:AVD-AWS-0092",
+          "level": "error",
+          "message": {
+            "text": "Bucket has a public ACL: \"public-read\"."
+          },
+          "properties": {
+            "security-severity": "8.0"
+          },
+          "partialFingerprints": {
+            "arkwarden/lineage/v1": "cdfc2cc332b617ad"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "terraform/main.tf"
+                },
+                "region": {
+                  "startLine": 92
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "checkov:CKV_AWS_20",
+          "level": "error",
+          "message": {
+            "text": "S3 Bucket has an ACL defined which allows public READ access."
+          },
+          "properties": {
+            "security-severity": "8.0"
+          },
+          "partialFingerprints": {
+            "arkwarden/lineage/v1": "d3333290a21c81c2"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "terraform/main.tf"
+                },
+                "region": {
+                  "startLine": 78
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "trivy:AVD-AWS-0054",
+          "level": "error",
+          "message": {
+            "text": "Listener for application load balancer does not use HTTPS."
+          },
+          "properties": {
+            "security-severity": "9.5"
+          },
+          "partialFingerprints": {
+            "arkwarden/lineage/v1": "38cc31df79429c70"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "terraform/main.tf"
+                },
+                "region": {
+                  "startLine": 31
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "checkov:CKV_AWS_293",
+          "level": "warning",
+          "message": {
+            "text": "Ensure that AWS database instances have deletion protection enabled"
+          },
+          "properties": {
+            "security-severity": "5.0"
+          },
+          "partialFingerprints": {
+            "arkwarden/lineage/v1": "63bf9fc765869ff1"
+          },
+          "suppressions": [
+            {
+              "kind": "external",
+              "justification": "Orders are restored from snapshots; the test database is recreated nightly."
+            }
+          ],
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "terraform/main.tf"
+                },
+                "region": {
+                  "startLine": 38
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "tflint:terraform_required_providers",
+          "level": "note",
+          "message": {
+            "text": "Missing version constraint for provider \"aws\" in `required_providers`"
+          },
+          "properties": {
+            "security-severity": "2.0"
+          },
+          "partialFingerprints": {
+            "arkwarden/lineage/v1": "503bde520e9a942c"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "terraform/main.tf"
+                },
+                "region": {
+                  "startLine": 1
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

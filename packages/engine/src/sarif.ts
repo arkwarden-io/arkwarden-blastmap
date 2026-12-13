@@ -9,6 +9,18 @@
  * is refused only when it has no `runs` array, and a field of the wrong type is ignored.
  * Nor does one oversized value refuse it: free text is cut to the document's bounds, a path
  * too long to keep loses its location, and a rule id too long to keep skips its result.
+ *
+ * Two aggregated forms are read per result rather than per run:
+ *
+ * - **ArkWarden** (driver `arkwarden`): one run for every scanner, rule ids namespaced
+ *   `<scanner>:<rule>`. A result's scanner and bare rule come from its
+ *   `arkwarden/scanner` and `arkwarden/rule` properties, else from that prefix, so a
+ *   Trivy check reads as Trivy's own SARIF would; a result whose `arkwarden/category` is
+ *   not `security` is left out.
+ * - **MegaLinter** (driver `MegaLinter`, its runs merged into one): rule ids prefixed
+ *   `<linter key>/`, the linters listed in the run's `megalinterLinters` property. One run
+ *   per linter (MegaLinter's released reporter, or `SARIF_REPORTER_MERGE_RUNS: false`)
+ *   needs nothing special beyond the ` (MegaLinter <key>)` its driver names end in.
  */
 
 import { z } from "zod";
@@ -29,6 +41,10 @@ const TOOL_NAMES: readonly (readonly [RegExp, string])[] = [
   [/^codeql/i, "CodeQL"],
 ];
 const DEPENDENCY_RULE = /^(CVE|GHSA|PYSEC|RUSTSEC|GO|NSWG|OSV|SNYK)-/i;
+/** The scanners ArkWarden names as the `<scanner>:` prefix of a rule id. */
+const ARKWARDEN_SCANNERS: ReadonlySet<string> = new Set(["arkwarden", "betterleaks", "checkov", "terraform-fmt", "terraform-validate", "tflint", "trivy"]);
+/** What MegaLinter appends to a linter's own driver name. */
+const MEGALINTER_SUFFIX = " (MegaLinter ";
 const IAC_FILE = /\.(tf|tf\.json|hcl)$/i;
 const IAC_TOOLS = new Set(["Checkov", "KICS", "tfsec", "Terrascan"]);
 
@@ -41,6 +57,13 @@ const physicalLocation = z.looseObject({
   region: lenient(z.looseObject({ startLine: lenient(z.number().int().min(1)) })),
 });
 const securitySeverity = lenient(z.looseObject({ "security-severity": lenient(z.union([z.string(), z.number()])), tags: lenient(z.array(z.string())) }));
+const logicalLocation = z.looseObject({
+  name: lenient(z.string()),
+  fullyQualifiedName: lenient(z.string()),
+  kind: lenient(z.string()),
+  index: lenient(z.number().int().min(0)),
+});
+const logicalLocations = lenient(z.array(logicalLocation));
 
 const ruleSchema = z.looseObject({
   id: lenient(z.string()),
@@ -56,7 +79,8 @@ const resultSchema = z.looseObject({
   ruleIndex: lenient(z.number().int()),
   level: lenient(z.string()),
   message: lenient(text),
-  locations: lenient(z.array(z.looseObject({ physicalLocation: lenient(physicalLocation) }))),
+  locations: lenient(z.array(z.looseObject({ physicalLocation: lenient(physicalLocation), logicalLocations }))),
+  logicalLocations,
   codeFlows: lenient(
     z.array(
       z.looseObject({
@@ -67,7 +91,16 @@ const resultSchema = z.looseObject({
     ),
   ),
   partialFingerprints: lenient(z.record(z.string(), z.string())),
-  properties: securitySeverity,
+  // A status is kept whatever its type: only an absent one or "accepted" suppresses.
+  suppressions: lenient(z.array(z.looseObject({ status: z.unknown().optional(), justification: lenient(z.string()) }))),
+  properties: lenient(
+    z.looseObject({
+      "security-severity": lenient(z.union([z.string(), z.number()])),
+      "arkwarden/scanner": lenient(z.string()),
+      "arkwarden/rule": lenient(z.string()),
+      "arkwarden/category": lenient(z.string()),
+    }),
+  ),
 });
 type Result = z.infer<typeof resultSchema>;
 
@@ -77,10 +110,13 @@ const sarifSchema = z.looseObject({
       tool: lenient(z.looseObject({ driver: lenient(z.looseObject({ name: lenient(z.string()), rules: lenient(z.array(ruleSchema)) })) })),
       results: lenient(z.array(resultSchema)),
       originalUriBaseIds: lenient(z.record(z.string(), z.looseObject({ uri: lenient(z.string()) }))),
+      logicalLocations,
+      properties: lenient(z.looseObject({ megalinterLinters: lenient(z.array(z.looseObject({ key: lenient(z.string()), name: lenient(z.string()) }))) })),
     }),
   ),
 });
 type BaseIds = Record<string, { uri?: string | undefined }> | undefined;
+type LogicalLocation = z.infer<typeof logicalLocation>;
 
 /** One SARIF result, before it is bound to a component. */
 export type RawFinding = {
@@ -96,6 +132,10 @@ export type RawFinding = {
   flow: Location[];
   /** The result's SARIF `partialFingerprints`, as `name=value` pairs sorted by name and joined with `,`. */
   partialFingerprints?: string;
+  /** The address of a `logicalLocations` entry of kind `resource`: what the result is about, as the scanner names it. */
+  resource?: string;
+  /** Why the result is suppressed in the log (its SARIF `suppressions`), when it is. */
+  accepted?: string;
 };
 
 function severityFromScore(score: number): Severity {
@@ -106,8 +146,72 @@ function severityFromScore(score: number): Severity {
 }
 
 function toolName(raw: string): string {
-  for (const [re, name] of TOOL_NAMES) if (re.test(raw)) return name;
-  return raw;
+  // MegaLinter renames a linter's driver "Trivy (MegaLinter REPOSITORY_TRIVY)".
+  const suffix = raw.lastIndexOf(MEGALINTER_SUFFIX);
+  const name = suffix > 0 && raw.endsWith(")") ? raw.slice(0, suffix) : raw;
+  for (const [re, known] of TOOL_NAMES) if (re.test(name)) return known;
+  return name;
+}
+
+/** Who reported a result and under which rule id, for a run that speaks for several scanners. */
+type Attribute = (ruleId: string, result: Result) => { tool: string; rule: string } | undefined;
+
+/**
+ * ArkWarden's run: the scanner and bare rule from the result's own properties, else from a
+ * known `<scanner>:` prefix of its rule id, so `trivy:AVD-AWS-0092` reads as Trivy's
+ * `AVD-AWS-0092` and the rule lists and twins apply to it.
+ */
+const arkwarden: Attribute = (ruleId, result) => {
+  const colon = ruleId.indexOf(":");
+  const prefix = colon > 0 && ARKWARDEN_SCANNERS.has(ruleId.slice(0, colon).toLowerCase()) ? ruleId.slice(0, colon) : undefined;
+  const scanner = result.properties?.["arkwarden/scanner"]?.trim() || prefix;
+  const rule = result.properties?.["arkwarden/rule"]?.trim() || (prefix === undefined ? ruleId : ruleId.slice(colon + 1)) || ruleId;
+  return { tool: scanner ? toolName(scanner) : "arkwarden", rule };
+};
+
+/** MegaLinter's merged run: `<linter key>/<rule>`, the key one of the linters the run lists. */
+function megalinter(linters: readonly { key?: string | undefined; name?: string | undefined }[]): Attribute {
+  const byKey = new Map<string, string>();
+  for (const l of linters) {
+    // A linter with no driver name goes by its key past the language: TERRAFORM_TRIVY reads Trivy.
+    if (l.key) byKey.set(l.key, toolName(l.name || l.key.slice(l.key.indexOf("_") + 1)));
+  }
+  return (ruleId) => {
+    const slash = ruleId.indexOf("/");
+    const tool = byKey.get(slash > 0 ? ruleId.slice(0, slash) : ruleId);
+    return tool === undefined ? undefined : { tool, rule: (slash > 0 ? ruleId.slice(slash + 1) : "") || ruleId };
+  };
+}
+
+/** How a run's results are attributed, when its driver speaks for several scanners. */
+function attributionOf(run: z.infer<typeof sarifSchema>["runs"][number]): Attribute | undefined {
+  const name = run.tool?.driver?.name?.trim();
+  if (name?.toLowerCase() === "arkwarden") return arkwarden;
+  const linters = run.properties?.megalinterLinters;
+  return name === "MegaLinter" && linters ? megalinter(linters) : undefined;
+}
+
+/**
+ * The justification of a suppressed result, or undefined when it is open. A result is
+ * suppressed when it has suppressions and every one of them is accepted (no status, or
+ * `accepted`); one `underReview` or `rejected` leaves it open (SARIF 2.1.0, 3.27.23).
+ */
+function suppressionOf(result: Result): string | undefined {
+  const list = result.suppressions ?? [];
+  if (list.length === 0 || !list.every((s) => s.status === undefined || s.status === "accepted")) return undefined;
+  const why = list.map((s) => oneLine(s.justification ?? "")).find((j) => j !== "");
+  return clip(why ?? "Suppressed in the scanner's SARIF, with no justification given.", MAX_PROSE);
+}
+
+/** The address of the first logical location of kind `resource`, the result's own before the run's table. */
+function resourceOf(result: Result, table: readonly LogicalLocation[]): string | undefined {
+  for (const own of [...(result.locations?.[0]?.logicalLocations ?? []), ...(result.logicalLocations ?? [])]) {
+    const indexed = own.index === undefined ? undefined : table[own.index];
+    const kind = own.kind ?? indexed?.kind;
+    const address = (own.fullyQualifiedName ?? own.name ?? indexed?.fullyQualifiedName ?? indexed?.name)?.trim();
+    if (kind === "resource" && address && address.length <= MAX_LINE) return address;
+  }
+  return undefined;
 }
 
 function decode(uri: string): string {
@@ -204,10 +308,10 @@ function ruleTitle(rule: Rule | undefined, result: Result, ruleId: string): stri
   return firstLine(result.message?.text ?? "") || ruleId;
 }
 
-function classify(tool: string, rule: Rule | undefined, ruleId: string, file: string | undefined): FindingKind {
+function classify(tool: string, rule: Rule | undefined, ruleId: string, file: string | undefined, iac: boolean): FindingKind {
   const ruleName = rule?.name ?? "";
   if (DEPENDENCY_RULE.test(ruleId) || /PackageVulnerability$/.test(ruleName)) return "dependency";
-  if (ruleName === "Misconfiguration" || IAC_TOOLS.has(tool) || IAC_FILE.test(file ?? "")) return "config";
+  if (iac || ruleName === "Misconfiguration" || IAC_TOOLS.has(tool) || IAC_FILE.test(file ?? "")) return "config";
   return "code";
 }
 
@@ -228,24 +332,38 @@ function locationOf(physical: z.infer<typeof physicalLocation> | undefined, base
 
 /**
  * One entry per SARIF result, across every run in the log. Throws when `log` is not SARIF.
- * `onWarning` hears, as counts, about results skipped or locations dropped for being too long.
+ * `onWarning` hears, as counts, about results skipped or locations dropped for being too long,
+ * and about ArkWarden results left out for not being security findings.
  */
 export function readSarif(log: unknown, onWarning?: (warning: string) => void): RawFinding[] {
   const parsed = sarifSchema.safeParse(log);
   if (!parsed.success) throw new Error("not a SARIF log: missing runs[]");
   // What was cut short, reported once at the end as counts.
   const tooLong = { rules: 0, paths: 0 };
+  let notSecurity = 0;
   const out: RawFinding[] = [];
   for (const run of parsed.data.runs) {
     const driver = run.tool?.driver;
-    const tool = clip(toolName(driver?.name ?? "unknown"), MAX_LINE);
+    const runTool = toolName(driver?.name ?? "unknown");
     const rules = driver?.rules ?? [];
     const byId = new Map(rules.map((r) => [r.id, r]));
     const baseIds = run.originalUriBaseIds;
+    const attribute = attributionOf(run);
 
     for (const result of run.results ?? []) {
       const rule = (result.ruleIndex === undefined ? undefined : rules[result.ruleIndex]) ?? byId.get(result.ruleId);
-      const ruleId = result.ruleId ?? rule?.id ?? "unknown";
+      const fullId = result.ruleId ?? rule?.id ?? "unknown";
+      if (attribute === arkwarden) {
+        // ArkWarden runs style, format and validation checks too; they spread nowhere.
+        const category = result.properties?.["arkwarden/category"]?.trim().toLowerCase();
+        if (category && category !== "security") {
+          notSecurity++;
+          continue;
+        }
+      }
+      const attributed = attribute?.(fullId, result);
+      const tool = clip(attributed?.tool ?? runTool, MAX_LINE);
+      const ruleId = attributed?.rule ?? fullId;
       if (ruleId.length > MAX_LINE) {
         tooLong.rules++;
         continue;
@@ -257,7 +375,8 @@ export function readSarif(log: unknown, onWarning?: (warning: string) => void): 
       const level = result.level ?? rule?.defaultConfiguration?.level ?? "warning";
       const severity = score !== undefined ? severityFromScore(score) : (LEVEL_SEVERITY.get(level) ?? "medium");
 
-      const kind = classify(tool, rule, result.ruleId ?? "", location?.file);
+      // Everything ArkWarden scans is infrastructure code.
+      const kind = classify(tool, rule, attributed ? ruleId : (result.ruleId ?? ""), location?.file, attribute === arkwarden);
       let title = ruleTitle(rule, result, ruleId);
       let fix: string | undefined;
       let note: string | undefined;
@@ -284,6 +403,8 @@ export function readSarif(log: unknown, onWarning?: (warning: string) => void): 
         .sort(([a], [b]) => compareText(a, b))
         .map(([name, value]) => `${name}=${value}`)
         .join(",");
+      const resource = resourceOf(result, run.logicalLocations ?? []);
+      const accepted = suppressionOf(result);
 
       out.push({
         tool,
@@ -297,10 +418,13 @@ export function readSarif(log: unknown, onWarning?: (warning: string) => void): 
         location,
         flow,
         ...(partial ? { partialFingerprints: partial } : {}),
+        ...(resource ? { resource } : {}),
+        ...(accepted ? { accepted } : {}),
       });
     }
   }
   if (tooLong.rules) onWarning?.(`skipped ${tooLong.rules} SARIF result(s) whose rule id is longer than ${MAX_LINE} characters`);
+  if (notSecurity) onWarning?.(`left out ${notSecurity} ArkWarden SARIF result(s) whose arkwarden/category is not security`);
   if (tooLong.paths) onWarning?.(`dropped ${tooLong.paths} SARIF location(s) whose path is longer than ${MAX_LINE} characters`);
   return out;
 }

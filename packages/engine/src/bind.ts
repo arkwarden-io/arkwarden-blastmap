@@ -247,14 +247,52 @@ export function manifestBlocks(source: string): Block[] {
   return blocks;
 }
 
+/**
+ * A Terraform address as the block it names reads in its file: `module.app.aws_s3_bucket.logs[0]`
+ * is `aws_s3_bucket.logs`, which is what a scanned checkout's blocks are called and what
+ * `match.resources` lists. Indexes are dropped (a quoted key may hold `.` or `]`), then each
+ * leading `module.<name>` while a resource is left. Anything else, a Kubernetes `Kind/name`
+ * included, comes back as it was. One pass, no regular expression.
+ */
+export function blockAddress(address: string): string {
+  const parts: string[] = [];
+  let part = "";
+  let depth = 0;
+  let quoted = false;
+  for (let i = 0; i < address.length; i++) {
+    const ch = address.charAt(i);
+    if (quoted) {
+      if (ch === "\\") i++;
+      else if (ch === '"') quoted = false;
+    } else if (depth > 0) {
+      if (ch === '"') quoted = true;
+      else if (ch === "[") depth++;
+      else if (ch === "]") depth--;
+    } else if (ch === "[") depth++;
+    else if (ch === ".") {
+      parts.push(part);
+      part = "";
+    } else part += ch;
+  }
+  parts.push(part);
+  let start = 0;
+  while (parts.length - start > 2 && parts[start] === "module") start += 2;
+  return parts.slice(start).join(".");
+}
+
 /** Where a finding lands: either may be absent. */
 export type Binding = { component?: string; resource?: string };
 
-/** Returns a function that binds a scanner location to a component of `components`. */
+/**
+ * Returns a function that binds a scanner location to a component of `components`. A
+ * resource address the scanner gave (`resource`) is used before the block the location's
+ * line falls in, and is listed as the block it names (`blockAddress`); `match.resources` may
+ * hold either form.
+ */
 export function createBinder(
   components: readonly { id: string; match?: Match | undefined }[],
   readSource?: SourceReader,
-): (location: Location | null | undefined) => Binding {
+): (location: Location | null | undefined, resource?: string) => Binding {
   const globs = components.flatMap((c) => (c.match?.paths ?? []).map((g) => ({ id: c.id, glob: compileGlob(g), weight: g.length })));
   const resources = new Map(components.flatMap((c) => (c.match?.resources ?? []).map((r) => [r, c.id] as const)));
   const cache = new Map<string, Block[]>();
@@ -271,13 +309,15 @@ export function createBinder(
     return blocks.find((b) => line >= b.start && line <= b.end)?.address;
   };
 
-  return (location) => {
-    if (!location?.file) return {};
-    const resource = resourceAt(location.file, location.line);
-    const byResource = resource === undefined ? undefined : resources.get(resource);
+  return (location, given) => {
+    const named = given === undefined ? undefined : blockAddress(given);
+    if (!location?.file && named === undefined) return {};
+    const resource = named ?? (location?.file ? resourceAt(location.file, location.line) : undefined);
+    const byResource = (given === undefined ? undefined : resources.get(given)) ?? (resource === undefined ? undefined : resources.get(resource));
     if (resource !== undefined && byResource !== undefined) return { component: byResource, resource };
     let best: (typeof globs)[number] | undefined;
-    for (const g of globs) if ((!best || g.weight > best.weight) && g.glob.matches(location.file)) best = g;
+    const file = location?.file;
+    if (file) for (const g of globs) if ((!best || g.weight > best.weight) && g.glob.matches(file)) best = g;
     return { ...(best ? { component: best.id } : {}), ...(resource === undefined ? {} : { resource }) };
   };
 }

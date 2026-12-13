@@ -6,7 +6,7 @@ where it starts, which components it travels through, and what it puts at risk.
 ![The checkout-platform example](docs/screenshot.png)
 
 `arkwarden-blastmap import` reads SARIF from any scanner (Semgrep, Trivy, Checkov,
-CodeQL and others). It binds each result to a component of your architecture by
+CodeQL and others), and the aggregated SARIF of ArkWarden and MegaLinter. It binds each result to a component of your architecture by
 file path, Terraform resource or Kubernetes object, works out how the finding
 spreads across the connections, and writes one JSON document
 ([format](docs/FORMAT.md)). `arkwarden-blastmap build` draws that document as a
