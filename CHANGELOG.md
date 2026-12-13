@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.2](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.2.1...v0.2.2) (2026-12-13)
+
+
+### Features
+
+* **action:** show the findings gate in the comment ([#29](https://github.com/arkwarden-io/arkwarden-blastmap/issues/29)) ([8c66691](https://github.com/arkwarden-io/arkwarden-blastmap/commit/8c6669135f81de998f4276a030c157bf56c660a2b389433ad9deb8e86bc727e8))
+* **engine:** read ArkWarden SARIF and MegaLinter SARIF ([#27](https://github.com/arkwarden-io/arkwarden-blastmap/issues/27)) ([281b3aa](https://github.com/arkwarden-io/arkwarden-blastmap/commit/281b3aac1d41c07649fb022b3e9fa78ded7cd107ae6461588b534d50a9b5fc19))
+
 ## [0.2.1](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.2.0...v0.2.1) (2026-12-13)
 
 
