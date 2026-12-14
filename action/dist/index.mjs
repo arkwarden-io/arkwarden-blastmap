@@ -21815,6 +21815,125 @@ function compareWithBaseline(baselineValue, head, labels) {
   );
 }
 
+// src/cloud.ts
+import { gzipSync } from "node:zlib";
+var DEFAULT_AUDIENCE = "arkwarden-api";
+var DEFAULT_CLOUD_URL = "https://arkwarden.io";
+var INGEST_PATH = "/api/v1/ingest/blastmap";
+var CLOUD_DOMAIN = "arkwarden.io";
+var MAX_REQUEST_BYTES = 2e6;
+var MAX_DOCUMENT_BYTES2 = 8e6;
+var MAX_MESSAGE_CHARS = 500;
+var trim = (text2) => text2.length > MAX_MESSAGE_CHARS ? `${text2.slice(0, MAX_MESSAGE_CHARS)}...` : text2;
+var isLocal = (url2) => url2.hostname === "localhost" || url2.hostname === "127.0.0.1";
+function isAllowedHost(url2, env) {
+  if (isLocal(url2)) return true;
+  const host = url2.hostname.toLowerCase();
+  if (host === CLOUD_DOMAIN || host.endsWith(`.${CLOUD_DOMAIN}`)) return true;
+  return (env.API_ALLOWED_HOSTS ?? "").split(",").map((entry) => entry.trim().toLowerCase()).filter(Boolean).includes(host);
+}
+function ingestUrl(cloudUrl, env) {
+  let parsed;
+  try {
+    parsed = new URL(cloudUrl);
+  } catch {
+    return { ok: false, reason: `cloud-url "${cloudUrl}" is not a URL` };
+  }
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLocal(parsed))) {
+    return { ok: false, reason: `cloud-url must be https (http is accepted for localhost only), got ${parsed.protocol}//` };
+  }
+  if (parsed.username || parsed.password) return { ok: false, reason: "cloud-url must not carry credentials" };
+  if (!isAllowedHost(parsed, env)) {
+    return {
+      ok: false,
+      reason: `cloud-url host ${parsed.hostname} is not allowed: the job's identity token is only sent to ${CLOUD_DOMAIN} (or a subdomain), localhost, or a host named in API_ALLOWED_HOSTS`
+    };
+  }
+  return { ok: true, url: `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}${INGEST_PATH}` };
+}
+async function requestToken(host, workflow) {
+  const requestUrl = host.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+  const requestToken2 = host.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+  if (!requestUrl || !requestToken2) {
+    return { ok: false, reason: "the job has no OIDC token (add `permissions: id-token: write` to the job; a pull request from a fork never gets one)" };
+  }
+  workflow.mask(requestToken2);
+  const audience = host.env.GITHUB_OIDC_AUDIENCE?.trim() || DEFAULT_AUDIENCE;
+  let url2;
+  try {
+    url2 = new URL(requestUrl);
+    url2.searchParams.set("audience", audience);
+  } catch {
+    return { ok: false, reason: "ACTIONS_ID_TOKEN_REQUEST_URL is not a URL" };
+  }
+  try {
+    const response = await host.fetch(url2, {
+      headers: { authorization: `Bearer ${requestToken2}`, accept: "application/json", "user-agent": "arkwarden-blastmap-action" },
+      redirect: "error",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    });
+    if (!response.ok) return { ok: false, reason: `GitHub answered ${response.status} to the OIDC token request` };
+    const value = (await response.json()).value;
+    if (typeof value !== "string" || value === "") return { ok: false, reason: "GitHub's OIDC token answer holds no token" };
+    workflow.mask(value);
+    return { ok: true, token: value };
+  } catch (error62) {
+    return { ok: false, reason: `the OIDC token request failed: ${error62.message}` };
+  }
+}
+async function refusalMessage(response) {
+  try {
+    const body = await response.json();
+    if (typeof body.error === "string" && body.error !== "") return trim(body.error);
+  } catch {
+  }
+  return `HTTP ${response.status}`;
+}
+async function uploadDocument(host, workflow, request) {
+  const target = ingestUrl(request.url, host.env);
+  if (!target.ok) return { outcome: "failed", message: target.reason };
+  const raw = Buffer.from(request.document, "utf8");
+  if (raw.length > MAX_DOCUMENT_BYTES2) {
+    return { outcome: "failed", message: `the blast document is ${raw.length} bytes, over Cloud's ${MAX_DOCUMENT_BYTES2}-byte limit once decompressed` };
+  }
+  const body = gzipSync(raw);
+  if (body.length > MAX_REQUEST_BYTES) {
+    return { outcome: "failed", message: `the compressed blast document is ${body.length} bytes, over Cloud's ${MAX_REQUEST_BYTES}-byte limit` };
+  }
+  const token = await requestToken(host, workflow);
+  if (!token.ok) {
+    return request.mode === "auto" ? { outcome: "skipped", reason: token.reason } : { outcome: "failed", message: token.reason };
+  }
+  let response;
+  try {
+    response = await host.fetch(target.url, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token.token}`,
+        "content-type": "application/json",
+        "content-encoding": "gzip",
+        accept: "application/json",
+        "user-agent": "arkwarden-blastmap-action"
+      },
+      body,
+      redirect: "error",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS * 2)
+    });
+  } catch (error62) {
+    return { outcome: "failed", message: `the upload to ${new URL(target.url).origin} failed: ${error62.message.replaceAll(token.token, "***")}` };
+  }
+  if (response.status !== 200 && response.status !== 201) {
+    return { outcome: "refused", status: response.status, message: await refusalMessage(response) };
+  }
+  let answer = {};
+  try {
+    answer = await response.json();
+  } catch {
+  }
+  const outcome = response.status === 201 ? "created" : answer.replaced === true ? "replaced" : "replayed";
+  return { outcome, status: response.status, documentId: typeof answer.document_id === "string" ? answer.document_id : "" };
+}
+
 // src/comment.ts
 import { createHash as createHash2 } from "node:crypto";
 function stickyMarker(architecturePath) {
@@ -21886,6 +22005,13 @@ function pullRequestOf(eventName, payload) {
   if (typeof pr?.number !== "number" || typeof baseRef !== "string" || baseRef === "") return null;
   const baseSha = pr.base?.sha;
   return { number: pr.number, baseRef, ...typeof baseSha === "string" && /^[0-9a-f]{40,64}$/.test(baseSha) ? { baseSha } : {} };
+}
+function isForkPullRequest(eventName, payload) {
+  if (eventName !== "pull_request") return false;
+  const pr = payload?.pull_request;
+  const head = pr?.head?.repo?.full_name;
+  const base = pr?.base?.repo?.full_name ?? payload?.repository?.full_name;
+  return typeof head !== "string" || typeof base !== "string" || head.toLowerCase() !== base.toLowerCase();
 }
 function isDefaultBranchPush(eventName, payload) {
   if (eventName !== "push") return false;
@@ -21995,6 +22121,10 @@ ${text2}
     log(line2) {
       untrusted([line2]);
     },
+    /** Have the runner hide a value (a token) from every log line from now on. */
+    mask(value) {
+      if (value !== "") command("add-mask", value);
+    },
     notice(message) {
       command("notice", message);
     },
@@ -22052,6 +22182,8 @@ function readInputs(env) {
     publishMap: oneOf("publish-map", input2(env, "publish-map") ?? "auto", ["auto", "true", "false"]),
     documentArtifact: oneOf("document-artifact", input2(env, "document-artifact") ?? "auto", ["auto", "full", "redacted"]),
     githubToken: input2(env, "github-token"),
+    cloudUpload: oneOf("cloud-upload", input2(env, "cloud-upload") ?? "auto", ["auto", "true", "false"]),
+    cloudUrl: input2(env, "cloud-url") ?? DEFAULT_CLOUD_URL,
     failOn: oneOf("fail-on", input2(env, "fail-on") ?? "none", ["none", "new-critical", "new-high"]),
     onMissingBase: oneOf("on-missing-base", input2(env, "on-missing-base") ?? "fail", ["warn", "fail", "treat-all-as-new"]),
     gate: gate === void 0 ? void 0 : oneOf("gate", gate, ["pass", "fail", "inconclusive"])
@@ -22536,8 +22668,9 @@ async function execute(host, workflow) {
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
   const headFile = join(outDir, HEAD_FILE);
-  writeFileSync(headFile, `${JSON.stringify(head, null, 2)}
-`);
+  const headText = `${JSON.stringify(head, null, 2)}
+`;
+  writeFileSync(headFile, headText);
   const documentFile = doc === head ? headFile : join(outDir, DIFF_FILE);
   if (doc !== head) writeFileSync(documentFile, `${JSON.stringify(doc, null, 2)}
 `);
@@ -22578,6 +22711,7 @@ async function execute(host, workflow) {
     const marker = stickyMarker(toPosix(relative2(root, archPath)));
     await postComment(workflow, github, pr.number, renderComment(doc, counts, base, privacy.comment, privacy.details, marker, inputs.gate, gateStatus), marker);
   }
+  const cloud = await sendToCloud(host, workflow, inputs.cloudUpload, inputs.cloudUrl, isForkPullRequest(eventName, payload), headText);
   if (verdict.missingBase) {
     if (verdict.failed && !verdict.evaluated) {
       workflow.error(
@@ -22595,7 +22729,46 @@ async function execute(host, workflow) {
     );
     return 1;
   }
-  return 0;
+  return cloud.failed ? 1 : 0;
+}
+async function sendToCloud(host, workflow, mode, url2, fork, document) {
+  const settle2 = (status, documentId = "") => {
+    workflow.setOutput("cloud-status", status);
+    workflow.setOutput("cloud-document-id", documentId);
+  };
+  if (mode === "false") {
+    settle2("skipped");
+    return { failed: false };
+  }
+  if (fork) {
+    workflow.notice("the upload to ArkWarden Cloud was skipped: a pull request from a fork has no OIDC token");
+    settle2("skipped");
+    return { failed: false };
+  }
+  const result = await uploadDocument({ env: host.env, fetch: host.fetch }, workflow, { mode, url: url2, document });
+  switch (result.outcome) {
+    case "created":
+    case "replayed":
+    case "replaced":
+      workflow.log(`ArkWarden Cloud kept the blast document (${result.outcome}, HTTP ${result.status}${result.documentId ? `, document ${result.documentId}` : ""})`);
+      settle2(result.outcome, result.documentId);
+      return { failed: false };
+    case "skipped":
+      workflow.notice(`the upload to ArkWarden Cloud was skipped: ${result.reason}`);
+      settle2("skipped");
+      return { failed: false };
+    case "refused":
+    case "failed": {
+      const text2 = result.outcome === "refused" ? `ArkWarden Cloud refused the blast document (HTTP ${result.status}): ${result.message}` : `the upload to ArkWarden Cloud failed: ${result.message}`;
+      settle2(result.outcome);
+      if (mode === "true") {
+        workflow.error(text2);
+        return { failed: true };
+      }
+      workflow.warning(`${text2}. cloud-upload is auto, so the step does not fail.`);
+      return { failed: false };
+    }
+  }
 }
 async function postComment(workflow, github, issueNumber, body, marker) {
   if (!github) {

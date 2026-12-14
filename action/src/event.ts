@@ -14,8 +14,12 @@ import type { Visibility } from "./privacy.ts";
 
 type Payload = {
   ref?: unknown;
-  repository?: { visibility?: unknown; private?: unknown; default_branch?: unknown } | null;
-  pull_request?: { number?: unknown; base?: { ref?: unknown; sha?: unknown } | null } | null;
+  repository?: { full_name?: unknown; visibility?: unknown; private?: unknown; default_branch?: unknown } | null;
+  pull_request?: {
+    number?: unknown;
+    base?: { ref?: unknown; sha?: unknown; repo?: { full_name?: unknown } | null } | null;
+    head?: { repo?: { full_name?: unknown } | null } | null;
+  } | null;
 };
 
 export function readPayload(path: string | undefined): Payload | null {
@@ -46,6 +50,18 @@ export function pullRequestOf(eventName: string, payload: Payload | null): PullR
   if (typeof pr?.number !== "number" || typeof baseRef !== "string" || baseRef === "") return null;
   const baseSha = pr.base?.sha;
   return { number: pr.number, baseRef, ...(typeof baseSha === "string" && /^[0-9a-f]{40,64}$/.test(baseSha) ? { baseSha } : {}) };
+}
+
+/**
+ * Whether a run is a pull request from a fork (or from a repository since deleted): GitHub
+ * gives its job no OIDC token, and its files are not the repository's own.
+ */
+export function isForkPullRequest(eventName: string, payload: Payload | null): boolean {
+  if (eventName !== "pull_request") return false;
+  const pr = payload?.pull_request;
+  const head = pr?.head?.repo?.full_name;
+  const base = pr?.base?.repo?.full_name ?? payload?.repository?.full_name;
+  return typeof head !== "string" || typeof base !== "string" || head.toLowerCase() !== base.toLowerCase();
 }
 
 /**

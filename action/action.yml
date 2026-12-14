@@ -13,6 +13,7 @@ branding:
 #   contents: read        the checkout, and the base commit's architecture file on a pull request
 #   actions: read         base: artifact on a pull request (finding the base branch's run and downloading its artifact)
 #   pull-requests: write  the pull-request comment (a fork's pull request gets a read-only token; the comment is then skipped with a warning)
+#   id-token: write       the upload to ArkWarden Cloud (cloud-upload); without it, `auto` skips the upload with a notice and `true` fails
 #
 # On a PUBLIC repository anyone can read a pull-request comment and a run's job summary, and any
 # signed-in GitHub user can download its artifacts. The defaults therefore publish counts only
@@ -92,6 +93,26 @@ inputs:
       step. Empty shows nothing.
     required: false
     default: ""
+  cloud-upload:
+    description: >-
+      Send the blast document (the head's findings, as the `blastmap-document` artifact holds them) to
+      ArkWarden Cloud, filed under the repository, commit and ref the job's GitHub OIDC token proves.
+      `auto` uploads when the job can request that token (`permissions: id-token: write`) and only
+      warns when Cloud refuses, so a run is never failed by it: a pull request from a fork, which
+      gets no token, is skipped with a notice. `true` fails the step when Cloud does not keep the
+      document, with Cloud's error text. `false` sends nothing. A private repository takes a place
+      under the plan's private-repository limit; a public repository's document is free, and Cloud
+      shows its findings to members only.
+    required: false
+    default: auto
+  cloud-url:
+    description: >-
+      The ArkWarden Cloud to send to. https only (http for localhost), and only arkwarden.io, a
+      subdomain, localhost or a host named in `API_ALLOWED_HOSTS` in the job's environment receives
+      the identity token. The token's audience is `arkwarden-api`, or `GITHUB_OIDC_AUDIENCE` from
+      the job's environment, which Cloud must be started with too.
+    required: false
+    default: https://arkwarden.io
   github-token:
     description: Token for the GitHub API (the base artifact and the comment). The default job token needs the permissions listed above.
     required: false
@@ -125,6 +146,12 @@ outputs:
   map-path:
     description: Absolute path (under RUNNER_TEMP) of the standalone HTML map of that document.
     value: ${{ steps.blastmap.outputs.map-path }}
+  cloud-status:
+    description: "What came of the upload to ArkWarden Cloud: created, replayed (the same document again), replaced (a different one for that commit and ref), refused, failed or skipped."
+    value: ${{ steps.blastmap.outputs.cloud-status }}
+  cloud-document-id:
+    description: The id Cloud kept the blast document under; empty when it was not kept.
+    value: ${{ steps.blastmap.outputs.cloud-document-id }}
   map-artifact-id:
     description: The id of the blastmap-map artifact; empty when the map was not published.
     value: ${{ steps.map.outputs.artifact-id }}
@@ -146,6 +173,8 @@ runs:
         INPUT_DOCUMENT_ARTIFACT: ${{ inputs.document-artifact }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_ON_MISSING_BASE: ${{ inputs.on-missing-base }}
+        INPUT_CLOUD_UPLOAD: ${{ inputs.cloud-upload }}
+        INPUT_CLOUD_URL: ${{ inputs.cloud-url }}
         INPUT_GATE: ${{ inputs.gate }}
         INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
       run: node "$GITHUB_ACTION_PATH/dist/index.mjs"

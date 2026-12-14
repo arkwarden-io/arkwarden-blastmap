@@ -64,6 +64,10 @@ export function createWorkflow(host: Host) {
     log(line: string) {
       untrusted([line]);
     },
+    /** Have the runner hide a value (a token) from every log line from now on. */
+    mask(value: string) {
+      if (value !== "") command("add-mask", value);
+    },
     notice(message: string) {
       command("notice", message);
     },

@@ -70,6 +70,7 @@ jobs:
       contents: read
       actions: read          # find and download the base branch's blast document
       pull-requests: write   # the sticky comment
+      id-token: write        # send the blast document to ArkWarden Cloud (cloud-upload)
       security-events: write # upload the SARIF to code scanning
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -150,6 +151,8 @@ see "Other scanners".
 | `comment` | `auto` | `full`, `summary`, `off`; `auto` is `full` on private and internal repositories, `summary` on public ones. |
 | `document-artifact` | `auto` | What the `blastmap-document` base artifact holds: `full` (every finding in full) or `redacted` (fingerprints and severities only). `auto` is `full` on private and internal repositories and `redacted` on public ones. |
 | `publish-map` | `auto` | `true`, `false`; `auto` uploads the HTML map as the `blastmap-map` artifact on private and internal repositories only. |
+| `cloud-upload` | `auto` | `true`, `false`; `auto` sends the blast document to ArkWarden Cloud when the job has `id-token: write`, and only warns when Cloud refuses it. `true` fails the step when Cloud does not keep it. See [ArkWarden Cloud](#arkwarden-cloud). |
+| `cloud-url` | `https://arkwarden.io` | The Cloud to send to: https (http for localhost), on arkwarden.io, a subdomain, localhost or a host in `API_ALLOWED_HOSTS`. |
 | `fail-on` | `none` | `new-critical` or `new-high` fails the step when the pull request introduces such a finding. With no base to compare with, `on-missing-base` decides. |
 | `on-missing-base` | `fail` | What `fail-on` does on a pull request with no base document (a first run, an expired artifact, no `actions: read`, a renamed workflow, `base: none`): `fail` fails the step with the reason, `treat-all-as-new` counts every open finding as new, `warn` warns and passes. Not used outside a pull request. |
 | `gate` | (empty) | ArkWarden Scan's `findings-gate` output: `pass`, `fail` or `inconclusive`, shown in the comment and the job summary; any other value fails the run. Display only: it does not change `fail-on`. Empty shows nothing. |
@@ -157,8 +160,32 @@ see "Other scanners".
 
 Outputs: `findings`, `new`, `fixed`, `unchanged` (accepted risks are not
 counted), `compared`, `comment` and `details` (what was published),
-`document-path` and `map-path` (files under `RUNNER_TEMP`), and
-`map-artifact-id`.
+`document-path` and `map-path` (files under `RUNNER_TEMP`),
+`map-artifact-id`, and `cloud-status` and `cloud-document-id` (see below).
+
+### ArkWarden Cloud
+
+With `id-token: write` the Action sends the head's blast document (`blast.document/v2`,
+the findings of the checked-out commit, not the comparison) to
+[ArkWarden Cloud](https://arkwarden.io), gzip-compressed, to `POST /api/v1/ingest/blastmap`.
+Cloud reads the repository, the commit and the ref from the job's GitHub OIDC token, so a
+pull request's document is kept under its own ref and never replaces the default branch's.
+It uploads on every visibility and every event except a pull request from a fork, which
+gets no token and is skipped with a notice. A public repository's document is free; a
+private repository's takes a place under the plan's private-repository limit.
+
+- `cloud-upload: auto` (the default) never fails the step. A job without
+  `id-token: write` is skipped with a notice, and a refusal (a private repository over the
+  plan's limit is a 402) is a warning with Cloud's own text.
+- `cloud-upload: true` fails the step on anything but a kept document, with that text.
+- `cloud-upload: false` sends nothing.
+
+`cloud-status` is `created`, `replayed` (the same document again), `replaced` (a different
+one for that commit and ref), `refused`, `failed` or `skipped`; `cloud-document-id` is the id
+Cloud kept it under, empty when it did not. The token is requested for the audience
+`arkwarden-api`, or `GITHUB_OIDC_AUDIENCE` from the job's environment when Cloud is started
+with the same value. It is masked, goes only in the one request's `Authorization` header,
+and is never sent to a host other than the ones `cloud-url` allows.
 
 ### Other scanners
 

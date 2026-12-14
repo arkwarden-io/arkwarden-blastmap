@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 
 import { isInside } from "@arkwarden/blastmap/contain";
 
+import { type CloudMode, DEFAULT_CLOUD_URL } from "./cloud.ts";
 import type { CommentInput, DocumentArtifactInput, PublishMapInput } from "./privacy.ts";
 import { ActionError } from "./workflow.ts";
 
@@ -42,6 +43,9 @@ export type Inputs = {
   githubToken: string | undefined;
   failOn: FailOn;
   onMissingBase: OnMissingBase;
+  /** Whether to send the blast document to ArkWarden Cloud, and where. */
+  cloudUpload: CloudMode;
+  cloudUrl: string;
   /** Undefined when the input is empty: nothing is shown. */
   gate: Gate | undefined;
 };
@@ -82,6 +86,8 @@ export function readInputs(env: Readonly<Record<string, string | undefined>>): I
     publishMap: oneOf("publish-map", input(env, "publish-map") ?? "auto", ["auto", "true", "false"] as const),
     documentArtifact: oneOf("document-artifact", input(env, "document-artifact") ?? "auto", ["auto", "full", "redacted"] as const),
     githubToken: input(env, "github-token"),
+    cloudUpload: oneOf("cloud-upload", input(env, "cloud-upload") ?? "auto", ["auto", "true", "false"] as const),
+    cloudUrl: input(env, "cloud-url") ?? DEFAULT_CLOUD_URL,
     failOn: oneOf("fail-on", input(env, "fail-on") ?? "none", ["none", "new-critical", "new-high"] as const),
     onMissingBase: oneOf("on-missing-base", input(env, "on-missing-base") ?? "fail", ["warn", "fail", "treat-all-as-new"] as const),
     gate: gate === undefined ? undefined : oneOf("gate", gate, ["pass", "fail", "inconclusive"] as const),

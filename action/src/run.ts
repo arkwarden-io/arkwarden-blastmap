@@ -12,10 +12,11 @@ import { importSarif } from "@arkwarden/blastmap-engine/import";
 
 import { DOCUMENT_ARTIFACT, findBaseDocument, workflowFileOf } from "./base-artifact.ts";
 import { compareWithBaseline, isBaseline, redactDocument } from "./baseline.ts";
+import { type CloudResult, uploadDocument } from "./cloud.ts";
 import { stickyMarker, upsertStickyComment } from "./comment.ts";
-import { isDefaultBranchPush, pullRequestOf, readPayload, visibilityOf } from "./event.ts";
+import { isDefaultBranchPush, isForkPullRequest, pullRequestOf, readPayload, visibilityOf } from "./event.ts";
 import { type GitHub, GitHubApiError, REPOSITORY } from "./github.ts";
-import { readInputs, resolveInside } from "./inputs.ts";
+import { type Inputs, readInputs, resolveInside } from "./inputs.ts";
 import { fetchBasePolicy, judgeWithBasePolicy } from "./policy.ts";
 import { resolvePrivacy } from "./privacy.ts";
 import { type BaseState, countFindings, evaluateFailOn, failOnLine, renderComment, renderSummary } from "./report.ts";
@@ -209,7 +210,8 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
   const headFile = join(outDir, HEAD_FILE);
-  writeFileSync(headFile, `${JSON.stringify(head, null, 2)}\n`);
+  const headText = `${JSON.stringify(head, null, 2)}\n`;
+  writeFileSync(headFile, headText);
   const documentFile = doc === head ? headFile : join(outDir, DIFF_FILE);
   if (doc !== head) writeFileSync(documentFile, `${JSON.stringify(doc, null, 2)}\n`);
   // What a push to the default branch saves as the base: the full head document, or on a public repository
@@ -223,8 +225,9 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   writeFileSync(mapFile, renderHtml(doc));
 
   // The base document is saved only from a push to the default branch: the one place a
-  // document is the merged state of the code. (A Cloud upload, when it comes, is gated the
-  // same way.)
+  // document is the merged state of the code. A Cloud upload is not gated that way: Cloud files
+  // each document under the commit and the ref its token proves, so a pull request's never
+  // replaces the default branch's.
   const saveDocument = inputs.base.from === "artifact" && isDefaultBranchPush(eventName, payload);
 
   workflow.setOutput("findings", String(counts.findings));
@@ -259,6 +262,9 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
     await postComment(workflow, github, pr.number, renderComment(doc, counts, base, privacy.comment, privacy.details, marker, inputs.gate, gateStatus), marker);
   }
 
+  // After the comment and before fail-on, so a change that trips the gate is still on the map in Cloud.
+  const cloud = await sendToCloud(host, workflow, inputs.cloudUpload, inputs.cloudUrl, isForkPullRequest(eventName, payload), headText);
+
   if (verdict.missingBase) {
     if (verdict.failed && !verdict.evaluated) {
       workflow.error(
@@ -280,7 +286,61 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
     );
     return 1;
   }
-  return 0;
+  return cloud.failed ? 1 : 0;
+}
+
+/**
+ * Send the head document to ArkWarden Cloud when `cloud-upload` asks for it, and say what came of it.
+ * `auto` never fails the step: a job without an identity token, or an answer that is a refusal, is a
+ * notice or a warning. `true` fails it on anything but a kept document, with Cloud's own error text.
+ * A pull request from a fork is skipped either way: it gets no identity token, so it can never succeed.
+ */
+async function sendToCloud(
+  host: Host,
+  workflow: Workflow,
+  mode: Inputs["cloudUpload"],
+  url: string,
+  fork: boolean,
+  document: string,
+): Promise<{ failed: boolean }> {
+  const settle = (status: string, documentId = "") => {
+    workflow.setOutput("cloud-status", status);
+    workflow.setOutput("cloud-document-id", documentId);
+  };
+  if (mode === "false") {
+    settle("skipped");
+    return { failed: false };
+  }
+  if (fork) {
+    workflow.notice("the upload to ArkWarden Cloud was skipped: a pull request from a fork has no OIDC token");
+    settle("skipped");
+    return { failed: false };
+  }
+  const result: CloudResult = await uploadDocument({ env: host.env, fetch: host.fetch }, workflow, { mode, url, document });
+  switch (result.outcome) {
+    case "created":
+    case "replayed":
+    case "replaced":
+      workflow.log(`ArkWarden Cloud kept the blast document (${result.outcome}, HTTP ${result.status}${result.documentId ? `, document ${result.documentId}` : ""})`);
+      settle(result.outcome, result.documentId);
+      return { failed: false };
+    case "skipped":
+      workflow.notice(`the upload to ArkWarden Cloud was skipped: ${result.reason}`);
+      settle("skipped");
+      return { failed: false };
+    case "refused":
+    case "failed": {
+      const text =
+        result.outcome === "refused" ? `ArkWarden Cloud refused the blast document (HTTP ${result.status}): ${result.message}` : `the upload to ArkWarden Cloud failed: ${result.message}`;
+      settle(result.outcome);
+      if (mode === "true") {
+        workflow.error(text);
+        return { failed: true };
+      }
+      workflow.warning(`${text}. cloud-upload is auto, so the step does not fail.`);
+      return { failed: false };
+    }
+  }
 }
 
 async function postComment(workflow: Workflow, github: GitHub | null, issueNumber: number, body: string, marker: string): Promise<void> {
