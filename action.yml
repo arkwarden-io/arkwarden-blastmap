@@ -177,7 +177,7 @@ runs:
         INPUT_CLOUD_URL: ${{ inputs.cloud-url }}
         INPUT_GATE: ${{ inputs.gate }}
         INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
-      run: node "$GITHUB_ACTION_PATH/dist/index.mjs"
+      run: node "$GITHUB_ACTION_PATH/action/dist/index.mjs"
 
     # Artifacts go through the official action rather than a hand-made client of the runner's
     # artifact service. They run after a fail-on failure too, so the map of a failing change

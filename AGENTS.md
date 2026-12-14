@@ -78,9 +78,9 @@ attributes, never `innerHTML`, and the map loads nothing from the network.
   zod inside, zod's licence appended). `tests/cli-bundle.test.ts` checks it imports only `node:`
   modules and runs with no `node_modules`.
 
-## The Action: `action/`
+## The Action: `action.yml` and `action/`
 
-A composite GitHub Action: one node step runs the committed bundle `action/dist/index.mjs`
+A composite GitHub Action (`action.yml` at the repository root, so it can be listed on the Marketplace): one node step runs the committed bundle `action/dist/index.mjs`
 (`npm run build:action`; the engine and zod inside), then `actions/upload-artifact` saves the
 base document and the map. CI's `action-dist` job fails when the bundle differs from what the
 source builds to, so rebuild and commit it with any change under `action/src` or the engine;

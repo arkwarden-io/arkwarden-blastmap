@@ -44,7 +44,7 @@ node arkwarden-blastmap.mjs --version
 
 ## GitHub Action
 
-`action/` is a GitHub Action over the same engine. An earlier step scans and
+The repository root is a GitHub Action (`action.yml`) over the same engine. An earlier step scans and
 writes SARIF; the Action imports it onto your architecture file, compares a pull
 request with its base branch, writes the job summary and keeps one comment on
 the pull request up to date. The recipe below scans with
@@ -89,7 +89,7 @@ jobs:
         with:
           sarif_file: ${{ steps.scan.outputs.findings-sarif-path }}
 
-      - uses: arkwarden-io/arkwarden-blastmap/action@c0caf2dfca0349c86b4e3d656f0c171b857350ea95543c411ee98cf53cc58ebb # v0.2.2
+      - uses: arkwarden-io/arkwarden-blastmap@c0caf2dfca0349c86b4e3d656f0c171b857350ea95543c411ee98cf53cc58ebb # v0.2.2
         with:
           architecture: blastmap.arch.json
           sarif: ${{ steps.scan.outputs.findings-sarif-path }}
@@ -206,7 +206,7 @@ writes SARIF, so the pull request looks as if it fixed them.
       - name: Checkov
         run: pipx run checkov -d infra --soft-fail -o sarif --output-file-path sarif/
 
-      - uses: arkwarden-io/arkwarden-blastmap/action@c0caf2dfca0349c86b4e3d656f0c171b857350ea95543c411ee98cf53cc58ebb # v0.2.2
+      - uses: arkwarden-io/arkwarden-blastmap@c0caf2dfca0349c86b4e3d656f0c171b857350ea95543c411ee98cf53cc58ebb # v0.2.2
         with:
           architecture: blastmap.arch.json
           sarif: sarif/*.sarif
@@ -279,7 +279,7 @@ GCP and Kubernetes, and lives in `packages/engine/src/rules.ts`.
 | `packages/engine` | `@arkwarden/blastmap-engine`: SARIF reading, binding, spreading, merging, diffing and the HTML renderer. Pure TypeScript: no Node built-ins, no DOM, and zod its only dependency. |
 | `packages/viewer` | The browser code and styles of the map, bundled into the engine by `npm run viewer:gen`. |
 | `packages/cli` | `@arkwarden/blastmap`: the `arkwarden-blastmap` command, bundled to one file by esbuild. |
-| `action/` | The GitHub Action (`action.yml`), its source and the committed bundle `dist/index.mjs`. |
+| `action.yml`, `action/` | The GitHub Action: `action.yml` at the root (the Marketplace needs it there), and in `action/` its source and the committed bundle `dist/index.mjs`. |
 | `schemas/` | JSON Schemas for the blast document and the architecture file, generated from the engine's zod schemas (Apache-2.0). |
 | `examples/` | A small, deliberately vulnerable app, real scanner output for it, and the maps built from it. |
 
