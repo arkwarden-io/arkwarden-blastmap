@@ -19,10 +19,19 @@ export type ImportOptions = {
   readSource?: SourceReader;
   /** Told what the architecture file held that is not used, such as an Archify diagram's routing, and what a SARIF log held that was too long to keep. */
   onWarning?: (warning: string) => void;
+  /**
+   * An architecture file whose components' `match` rules decide which component a finding belongs to
+   * for an `accept` entry scoped to a component, in place of the file being imported. A host judging
+   * a pull request passes the base branch's file here, so a pull request that widens a component's
+   * `match` cannot bring new findings under an acceptance the base gave that component.
+   */
+  acceptLayout?: unknown;
+  /** Told how many findings the imported file's `accept` entries would accept but `acceptLayout` does not, when it is given. */
+  onAcceptWithheld?: (count: number) => void;
 };
 
-/** A draft plus its scanner's SARIF partialFingerprints, which only the fingerprint reads. */
-type Draft = DraftFinding & { partialFingerprints?: string };
+/** A draft plus its scanner's SARIF partialFingerprints (which only the fingerprint reads) and the component it binds to in the `acceptLayout`. */
+type Draft = DraftFinding & { partialFingerprints?: string; acceptComponent?: string | null };
 
 /**
  * `architectureFile` is an architecture file (docs/FORMAT.md, "Importing SARIF") and `logs`
@@ -35,6 +44,7 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
   const arch = parseArchitectureFile(architectureFile, options.onWarning);
   const components = arch.architecture.components;
   const bind = createBinder(components, options.readSource);
+  const bindAccept = options.acceptLayout === undefined ? undefined : createBinder(parseArchitectureFile(options.acceptLayout).architecture.components, options.readSource);
   const graph = createGraph(arch.architecture);
   const overrides = arch.severity.map((o) => ({ glob: compileGlob(o.rule), tool: o.tool, severity: o.severity }));
 
@@ -48,6 +58,7 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
     const override = overrides.find((o) => o.glob.matches(raw.rule) && (!o.tool || o.tool === raw.tool));
     const severity = override?.severity ?? raw.severity;
     const { component, resource } = bind(raw.location, raw.resource);
+    const acceptComponent = bindAccept ? (bindAccept(raw.location, raw.resource).component ?? null) : undefined;
     const flowComponents: string[] = [];
     for (const loc of raw.flow) {
       const id = bind(loc).component;
@@ -72,10 +83,16 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
       impact,
       ...(raw.accepted ? { accepted: raw.accepted } : {}),
       ...(raw.partialFingerprints ? { partialFingerprints: raw.partialFingerprints } : {}),
+      ...(acceptComponent !== undefined ? { acceptComponent } : {}),
     });
   }
 
-  const findings = applyAccepted(mergeEquivalent(drafts), arch.accept);
+  const merged = mergeEquivalent(drafts);
+  const findings = bindAccept ? applyAccepted(merged, arch.accept, (f) => f.acceptComponent) : applyAccepted(merged, arch.accept);
+  if (bindAccept) {
+    const byOwn = applyAccepted(merged, arch.accept);
+    options.onAcceptWithheld?.(findings.filter((f, i) => f.accepted === undefined && byOwn[i]?.accepted !== undefined).length);
+  }
   // Refused rather than cut: a finding left out could be the one a gate should fail on.
   if (findings.length > MAX_FINDINGS) {
     throw new LimitError(`the SARIF logs hold ${findings.length} findings, and a blast document holds at most ${MAX_FINDINGS}: scan less at once, or with fewer rules`);
@@ -100,6 +117,6 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
       boundaries: arch.architecture.boundaries,
       connections: arch.architecture.connections,
     },
-    findings: fingerprinted.map(({ partialFingerprints: _partial, ...f }, i) => ({ id: `F${String(i + 1).padStart(width, "0")}`, ...f })),
+    findings: fingerprinted.map(({ partialFingerprints: _partial, acceptComponent: _accept, ...f }, i) => ({ id: `F${String(i + 1).padStart(width, "0")}`, ...f })),
   }, "The importer wrote an invalid blast document");
 }

@@ -16,8 +16,14 @@ import type { FailOn, Gate } from "./inputs.ts";
  * Accepted risks are left out of every count and list, as the map hides them by default.
  */
 
-/** How the base was found, or why there was none; `detail` is plain text and gets escaped here. */
-export type BaseState = { compared: boolean; detail: string };
+/**
+ * How the base was found, or why there was none; `detail` is plain text and gets escaped here.
+ * `notes` are further plain-text lines (counts only, never a finding's text) shown beside it,
+ * such as a policy change in the pull request that this run did not apply.
+ */
+export type BaseState = { compared: boolean; detail: string; notes?: readonly string[] };
+
+const noteLines = (base: BaseState): string[] => (base.notes ?? []).flatMap((note) => [md(note, 600), ""]);
 
 type BySeverity = Record<Severity, number>;
 
@@ -143,7 +149,7 @@ const WITHHELD =
 
 /** The job summary. With `details` false it carries counts only. A `gate` adds its verdict under the heading. */
 export function renderSummary(doc: BlastDocument, counts: Counts, base: BaseState, details: boolean, gate?: Gate): string {
-  const out = ["## ArkWarden Blastmap", "", ...(gate ? [GATE_LINE[gate], ""] : []), md(base.detail, 400), ""];
+  const out = ["## ArkWarden Blastmap", "", ...(gate ? [GATE_LINE[gate], ""] : []), md(base.detail, 400), "", ...noteLines(base)];
   out.push(counts.compared ? "| Severity | Findings | New | Fixed |" : "| Severity | Findings |");
   out.push(counts.compared ? "| --- | ---: | ---: | ---: |" : "| --- | ---: |");
   for (const s of SEVERITIES) {
@@ -184,9 +190,10 @@ export function renderComment(
     const pointer = details
       ? "details are in the job summary for people with access."
       : "details are withheld because this repository is public (see the Action's `comment` input).";
-    return `${marker}\n**ArkWarden Blastmap ran:** ${tally}. Finding ${pointer}\n${gate ? `\n${GATE_LINE[gate]}\n` : ""}`;
+    const notes = noteLines(base).join("\n");
+    return `${marker}\n**ArkWarden Blastmap ran:** ${tally}. Finding ${pointer}\n${gate ? `\n${GATE_LINE[gate]}\n` : ""}${notes ? `\n${notes}` : ""}`;
   }
-  const out = [marker, "## ArkWarden Blastmap", "", ...(gate ? [GATE_LINE[gate], ""] : []), md(base.detail, 400), "", `**${tally}.**`, ""];
+  const out = [marker, "## ArkWarden Blastmap", "", ...(gate ? [GATE_LINE[gate], ""] : []), md(base.detail, 400), "", ...noteLines(base), `**${tally}.**`, ""];
   if (counts.compared) {
     const added = listed(doc, "new");
     out.push("### New findings", "", ...(added.length ? findingTable(doc, added, 20) : ["None."]));

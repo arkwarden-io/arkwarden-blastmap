@@ -71,6 +71,8 @@ In scope for this repository:
   - **the base artifact**: a downloaded archive (from another workflow, another repository, or crafted to be
     oversized or malformed) that the Action trusts, unpacks outside memory or lets exhaust it, and a base
     document saved from anything but a push to the default branch;
+  - **the gate**: a pull request that hides its own findings from `fail-on` through the architecture file
+    (`accept`, `severity`);
   - **the pull-request comment**: document text (a title, rule, file or label) that injects markdown, HTML or
     mentions, and updating or deleting a comment the Action did not write;
   - **file access**: reading or writing through a symlink or outside the workspace, and workflow-command
@@ -105,6 +107,15 @@ deliberately vulnerable example app in `examples/checkout-platform`.
   the `blastmap-document` artifact, so pull requests have a base to compare with. On a public repository
   it is kept 7 days, the run logs a notice saying so, and any signed-in GitHub user can download it while
   it lasts. Set `base: none` (or `base: <path>` to a document you keep elsewhere) to stop saving it.
+- A pull request must not decide its own gate. The architecture file's `accept` and `severity` entries
+  change what `fail-on` counts, so on a pull request the Action reads them from the base commit's copy of
+  the file (the contents API, `action/src/policy.ts`) and ignores the pull request's own; only the layout
+  (components, boundaries, connections) comes from the head, except that a component-scoped `accept` binds a
+  finding by the base's `match` rules, so widening a component's `match` cannot bring new findings under an
+  acceptance. A pull request that changes the policy is told
+  so in the job summary and the comment, and with no readable base file none of its entries is applied. This
+  covers the architecture file only: a scanner's own skips (`#checkov:skip`, `.trivyignore`, a Semgrep
+  `nosemgrep`) still come from the pull request's checkout unless the scanner reads them from the base.
 - The engine validates every blast document and architecture file with zod, and refuses one that fails.
   SARIF is read leniently: a field of the wrong type reads as absent, and a value longer than a document
   holds is cut short or left out rather than failing the run. The Action's inputs and its event payload

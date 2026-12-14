@@ -3803,7 +3803,7 @@ var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
     }
     return propValues;
   });
-  const isObject3 = isObject;
+  const isObject4 = isObject;
   const catchall = def.catchall;
   let value;
   const memo2 = globalConfig.memoizer;
@@ -3811,7 +3811,7 @@ var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
   inst._zod.parse = (payload, ctx) => {
     value ?? (value = _normalized.value);
     const input3 = payload.value;
-    if (!isObject3(input3)) {
+    if (!isObject4(input3)) {
       payload.issues.push({
         expected: "object",
         code: "invalid_type",
@@ -3947,7 +3947,7 @@ var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) =>
     return doc.compile();
   };
   let fastpass;
-  const isObject3 = isObject;
+  const isObject4 = isObject;
   const jit = !globalConfig.jitless;
   const allowsEval2 = allowsEval;
   const fastEnabled = jit && allowsEval2.value;
@@ -3956,7 +3956,7 @@ var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) =>
   inst._zod.parse = (payload, ctx) => {
     value ?? (value = _normalized.value);
     const input3 = payload.value;
-    if (!isObject3(input3)) {
+    if (!isObject4(input3)) {
       payload.issues.push({
         expected: "object",
         code: "invalid_type",
@@ -20416,9 +20416,10 @@ function mergeEquivalent(findings) {
   for (const f of findings) {
     const canon = canonicalRule(f.rule ?? "");
     const key = CANONICAL.has(canon) && f.component ? `${f.component}|${canon}|${subjectOf(f)}${f.resource ? "" : `|${f.location?.line ?? ""}`}` : `${f.tool}|${f.rule}|${f.location?.file}|${f.location?.line}`;
-    const group = groups.get(key);
+    const groupKey = "acceptComponent" in f ? `${key}\0${f.acceptComponent ?? ""}` : key;
+    const group = groups.get(groupKey);
     if (group) group.push(f);
-    else groups.set(key, [f]);
+    else groups.set(groupKey, [f]);
   }
   return [...groups.values()].flatMap((group) => {
     group.sort(
@@ -20441,11 +20442,11 @@ function fold(group) {
     impact: [...new Set(group.flatMap((g) => g.impact))]
   };
 }
-function applyAccepted(findings, accept = []) {
+function applyAccepted(findings, accept = [], componentOf = (f) => f.component) {
   const rules = accept.map((a) => ({ ...a, glob: compileGlob(a.rule) }));
   return findings.map((f) => {
     const ids = [f.rule ?? "", ...(f.also ?? []).map((a) => a.rule)];
-    const hit = rules.find((a) => ids.some((id2) => a.glob.matches(id2)) && (!a.component || a.component === f.component));
+    const hit = rules.find((a) => ids.some((id2) => a.glob.matches(id2)) && (!a.component || a.component === componentOf(f)));
     return hit ? { ...f, accepted: hit.reason ?? "accepted" } : f;
   });
 }
@@ -21351,6 +21352,7 @@ function importSarif(architectureFile, logs, options = {}) {
   const arch = parseArchitectureFile(architectureFile, options.onWarning);
   const components = arch.architecture.components;
   const bind = createBinder(components, options.readSource);
+  const bindAccept = options.acceptLayout === void 0 ? void 0 : createBinder(parseArchitectureFile(options.acceptLayout).architecture.components, options.readSource);
   const graph = createGraph(arch.architecture);
   const overrides = arch.severity.map((o) => ({ glob: compileGlob(o.rule), tool: o.tool, severity: o.severity }));
   const seen = /* @__PURE__ */ new Set();
@@ -21362,6 +21364,7 @@ function importSarif(architectureFile, logs, options = {}) {
     const override = overrides.find((o) => o.glob.matches(raw.rule) && (!o.tool || o.tool === raw.tool));
     const severity = override?.severity ?? raw.severity;
     const { component, resource } = bind(raw.location, raw.resource);
+    const acceptComponent = bindAccept ? bindAccept(raw.location, raw.resource).component ?? null : void 0;
     const flowComponents = [];
     for (const loc of raw.flow) {
       const id2 = bind(loc).component;
@@ -21384,10 +21387,16 @@ function importSarif(architectureFile, logs, options = {}) {
       paths,
       impact,
       ...raw.accepted ? { accepted: raw.accepted } : {},
-      ...raw.partialFingerprints ? { partialFingerprints: raw.partialFingerprints } : {}
+      ...raw.partialFingerprints ? { partialFingerprints: raw.partialFingerprints } : {},
+      ...acceptComponent !== void 0 ? { acceptComponent } : {}
     });
   }
-  const findings = applyAccepted(mergeEquivalent(drafts), arch.accept);
+  const merged = mergeEquivalent(drafts);
+  const findings = bindAccept ? applyAccepted(merged, arch.accept, (f) => f.acceptComponent) : applyAccepted(merged, arch.accept);
+  if (bindAccept) {
+    const byOwn = applyAccepted(merged, arch.accept);
+    options.onAcceptWithheld?.(findings.filter((f, i) => f.accepted === void 0 && byOwn[i]?.accepted !== void 0).length);
+  }
   if (findings.length > MAX_FINDINGS) {
     throw new LimitError(`the SARIF logs hold ${findings.length} findings, and a blast document holds at most ${MAX_FINDINGS}: scan less at once, or with fewer rules`);
   }
@@ -21405,7 +21414,7 @@ function importSarif(architectureFile, logs, options = {}) {
       boundaries: arch.architecture.boundaries,
       connections: arch.architecture.connections
     },
-    findings: fingerprinted.map(({ partialFingerprints: _partial, ...f }, i) => ({ id: `F${String(i + 1).padStart(width, "0")}`, ...f }))
+    findings: fingerprinted.map(({ partialFingerprints: _partial, acceptComponent: _accept, ...f }, i) => ({ id: `F${String(i + 1).padStart(width, "0")}`, ...f }))
   }, "The importer wrote an invalid blast document");
 }
 
@@ -21884,6 +21893,80 @@ function resolveInside(root, path2, what) {
   return target;
 }
 
+// src/policy.ts
+var MAX_BYTES = 1024 * 1024;
+var isObject3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var entriesOf = (value) => Array.isArray(value) ? value : [];
+async function fetchBasePolicy(github, path2, ref) {
+  const url2 = `/repos/${github.repository}/contents/${path2.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(ref)}`;
+  let answer;
+  try {
+    answer = await call(github, "GET", url2);
+  } catch (error62) {
+    if (error62 instanceof GitHubApiError && error62.status === 404) return { found: false, missing: true, reason: "the architecture file does not exist at the base" };
+    const status = error62 instanceof GitHubApiError ? ` (the API answered ${error62.status})` : "";
+    return { found: false, missing: false, reason: `the base's architecture file could not be read${status}` };
+  }
+  if (!isObject3(answer) || answer.type !== "file" || answer.encoding !== "base64" || typeof answer.content !== "string") {
+    return { found: false, missing: false, reason: "the base's architecture file is not a file the contents API returns inline (larger than 1 MiB?)" };
+  }
+  const bytes = Buffer.from(answer.content, "base64");
+  if (bytes.length > MAX_BYTES) return { found: false, missing: false, reason: "the base's architecture file is too large" };
+  let parsed;
+  try {
+    parsed = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    return { found: false, missing: false, reason: "the base's architecture file is not JSON" };
+  }
+  if (!isObject3(parsed)) return { found: false, missing: false, reason: "the base's architecture file is not an architecture file" };
+  try {
+    parseArchitectureFile(parsed);
+  } catch (error62) {
+    if (error62 instanceof DocumentError) return { found: false, missing: false, reason: "the base's architecture file is not a valid architecture file" };
+    throw error62;
+  }
+  return { found: true, layout: parsed, accept: entriesOf(parsed.accept), severity: entriesOf(parsed.severity) };
+}
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (isObject3(value)) {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+function differing(head, base) {
+  const left = head.map(canonical);
+  const right = base.map(canonical);
+  return left.filter((e) => !right.includes(e)).length + right.filter((e) => !left.includes(e)).length;
+}
+function judgeWithBasePolicy(head, base) {
+  if (!isObject3(head)) return { arch: head, notes: [] };
+  const headAccept = entriesOf(head.accept);
+  const headSeverity = entriesOf(head.severity);
+  const policy = base.found ? base : { accept: [], severity: [] };
+  const components = isObject3(head.architecture) && Array.isArray(head.architecture.components) ? head.architecture.components : [];
+  const ids = new Set(components.map((c) => isObject3(c) ? c.id : void 0));
+  const accept = policy.accept.filter((a) => !isObject3(a) || typeof a.component !== "string" || ids.has(a.component));
+  const arch = { ...head, accept, severity: policy.severity };
+  const notes = [];
+  if (!base.found) {
+    if (headAccept.length + headSeverity.length > 0) {
+      notes.push(
+        `Policy not applied: ${base.reason}, so the ${headAccept.length} accept and ${headSeverity.length} severity entries in this pull request's architecture file were left out of this run. Accept and severity entries count only once they are on the base branch.`
+      );
+    }
+  } else {
+    const accepts = differing(headAccept, base.accept);
+    const severities = differing(headSeverity, base.severity);
+    if (accepts + severities > 0) {
+      notes.push(
+        `Policy not applied: this pull request adds, changes or removes ${accepts} accept and ${severities} severity entries in the architecture file. This run uses the base branch's policy, so those changes count only once they are merged.`
+      );
+    }
+  }
+  return { arch, notes };
+}
+
 // src/privacy.ts
 var PUBLIC_DOCUMENT_RETENTION_DAYS = 7;
 function resolvePrivacy(visibility, comment, publishMap) {
@@ -21897,6 +21980,7 @@ function resolvePrivacy(visibility, comment, publishMap) {
 }
 
 // src/report.ts
+var noteLines = (base) => (base.notes ?? []).flatMap((note) => [md(note, 600), ""]);
 var zero = () => Object.fromEntries(SEVERITIES.map((s) => [s, 0]));
 var sum = (by) => SEVERITIES.reduce((n, s) => n + by[s], 0);
 function countFindings(doc) {
@@ -21974,7 +22058,7 @@ var GATE_LINE = {
 };
 var WITHHELD = "_Finding details are withheld: this repository is public, and anyone can read a public run's job summary. Set the Action's `comment` input to `full` to publish them._";
 function renderSummary(doc, counts, base, details, gate) {
-  const out = ["## ArkWarden Blastmap", "", ...gate ? [GATE_LINE[gate], ""] : [], md(base.detail, 400), ""];
+  const out = ["## ArkWarden Blastmap", "", ...gate ? [GATE_LINE[gate], ""] : [], md(base.detail, 400), "", ...noteLines(base)];
   out.push(counts.compared ? "| Severity | Findings | New | Fixed |" : "| Severity | Findings |");
   out.push(counts.compared ? "| --- | ---: | ---: | ---: |" : "| --- | ---: |");
   for (const s of SEVERITIES) {
@@ -22000,13 +22084,15 @@ function renderComment(doc, counts, base, mode, details, marker, gate) {
   const tally = counts.compared ? `${counts.new} new, ${counts.fixed} fixed` : `${counts.findings} finding(s), with no base to compare against`;
   if (mode === "summary") {
     const pointer = details ? "details are in the job summary for people with access." : "details are withheld because this repository is public (see the Action's `comment` input).";
+    const notes = noteLines(base).join("\n");
     return `${marker}
 **ArkWarden Blastmap ran:** ${tally}. Finding ${pointer}
 ${gate ? `
 ${GATE_LINE[gate]}
-` : ""}`;
+` : ""}${notes ? `
+${notes}` : ""}`;
   }
-  const out = [marker, "## ArkWarden Blastmap", "", ...gate ? [GATE_LINE[gate], ""] : [], md(base.detail, 400), "", `**${tally}.**`, ""];
+  const out = [marker, "## ArkWarden Blastmap", "", ...gate ? [GATE_LINE[gate], ""] : [], md(base.detail, 400), "", ...noteLines(base), `**${tally}.**`, ""];
   if (counts.compared) {
     const added = listed(doc, "new");
     out.push("### New findings", "", ...added.length ? findingTable(doc, added, 20) : ["None."]);
@@ -22145,7 +22231,24 @@ async function execute(host, workflow) {
   }
   const root = host.env.GITHUB_WORKSPACE || host.cwd;
   const archPath = resolveInside(root, inputs.architecture, "architecture");
-  const arch = parseJson(readRegularFile(root, archPath, inputs.architecture), inputs.architecture);
+  const headArch = parseJson(readRegularFile(root, archPath, inputs.architecture), inputs.architecture);
+  const payload = readPayload(host.env.GITHUB_EVENT_PATH);
+  const pr = pullRequestOf(eventName, payload);
+  const repository = host.env.GITHUB_REPOSITORY ?? "";
+  const github = inputs.githubToken && REPOSITORY.test(repository) ? { fetch: host.fetch, apiUrl: host.env.GITHUB_API_URL || "https://api.github.com", token: inputs.githubToken, repository } : null;
+  let arch = headArch;
+  let acceptLayout;
+  const policyNotes = [];
+  if (pr) {
+    const basePolicy = github ? await fetchBasePolicy(github, toPosix(relative2(root, archPath)), pr.baseSha ?? pr.baseRef) : { found: false, missing: false, reason: "there is no github-token, or GITHUB_REPOSITORY is not set, to read the base's architecture file" };
+    const judged = judgeWithBasePolicy(headArch, basePolicy);
+    arch = judged.arch;
+    if (basePolicy.found) acceptLayout = basePolicy.layout;
+    for (const note of judged.notes) {
+      policyNotes.push(note);
+      workflow.warning(note);
+    }
+  }
   const sarifFiles = findFiles(root, inputs.sarif);
   if (sarifFiles.length === 0) throw new ActionError(`no SARIF file matches ${inputs.sarif.map((p) => JSON.stringify(p)).join(", ")}`);
   const logs = sarifFiles.map((file2) => parseJson(readRegularFile(root, resolveInside(root, file2, "sarif"), file2), file2));
@@ -22154,19 +22257,28 @@ async function execute(host, workflow) {
   const readSource = sourceText === void 0 ? void 0 : safeSourceReader(root, resolveInside(root, sourceText, "source"));
   let head;
   try {
-    head = importSarif(arch, logs, { ...readSource ? { readSource } : {}, onWarning: (warning) => workflow.log(`warning: ${warning}`) });
+    head = importSarif(arch, logs, {
+      ...readSource ? { readSource } : {},
+      onWarning: (warning) => workflow.log(`warning: ${warning}`),
+      // A component-scoped `accept` binds findings by the base's `match` rules, not a pull request's widened ones.
+      ...acceptLayout === void 0 ? {} : {
+        acceptLayout,
+        onAcceptWithheld: (count) => {
+          if (count === 0) return;
+          const note = `Policy not applied: this pull request changes the match rules of a component the base branch accepts findings for, so ${count} finding(s) the base policy would accept there are not accepted in this run.`;
+          policyNotes.push(note);
+          workflow.warning(note);
+        }
+      }
+    });
   } catch (error62) {
     if (error62 instanceof DocumentError) throw new ActionError(`${inputs.architecture}: ${error62.message}`);
     if (error62 instanceof Error && error62.message.startsWith("not a SARIF log")) throw new ActionError(error62.message);
     throw error62;
   }
   workflow.log(`imported ${sarifFiles.length} SARIF file(s): ${head.findings.length} finding(s)`);
-  const payload = readPayload(host.env.GITHUB_EVENT_PATH);
   const visibility = visibilityOf(payload);
   const privacy = resolvePrivacy(visibility, inputs.comment, inputs.publishMap);
-  const pr = pullRequestOf(eventName, payload);
-  const repository = host.env.GITHUB_REPOSITORY ?? "";
-  const github = inputs.githubToken && REPOSITORY.test(repository) ? { fetch: host.fetch, apiUrl: host.env.GITHUB_API_URL || "https://api.github.com", token: inputs.githubToken, repository } : null;
   let base = { compared: false, detail: "Not a pull request: the findings of this commit, with nothing to compare against." };
   let baseDocument;
   let baseLabel = "base";
@@ -22203,6 +22315,7 @@ async function execute(host, workflow) {
       base = { compared: false, detail: "The base document is not a valid blast document, so this is the pull request's findings alone." };
     }
   }
+  if (policyNotes.length > 0) base = { ...base, notes: policyNotes };
   const counts = countFindings(doc);
   workflow.summary(renderSummary(doc, counts, base, privacy.details, inputs.gate));
   const outDir = join(host.env.RUNNER_TEMP || tmpdir(), OUTPUT_DIR);

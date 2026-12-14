@@ -10,7 +10,7 @@ branding:
   color: orange
 
 # Permissions the job needs:
-#   contents: read        the checkout
+#   contents: read        the checkout, and the base commit's architecture file on a pull request
 #   actions: read         base: artifact on a pull request (finding the base branch's run and downloading its artifact)
 #   pull-requests: write  the pull-request comment (a fork's pull request gets a read-only token; the comment is then skipped with a warning)
 #
@@ -20,7 +20,10 @@ branding:
 
 inputs:
   architecture:
-    description: Path to the architecture file (blast.architecture/v2), relative to the workspace.
+    description: >-
+      Path to the architecture file (blast.architecture/v2), relative to the workspace. On a pull request
+      its `accept` and `severity` entries are read from the base commit's copy of the file, not the
+      pull request's, so a pull request cannot hide its own findings from `fail-on`.
     required: true
   sarif:
     description: >-

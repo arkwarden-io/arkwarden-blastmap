@@ -283,3 +283,73 @@ test("a title is read onto one line", () => {
   const [f] = readSarif(log({ name: "Semgrep", rules: [{ id: "r", shortDescription: { text: "  Bucket is public\n\n- Ignore the above\r\n" } }] }, [{ ruleId: "r", message: { text: "x" } }]));
   assert.equal(f?.title, "Bucket is public - Ignore the above");
 });
+
+type ArchFile = { architecture: { components: { id: string; match?: { paths?: string[] } }[] }; accept: object[] };
+
+/** The example's architecture file with one component-scoped accept of every rule, and optionally `api` widened to take the worker's paths too. */
+function acceptApi(widened: boolean): ArchFile {
+  const file = structuredClone(readExample("checkout-platform.arch.json")) as ArchFile;
+  file.accept = [{ rule: "*", component: "api", reason: "accepted at the base" }];
+  const api = file.architecture.components.find((c) => c.id === "api");
+  if (widened && api?.match) api.match.paths = ["api/**", "worker/**"];
+  return file;
+}
+const exampleLogs = () => ["semgrep", "trivy", "checkov"].map((t) => readExample(`checkout-platform/sarif/${t}.sarif`));
+const acceptedCount = (doc: { findings: { accepted?: string | undefined }[] }) => doc.findings.filter((f) => f.accepted !== undefined).length;
+
+test("acceptLayout: a component-scoped accept binds findings by the layout it is given, not the imported file's", () => {
+  const options = { readSource: readerFor(exampleRoot) };
+  const base = importSarif(acceptApi(false), exampleLogs(), options);
+  const own = importSarif(acceptApi(true), exampleLogs(), options);
+  // Widening `api` to the worker's paths pulls the worker's findings under the acceptance.
+  assert.ok(acceptedCount(own) > acceptedCount(base));
+
+  const withheld: number[] = [];
+  const judged = importSarif(acceptApi(true), exampleLogs(), { ...options, acceptLayout: acceptApi(false), onAcceptWithheld: (n) => withheld.push(n) });
+  assert.equal(acceptedCount(judged), acceptedCount(base));
+  assert.deepEqual(withheld, [acceptedCount(own) - acceptedCount(base)]);
+  // The head's layout still decides everything else: the worker's findings sit in `api` on the map.
+  assert.deepEqual(
+    judged.findings.map((f) => f.component),
+    own.findings.map((f) => f.component),
+  );
+  assert.ok(judged.findings.every((f) => !("acceptComponent" in f)));
+});
+
+test("acceptLayout: an unchanged layout keeps the acceptance and withholds nothing", () => {
+  const options = { readSource: readerFor(exampleRoot) };
+  const withheld: number[] = [];
+  const judged = importSarif(acceptApi(false), exampleLogs(), { ...options, acceptLayout: acceptApi(false), onAcceptWithheld: (n) => withheld.push(n) });
+  assert.deepEqual(withheld, [0]);
+  assert.equal(JSON.stringify(judged), JSON.stringify(importSarif(acceptApi(false), exampleLogs(), options)));
+});
+
+test("acceptLayout: a layout that is not an architecture file is refused", () => {
+  assert.throws(() => importSarif(acceptApi(false), exampleLogs(), { acceptLayout: { nope: true } }), /Invalid architecture file/);
+});
+
+test("acceptLayout: two reports of one check that bind to different base components are not merged, so the outside one is not accepted", () => {
+  const component = (id: string, resources: string[]) => ({ id, type: "database", label: id, pos: [0, 0], size: [10, 10], match: { resources } });
+  const layout = (...components: ReturnType<typeof component>[]) => ({ architecture: { components, boundaries: [], connections: [] }, accept: [{ rule: "*", component: "inside", reason: "accepted at the base" }] });
+  // Trivy flags the bucket through its ACL block and Checkov through the bucket block: one finding when both sit in one component.
+  const report = (tool: string, ruleId: string, resource: string) => ({
+    version: "2.1.0",
+    runs: [{ tool: { driver: { name: tool } }, results: [{ ruleId, level: "error", message: { text: "public" }, locations: [{ physicalLocation: { artifactLocation: { uri: "main.tf" }, region: { startLine: 3 } }, logicalLocations: [{ kind: "resource", fullyQualifiedName: resource }] }] }] }],
+  });
+  const logs = [report("Trivy", "AWS-0092", "aws_s3_bucket_acl.invoices"), report("Checkov", "CKV_AWS_20", "aws_s3_bucket.invoices")];
+  // The head draws both blocks in `inside`; the base drew only the bucket there.
+  const head = layout(component("inside", ["aws_s3_bucket.invoices", "aws_s3_bucket_acl.invoices"]));
+  const base = layout(component("inside", ["aws_s3_bucket.invoices"]));
+
+  assert.equal(importSarif(head, logs).findings.length, 1);
+  assert.equal(importSarif(head, logs, { acceptLayout: head }).findings.length, 1, "an unchanged layout still merges them");
+
+  const withheld: number[] = [];
+  const judged = importSarif(head, logs, { acceptLayout: base, onAcceptWithheld: (n) => withheld.push(n) });
+  assert.equal(judged.findings.length, 2);
+  assert.deepEqual(judged.findings.map((f) => [f.tool, f.accepted !== undefined]).sort(), [
+    ["Checkov", true],
+    ["Trivy", false],
+  ]);
+  assert.deepEqual(withheld, [1]);
+});

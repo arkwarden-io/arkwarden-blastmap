@@ -115,9 +115,28 @@ and shows the pull request's findings alone; `fail-on` is then not evaluated.
 `base: <path>` compares with a blast document an earlier step wrote instead,
 and `base: none` turns both the lookup and the saving off.
 
+**Policy comes from the base.** A pull request controls its own checkout, so an
+`accept` or `severity` entry added to its architecture file (`accept: [{"rule": "*"}]`,
+or a `severity` override that lowers everything) could hide its own findings from
+`fail-on`. On a pull request the Action therefore reads the architecture file at
+the pull request's base commit through the contents API (no extra permission
+beyond `contents: read`) and takes `accept` and `severity` from it; the
+components, boundaries and connections still come from the pull request, so a
+pull request that adds a service can draw it. An `accept` entry scoped to a
+component applies to a finding only when the finding also belongs to that
+component under the **base's** `match` rules, so a pull request cannot widen a
+component's `match` to bring a new resource under an acceptance; the summary
+says when it did. When the pull request adds, changes
+or removes policy entries, the job summary and the comment say how many, and the
+run warns; they take effect once merged. When the base has no readable
+architecture file (a new file, or no `github-token`), no `accept` or `severity`
+entry of the pull request is applied. A push to the default branch uses its own
+file. Scanner-side skips (`#checkov:skip`, ignore files) are a separate matter:
+see "Other scanners".
+
 | Input | Default | What it does |
 | --- | --- | --- |
-| `architecture` | (required) | The architecture file, relative to the workspace. |
+| `architecture` | (required) | The architecture file, relative to the workspace. On a pull request its `accept` and `severity` are read from the base commit's copy instead. |
 | `sarif` | (required) | SARIF files, one path or glob (`*`, `?`, `**`) per line, relative to the workspace or absolute inside it (such as Scan's `findings-sarif-path`). Symlinks are never followed. The run fails when the patterns reach more than 200,000 files and folders, rather than search part of the tree. |
 | `source` | the file's `source` | The scanned checkout, to find the Terraform or Kubernetes block a result falls in. |
 | `base` | `artifact` | `artifact`, `none`, or the path of a base blast document. |

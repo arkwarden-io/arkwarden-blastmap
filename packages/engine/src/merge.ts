@@ -39,7 +39,7 @@ export function subjectOf(f: Pick<Finding, "resource" | "location">): string {
   return `${file}#${name}`;
 }
 
-export function mergeEquivalent<T extends DraftFinding>(findings: readonly T[]): T[] {
+export function mergeEquivalent<T extends DraftFinding & { acceptComponent?: string | null }>(findings: readonly T[]): T[] {
   const groups = new Map<string, T[]>();
   for (const f of findings) {
     const canon = canonicalRule(f.rule ?? "");
@@ -51,9 +51,12 @@ export function mergeEquivalent<T extends DraftFinding>(findings: readonly T[]):
       CANONICAL.has(canon) && f.component
         ? `${f.component}|${canon}|${subjectOf(f)}${f.resource ? "" : `|${f.location?.line ?? ""}`}`
         : `${f.tool}|${f.rule}|${f.location?.file}|${f.location?.line}`;
-    const group = groups.get(key);
+    // Reports that bind to different components in the layout a component-scoped accept reads (`acceptComponent`)
+    // are not one finding: one inside an accepted component must not carry another outside it with it.
+    const groupKey = "acceptComponent" in f ? `${key}\u0000${f.acceptComponent ?? ""}` : key;
+    const group = groups.get(groupKey);
     if (group) group.push(f);
-    else groups.set(key, [f]);
+    else groups.set(groupKey, [f]);
   }
   // A group larger than one finding can list under `also` is split, in a fixed order, rather
   // than written over the cap.
@@ -89,12 +92,20 @@ function fold<T extends DraftFinding>(group: T[]): T {
   };
 }
 
-/** Marks findings matched by an `accept` entry. A rule glob matches the finding's own rule or any merged reporter's rule. */
-export function applyAccepted<T extends DraftFinding>(findings: readonly T[], accept: readonly Accept[] = []): T[] {
+/**
+ * Marks findings matched by an `accept` entry. A rule glob matches the finding's own rule or any merged reporter's rule.
+ * An entry scoped to a component matches the component `componentOf` names for the finding, by default the one it is
+ * bound to.
+ */
+export function applyAccepted<T extends DraftFinding>(
+  findings: readonly T[],
+  accept: readonly Accept[] = [],
+  componentOf: (f: T) => string | null | undefined = (f) => f.component,
+): T[] {
   const rules = accept.map((a) => ({ ...a, glob: compileGlob(a.rule) }));
   return findings.map((f) => {
     const ids = [f.rule ?? "", ...(f.also ?? []).map((a) => a.rule)];
-    const hit = rules.find((a) => ids.some((id) => a.glob.matches(id)) && (!a.component || a.component === f.component));
+    const hit = rules.find((a) => ids.some((id) => a.glob.matches(id)) && (!a.component || a.component === componentOf(f)));
     return hit ? { ...f, accepted: hit.reason ?? "accepted" } : f;
   });
 }

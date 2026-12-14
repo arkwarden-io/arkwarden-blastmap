@@ -15,6 +15,7 @@ import { stickyMarker, upsertStickyComment } from "./comment.ts";
 import { isDefaultBranchPush, pullRequestOf, readPayload, visibilityOf } from "./event.ts";
 import { type GitHub, GitHubApiError, REPOSITORY } from "./github.ts";
 import { readInputs, resolveInside } from "./inputs.ts";
+import { fetchBasePolicy, judgeWithBasePolicy } from "./policy.ts";
 import { resolvePrivacy } from "./privacy.ts";
 import { type BaseState, countFindings, evaluateFailOn, renderComment, renderSummary } from "./report.ts";
 import { findFiles, readRegularFile, safeSourceReader } from "./safe-fs.ts";
@@ -63,7 +64,33 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
 
   const root = host.env.GITHUB_WORKSPACE || host.cwd;
   const archPath = resolveInside(root, inputs.architecture, "architecture");
-  const arch = parseJson(readRegularFile(root, archPath, inputs.architecture), inputs.architecture);
+  const headArch = parseJson(readRegularFile(root, archPath, inputs.architecture), inputs.architecture);
+
+  const payload = readPayload(host.env.GITHUB_EVENT_PATH);
+  const pr = pullRequestOf(eventName, payload);
+  const repository = host.env.GITHUB_REPOSITORY ?? "";
+  const github: GitHub | null =
+    inputs.githubToken && REPOSITORY.test(repository)
+      ? { fetch: host.fetch, apiUrl: host.env.GITHUB_API_URL || "https://api.github.com", token: inputs.githubToken, repository }
+      : null;
+
+  // A pull request controls the file it is judged with, so its own `accept` and `severity`
+  // (policy.ts) must not decide what `fail-on` counts: the base ref's copy supplies them.
+  let arch = headArch;
+  let acceptLayout: unknown;
+  const policyNotes: string[] = [];
+  if (pr) {
+    const basePolicy = github
+      ? await fetchBasePolicy(github, toPosix(relative(root, archPath)), pr.baseSha ?? pr.baseRef)
+      : { found: false as const, missing: false, reason: "there is no github-token, or GITHUB_REPOSITORY is not set, to read the base's architecture file" };
+    const judged = judgeWithBasePolicy(headArch, basePolicy);
+    arch = judged.arch;
+    if (basePolicy.found) acceptLayout = basePolicy.layout;
+    for (const note of judged.notes) {
+      policyNotes.push(note);
+      workflow.warning(note);
+    }
+  }
 
   const sarifFiles = findFiles(root, inputs.sarif);
   if (sarifFiles.length === 0) throw new ActionError(`no SARIF file matches ${inputs.sarif.map((p) => JSON.stringify(p)).join(", ")}`);
@@ -79,7 +106,22 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   try {
     // Warnings name architecture-file fields and count SARIF values cut short, never a
     // finding's text; they go to the log, which switches workflow commands off around them.
-    head = importSarif(arch, logs, { ...(readSource ? { readSource } : {}), onWarning: (warning) => workflow.log(`warning: ${warning}`) });
+    head = importSarif(arch, logs, {
+      ...(readSource ? { readSource } : {}),
+      onWarning: (warning) => workflow.log(`warning: ${warning}`),
+      // A component-scoped `accept` binds findings by the base's `match` rules, not a pull request's widened ones.
+      ...(acceptLayout === undefined
+        ? {}
+        : {
+            acceptLayout,
+            onAcceptWithheld: (count: number) => {
+              if (count === 0) return;
+              const note = `Policy not applied: this pull request changes the match rules of a component the base branch accepts findings for, so ${count} finding(s) the base policy would accept there are not accepted in this run.`;
+              policyNotes.push(note);
+              workflow.warning(note);
+            },
+          }),
+    });
   } catch (error) {
     if (error instanceof DocumentError) throw new ActionError(`${inputs.architecture}: ${error.message}`);
     if (error instanceof Error && error.message.startsWith("not a SARIF log")) throw new ActionError(error.message);
@@ -87,15 +129,8 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   }
   workflow.log(`imported ${sarifFiles.length} SARIF file(s): ${head.findings.length} finding(s)`);
 
-  const payload = readPayload(host.env.GITHUB_EVENT_PATH);
   const visibility = visibilityOf(payload);
   const privacy = resolvePrivacy(visibility, inputs.comment, inputs.publishMap);
-  const pr = pullRequestOf(eventName, payload);
-  const repository = host.env.GITHUB_REPOSITORY ?? "";
-  const github: GitHub | null =
-    inputs.githubToken && REPOSITORY.test(repository)
-      ? { fetch: host.fetch, apiUrl: host.env.GITHUB_API_URL || "https://api.github.com", token: inputs.githubToken, repository }
-      : null;
 
   // The base to compare against.
   let base: BaseState = { compared: false, detail: "Not a pull request: the findings of this commit, with nothing to compare against." };
@@ -143,6 +178,8 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
       base = { compared: false, detail: "The base document is not a valid blast document, so this is the pull request's findings alone." };
     }
   }
+
+  if (policyNotes.length > 0) base = { ...base, notes: policyNotes };
 
   const counts = countFindings(doc);
   workflow.summary(renderSummary(doc, counts, base, privacy.details, inputs.gate));

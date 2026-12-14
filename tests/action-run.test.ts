@@ -13,6 +13,7 @@ import type { BlastDocument } from "@arkwarden/blastmap-engine/format";
 import { stickyMarker, upsertStickyComment } from "../action/src/comment.ts";
 import type { GitHub } from "../action/src/github.ts";
 import { resolveInside } from "../action/src/inputs.ts";
+import { fetchBasePolicy, judgeWithBasePolicy } from "../action/src/policy.ts";
 import { run } from "../action/src/run.ts";
 import { readRegularFile, safeSourceReader } from "../action/src/safe-fs.ts";
 import { createWorkflow, type Host } from "../action/src/workflow.ts";
@@ -33,6 +34,9 @@ function host(env: Record<string, string | undefined>, fetch: typeof globalThis.
   const h: Host = { env, cwd: scratch, fetch, stdout: (text) => void out.push(text) };
   return { host: h, stdout: () => out.join("") };
 }
+
+/** The contents API's answer for a file. */
+const contents = (text: string) => Response.json({ type: "file", encoding: "base64", content: Buffer.from(text).toString("base64") });
 
 /** A one-file stored zip archive, as upload-artifact writes one. */
 function zipOne(name: string, text: string): Buffer {
@@ -251,6 +255,7 @@ describe("the Action's run (run.ts)", () => {
       }
       if (url.includes("/actions/runs/11/artifacts")) return Response.json({ artifacts: [{ id: 21, name: "blastmap-document" }] });
       if (url.includes("/actions/artifacts/21/zip")) return new Response(new Uint8Array(zipOne("blastmap.blast.json", JSON.stringify(baseDocument))));
+      if (url.includes("/contents/checkout-platform.arch.json?ref=")) return contents(readFileSync(join(workspace, "checkout-platform.arch.json"), "utf8"));
       if (method === "GET" && url.includes("/issues/7/comments")) return Response.json([]);
       if (method === "POST" && url.endsWith("/issues/7/comments")) {
         posted.push((JSON.parse(String(init?.body)) as { body: string }).body);
@@ -324,6 +329,8 @@ async function runExample(options: {
   commentStatus?: number;
   /** Extra files to write into the workspace, by relative path. */
   files?: Record<string, string>;
+  /** The architecture file at the pull request's base: its text, or null when the base has none. Defaults to the example's. */
+  baseArch?: string | null;
 }) {
   const workspace = freshDir();
   const examples = fileURLToPath(new URL("../examples/", import.meta.url));
@@ -337,16 +344,20 @@ async function runExample(options: {
   const summaryFile = join(temp, "summary.md");
   const outputFile = join(temp, "output");
   const baseDocument = readFileSync(join(workspace, "base.blast.json"), "utf8");
+  const baseArch = options.baseArch === undefined ? readFileSync(join(examples, "checkout-platform.arch.json"), "utf8") : options.baseArch;
   const posted: string[] = [];
+  const calls: string[] = [];
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? "GET";
+    calls.push(url);
     if (url.includes("/actions/workflows/ci.yml/runs?")) {
       const runs = [{ id: 11, run_number: 4, event: "push", conclusion: "success", head_branch: "main", head_sha: options.runSha ?? "c".repeat(40), head_repository: { full_name: "acme/shop" } }];
       return Response.json({ workflow_runs: url.includes("head_sha=") && !url.includes(`head_sha=${options.runSha}`) ? [] : runs });
     }
     if (url.includes("/actions/runs/11/artifacts")) return Response.json({ artifacts: [{ id: 21, name: "blastmap-document" }] });
     if (url.includes("/actions/artifacts/21/zip")) return new Response(new Uint8Array(zipOne("blastmap.blast.json", baseDocument)));
+    if (url.includes("/contents/checkout-platform.arch.json?ref=")) return baseArch === null ? new Response('{"message":"Not Found"}', { status: 404 }) : contents(baseArch);
     if (method === "GET" && url.includes("/issues/7/comments")) return Response.json([]);
     if (method === "POST" && url.endsWith("/issues/7/comments")) {
       if (options.commentStatus) return new Response('{"message":"Resource not accessible by integration"}', { status: options.commentStatus });
@@ -380,7 +391,7 @@ async function runExample(options: {
       return "";
     }
   };
-  return { code, log: stdout(), summary: read(summaryFile), output: read(outputFile), posted, workspace };
+  return { code, log: stdout(), summary: read(summaryFile), output: read(outputFile), posted, workspace, calls };
 }
 
 const PR = (visibility: string, sha = "b".repeat(40)) => ({ repository: { visibility, default_branch: "main" }, pull_request: { number: 7, base: { ref: "main", sha } } });
@@ -496,5 +507,176 @@ describe("the Action's run, other paths", () => {
     const big = await runExample({ event: "push", payload: {}, inputs: { INPUT_SARIF: "big.sarif" }, files: { "big.sarif": sarif(many) } });
     assert.equal(big.code, 1);
     assert.match(big.log, /::error::the SARIF logs hold 10001 findings, and a blast document holds at most 10000/);
+  });
+});
+
+describe("the pull request's own policy (policy.ts)", () => {
+  const example = readFileSync(fileURLToPath(new URL("../examples/checkout-platform.arch.json", import.meta.url)), "utf8");
+  const parsed = JSON.parse(example) as { accept: object[]; severity: object[] };
+  /** The example's own policy plus these entries, ahead of it (a severity override listed first wins). */
+  const withPolicy = (extra: { accept?: object[]; severity?: object[] }) =>
+    JSON.stringify({ ...parsed, accept: [...(extra.accept ?? []), ...parsed.accept], severity: [...(extra.severity ?? []), ...parsed.severity] });
+  const sha = "b".repeat(40);
+  const failOn = { INPUT_FAIL_ON: "new-high" };
+
+  it("reads the base's architecture file at the base commit, not the head's", async () => {
+    const r = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha });
+    assert.ok(r.calls.some((u) => u.includes(`/contents/checkout-platform.arch.json?ref=${sha}`)));
+    assert.doesNotMatch(r.summary, /Policy not applied/);
+    assert.equal(r.posted[0]?.includes("Policy not applied"), false);
+  });
+
+  it("a head-side accept of every rule does not hide new findings from fail-on", async () => {
+    const r = await runExample({
+      event: "pull_request",
+      payload: PR("private", sha),
+      runSha: sha,
+      inputs: failOn,
+      files: { "checkout-platform.arch.json": withPolicy({ accept: [{ rule: "*", reason: "x" }] }) },
+    });
+    assert.equal(r.code, 1);
+    assert.match(r.log, /::error::fail-on new-high: this change introduces \d+ finding/);
+    assert.match(r.log, /::warning::Policy not applied: this pull request adds, changes or removes 1 accept and 0 severity entries/);
+    assert.match(r.summary, /Policy not applied.* adds, changes or removes 1 accept/);
+    assert.match(r.posted[0] ?? "", /Policy not applied/);
+    assert.match(r.posted[0] ?? "", /### New findings/);
+  });
+
+  it("a head-side severity downgrade of every rule does not lower a new finding below fail-on", async () => {
+    const r = await runExample({
+      event: "pull_request",
+      payload: PR("private", sha),
+      runSha: sha,
+      inputs: failOn,
+      files: { "checkout-platform.arch.json": withPolicy({ severity: [{ rule: "*", severity: "low" }] }) },
+    });
+    assert.equal(r.code, 1);
+    assert.match(r.summary, /removes 0 accept and 1 severity entries/);
+  });
+
+  it("keeps the base's own accept and severity, whatever the head says", async () => {
+    const baseText = withPolicy({ accept: [{ rule: "*", reason: "accepted at the base" }] });
+    const headText = withPolicy({});
+    const r = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, inputs: failOn, files: { "checkout-platform.arch.json": headText }, baseArch: baseText });
+    assert.equal(r.code, 0);
+    assert.match(r.summary, /Policy not applied/);
+    assert.match(r.summary, /\| \*\*total\*\* \| 0 \| 0 \|/);
+  });
+
+  it("applies no head-side accept or severity when the base has no architecture file, and says so", async () => {
+    const r = await runExample({
+      event: "pull_request",
+      payload: PR("public", sha),
+      runSha: sha,
+      inputs: { ...failOn, INPUT_COMMENT: "summary" },
+      files: { "checkout-platform.arch.json": withPolicy({ accept: [{ rule: "*", reason: "x" }] }) },
+      baseArch: null,
+    });
+    assert.equal(r.code, 1);
+    assert.match(r.log, /::warning::Policy not applied: the architecture file does not exist at the base, so the 4 accept and 9 severity entries/);
+    // The note is counts only, so it is shown on a public repository too, in the comment as in the summary.
+    assert.match(r.posted[0] ?? "", /Policy not applied.* does not exist at the base/);
+    assert.match(r.summary, /Policy not applied/);
+  });
+
+  it("says nothing when the head's policy equals the base's, or the head has none and the base has no file", async () => {
+    const same = withPolicy({ accept: [{ rule: "r", reason: "x" }] });
+    const equal = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, files: { "checkout-platform.arch.json": same }, baseArch: same });
+    assert.doesNotMatch(equal.summary, /Policy not applied/);
+    const bare = JSON.stringify({ ...parsed, accept: [], severity: [] });
+    const none = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, files: { "checkout-platform.arch.json": bare }, baseArch: null });
+    assert.doesNotMatch(none.summary, /Policy not applied/);
+    assert.doesNotMatch(none.log, /Policy not applied/);
+  });
+
+  /** The example's file with the `api` component widened to the worker's paths, and one accept of every rule scoped to `api`. */
+  const apiAccepted = (widened: boolean, extraComponent = false) => {
+    const file = JSON.parse(example) as { architecture: { components: { id: string; match?: { paths?: string[] } }[] }; accept: object[] };
+    file.accept = [{ rule: "*", component: "api", reason: "accepted at the base" }];
+    const api = file.architecture.components.find((c) => c.id === "api");
+    if (widened && api?.match) api.match.paths = ["api/**", "worker/**"];
+    if (extraComponent) file.architecture.components.push({ ...(file.architecture.components.find((c) => c.id === "queue") as object), id: "extra" } as never);
+    return file;
+  };
+
+  it("drops a base accept entry for a component the head no longer draws, rather than failing the run", async () => {
+    const base = apiAccepted(false, true);
+    base.accept.push({ rule: "*", component: "extra", reason: "x" });
+    const r = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, files: { "checkout-platform.arch.json": JSON.stringify(apiAccepted(false)) }, baseArch: JSON.stringify(base) });
+    assert.equal(r.code, 0);
+    assert.match(r.summary, /Policy not applied/);
+    assert.doesNotMatch(r.summary, /match rules/);
+  });
+
+  it("a head that widens a component's match gets no suppression from the base's accept of that component", async () => {
+    const r = await runExample({
+      event: "pull_request",
+      payload: PR("private", sha),
+      runSha: sha,
+      inputs: failOn,
+      files: { "checkout-platform.arch.json": JSON.stringify(apiAccepted(true)) },
+      baseArch: JSON.stringify(apiAccepted(false)),
+    });
+    // The worker's new findings sit in `api` on the head's map, but not under the base's rules: they stay open.
+    assert.equal(r.code, 1);
+    assert.match(r.log, /::warning::Policy not applied: this pull request changes the match rules of a component the base branch accepts findings for, so \d+ finding\(s\)/);
+    assert.match(r.summary, /Policy not applied.* changes the match rules of a component the base branch accepts findings for/);
+    assert.match(r.posted[0] ?? "", /match rules/);
+  });
+
+  it("an unchanged component keeps the base's accept and says nothing", async () => {
+    const same = JSON.stringify(apiAccepted(false));
+    const r = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, files: { "checkout-platform.arch.json": same }, baseArch: same });
+    assert.equal(r.code, 0);
+    assert.doesNotMatch(r.summary, /Policy not applied/);
+    assert.match(r.summary, /\d+ accepted risk\(s\) are not counted/);
+  });
+
+  it("does not read the base on a push, where the head is the merged state", async () => {
+    const r = await runExample({ event: "push", payload: { ref: "refs/heads/main", repository: { visibility: "private", default_branch: "main" } } });
+    assert.equal(r.code, 0);
+    assert.equal(r.calls.some((u) => u.includes("/contents/")), false);
+  });
+});
+
+describe("reading the base's policy (policy.ts)", () => {
+  const api = (answer: () => Response): GitHub => ({ apiUrl: "https://api.github.test", token: "t", repository: "acme/shop", fetch: (async () => answer()) as typeof fetch });
+  const file = (text: string, encoding = "base64") => Response.json({ type: "file", encoding, content: Buffer.from(text).toString("base64") });
+
+  it("reads accept and severity, and an absent list as empty", async () => {
+    const layout = { architecture: { components: [{ id: "a", type: "backend", label: "A", pos: [0, 0], size: [10, 10] }], boundaries: [], connections: [] }, accept: [{ rule: "r" }] };
+    assert.deepEqual(await fetchBasePolicy(api(() => file(JSON.stringify(layout))), "a/b c.json", "main"), { found: true, layout, accept: [{ rule: "r" }], severity: [] });
+  });
+
+  it("encodes the path and the ref in the request", async () => {
+    const seen: string[] = [];
+    const github: GitHub = {
+      ...api(() => file("{}")),
+      fetch: (async (input: string | URL | Request) => {
+        seen.push(String(input));
+        return file("{}");
+      }) as typeof fetch,
+    };
+    await fetchBasePolicy(github, "dir/arch file.json", "feat/x");
+    assert.deepEqual(seen, ["https://api.github.test/repos/acme/shop/contents/dir/arch%20file.json?ref=feat%2Fx"]);
+  });
+
+  it("says why it could not read the file: missing, an API error, not inline, not JSON, not an object", async () => {
+    const reason = async (answer: () => Response) => {
+      const read = await fetchBasePolicy(api(answer), "a.json", "main");
+      return read.found ? "found" : `${read.missing ? "missing" : "unreadable"}: ${read.reason}`;
+    };
+    assert.match(await reason(() => new Response("{}", { status: 404 })), /^missing: /);
+    assert.match(await reason(() => new Response("{}", { status: 403 })), /^unreadable: .*API answered 403/);
+    assert.match(await reason(() => Response.json({ type: "file", encoding: "none", content: "" })), /^unreadable: .*not a file the contents API returns inline/);
+    assert.match(await reason(() => Response.json([{ type: "file" }])), /^unreadable: .*inline/);
+    assert.match(await reason(() => file("{not json")), /^unreadable: .*not JSON/);
+    assert.match(await reason(() => file("[1]")), /^unreadable: .*not an architecture file/);
+    assert.match(await reason(() => file('{"accept":[]}')), /^unreadable: .*not a valid architecture file/);
+    assert.match(await reason(() => file(`{"x":"${"a".repeat(1024 * 1024)}"}`)), /^unreadable: .*too large/);
+  });
+
+  it("leaves a head that is not an object for the importer to refuse", () => {
+    assert.deepEqual(judgeWithBasePolicy([1], { found: true, layout: {}, accept: [], severity: [] }), { arch: [1], notes: [] });
   });
 });
