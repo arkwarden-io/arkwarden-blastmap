@@ -63,7 +63,7 @@ In scope for this repository:
   accepts and the engine then mishandles.
 - **The CLI** (`packages/cli`): reading a file outside the source root when it looks up the Terraform or
   Kubernetes block a result points at, and path handling when it writes output.
-- **The GitHub Action** (`action/`):
+- **The GitHub Action** (`action.yml` and `action/`):
   - **the token**: the `github-token` input reaching a log, an output, an artifact or any host other than the
     GitHub API, or a call that needs more than the permissions `action.yml` lists;
   - **GitHub API calls**: requests built from event or input text that reach an endpoint or repository other

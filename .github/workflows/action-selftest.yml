@@ -3,7 +3,7 @@
 
 name: Action self-test
 
-# Runs the Action from this checkout (`uses: ./action`) over the example: its architecture
+# Runs the Action from this checkout (`uses: ./`) over the example: its architecture
 # file and the committed Semgrep, Trivy and Checkov SARIF. The first step takes every
 # default, so on this public repository it proves the privacy defaults (counts only, no
 # map), that the base-artifact lookup finds nothing for a workflow with no push runs and
@@ -20,6 +20,7 @@ on:
   pull_request:
     paths:
       - action/**
+      - action.yml
       - packages/**
       - examples/**
       - .github/workflows/action-selftest.yml
@@ -47,7 +48,7 @@ jobs:
 
       - name: Defaults
         id: defaults
-        uses: ./action
+        uses: ./
         with:
           architecture: examples/checkout-platform.arch.json
           sarif: examples/checkout-platform/sarif/*.sarif
@@ -72,7 +73,7 @@ jobs:
 
       - name: Compare with the base document and publish the map
         id: compare
-        uses: ./action
+        uses: ./
         with:
           architecture: examples/checkout-platform.arch.json
           sarif: |
@@ -106,7 +107,7 @@ jobs:
       - name: A new high finding trips fail-on new-high
         id: gate
         continue-on-error: true
-        uses: ./action
+        uses: ./
         with:
           architecture: examples/checkout-platform.arch.json
           sarif: examples/checkout-platform/sarif/*.sarif
