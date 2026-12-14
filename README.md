@@ -89,7 +89,7 @@ jobs:
         with:
           sarif_file: ${{ steps.scan.outputs.findings-sarif-path }}
 
-      - uses: arkwarden-io/arkwarden-blastmap@c0caf2dfca0349c86b4e3d656f0c171b857350ea95543c411ee98cf53cc58ebb # v0.2.2
+      - uses: arkwarden-io/arkwarden-blastmap@5ce98423c86b3a439aadaa56b6029cc8bce3758ce51f5fc9cce630ad7c658e8b # v0.2.3
         with:
           architecture: blastmap.arch.json
           sarif: ${{ steps.scan.outputs.findings-sarif-path }}
@@ -206,7 +206,7 @@ writes SARIF, so the pull request looks as if it fixed them.
       - name: Checkov
         run: pipx run checkov -d infra --soft-fail -o sarif --output-file-path sarif/
 
-      - uses: arkwarden-io/arkwarden-blastmap@c0caf2dfca0349c86b4e3d656f0c171b857350ea95543c411ee98cf53cc58ebb # v0.2.2
+      - uses: arkwarden-io/arkwarden-blastmap@5ce98423c86b3a439aadaa56b6029cc8bce3758ce51f5fc9cce630ad7c658e8b # v0.2.3
         with:
           architecture: blastmap.arch.json
           sarif: sarif/*.sarif
