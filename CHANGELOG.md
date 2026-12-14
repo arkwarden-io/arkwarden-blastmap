@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.2.3](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.2.2...v0.2.3) (2026-12-14)
+
+
+### Features
+
+* **action:** move the Action to the repository root so it can be listed on the Marketplace ([#2](https://github.com/arkwarden-io/arkwarden-blastmap/issues/2)) ([09427ae](https://github.com/arkwarden-io/arkwarden-blastmap/commit/09427aed5cdf58323e194160ae8b4108a4eb55f230a18ed8c21b5d2a794edf34))
+* **action:** upload the blast document to ArkWarden Cloud ([#40](https://github.com/arkwarden-io/arkwarden-blastmap/issues/40)) ([abd724b](https://github.com/arkwarden-io/arkwarden-blastmap/commit/abd724b96d5f41a256bb9ae6ab9807b5873e86b11a7a261f5ea1bd862ecde040))
+
+
+### Bug Fixes
+
+* **action:** fail fail-on explicitly when there is no base ([#33](https://github.com/arkwarden-io/arkwarden-blastmap/issues/33)) ([f7d4a37](https://github.com/arkwarden-io/arkwarden-blastmap/commit/f7d4a37a75338df51b035e51c1daba7da082933e81bd4f93439d7c32a2ebc172))
+* **action:** judge pull requests with the base branch's accept and severity ([#31](https://github.com/arkwarden-io/arkwarden-blastmap/issues/31)) ([f7dd828](https://github.com/arkwarden-io/arkwarden-blastmap/commit/f7dd82870783978f086897e10d439e9418ca9c78fff3e81119a48bf2cd15ffeb))
+* **action:** save a redacted base document on public repositories ([#34](https://github.com/arkwarden-io/arkwarden-blastmap/issues/34)) ([26a9a0e](https://github.com/arkwarden-io/arkwarden-blastmap/commit/26a9a0eeeea2cfaa25f631ad6cbb41e53aeea0b14e938955420132858fd8fc97))
+* **ci:** exempt the owner from the CLA by account id, not login ([#37](https://github.com/arkwarden-io/arkwarden-blastmap/issues/37)) ([691c390](https://github.com/arkwarden-io/arkwarden-blastmap/commit/691c39068e817d4023ac68ed7cec34de3785215f2c0b2c278bc9610cfba4c7f5))
+* **engine:** bound the work a pull request can ask of the importer ([#38](https://github.com/arkwarden-io/arkwarden-blastmap/issues/38)) ([ca33737](https://github.com/arkwarden-io/arkwarden-blastmap/commit/ca3373776cd2c4a5d52c63e83c38752426bd5b7f9e52a04c369a8338eb492dc0))
+* **engine:** leave out SARIF results that are not open findings ([#39](https://github.com/arkwarden-io/arkwarden-blastmap/issues/39)) ([dff7923](https://github.com/arkwarden-io/arkwarden-blastmap/commit/dff7923ccf5f78f7db88a865041b71f06aea4208cd922a9db3fbfd381be1d7af))
+* **engine:** stop drawing a plain HTTP listener as internet exposure ([#35](https://github.com/arkwarden-io/arkwarden-blastmap/issues/35)) ([d3601e9](https://github.com/arkwarden-io/arkwarden-blastmap/commit/d3601e9bb0dfc841464d8e42d306bf46ae53673f49209306c421ad1dd87c10ee))
+* **engine:** tell apart findings that share a rule, file and line ([#32](https://github.com/arkwarden-io/arkwarden-blastmap/issues/32)) ([e2cd255](https://github.com/arkwarden-io/arkwarden-blastmap/commit/e2cd255e628b356e0a9690a949ce43099dfad4264ba92040ddcb963ca1fd1957))
+
+
+### Documentation
+
+* **readme:** pin the recipes to Blastmap v0.2.2 and say Scan is not released ([#36](https://github.com/arkwarden-io/arkwarden-blastmap/issues/36)) ([51d0c8d](https://github.com/arkwarden-io/arkwarden-blastmap/commit/51d0c8d0c39c55ea0a8bbd09b7d75ff2e405bf389a4d5942d9d31c24a4734efc))
+
 ## [0.2.2](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.2.1...v0.2.2) (2026-12-13)
 
 
