@@ -49,8 +49,9 @@ writes SARIF; the Action imports it onto your architecture file, compares a pull
 request with its base branch, writes the job summary and keeps one comment on
 the pull request up to date. The recipe below scans with
 [ArkWarden Scan](https://github.com/arkwarden-io/arkwarden-scan) and shows its
-findings gate in the comment; [Other scanners](#other-scanners) feeds any SARIF
-in instead.
+findings gate in the comment. **Scan is not released yet**, so there is no
+version to pin and that step cannot run today; [Other scanners](#other-scanners)
+feeds any SARIF in instead.
 
 ```yaml
 name: Blastmap
@@ -76,9 +77,10 @@ jobs:
           persist-credentials: false
 
       # Runs the scanners and writes their findings as one SARIF file;
-      # findings-gate is its verdict on them.
+      # findings-gate is its verdict on them. Scan has no release yet: pin the
+      # commit of its first release here once there is one.
       - id: scan
-        uses: arkwarden-io/arkwarden-scan@<commit of v0.1.0> # v0.1.0
+        uses: arkwarden-io/arkwarden-scan@<commit of a Scan release> # <its version>
 
       # A fork's pull request has a read-only token, which cannot upload.
       - if: ${{ !github.event.pull_request.head.repo.fork }}
@@ -86,7 +88,7 @@ jobs:
         with:
           sarif_file: ${{ steps.scan.outputs.findings-sarif-path }}
 
-      - uses: arkwarden-io/arkwarden-blastmap/action@92c80c0765512c25f91db7373361a079865a2d3c46a567d91638ad7bb06bcb3f # v0.2.0
+      - uses: arkwarden-io/arkwarden-blastmap/action@c0caf2dfca0349c86b4e3d656f0c171b857350ea95543c411ee98cf53cc58ebb # v0.2.2
         with:
           architecture: blastmap.arch.json
           sarif: ${{ steps.scan.outputs.findings-sarif-path }}
@@ -177,7 +179,7 @@ writes SARIF, so the pull request looks as if it fixed them.
       - name: Checkov
         run: pipx run checkov -d infra --soft-fail -o sarif --output-file-path sarif/
 
-      - uses: arkwarden-io/arkwarden-blastmap/action@92c80c0765512c25f91db7373361a079865a2d3c46a567d91638ad7bb06bcb3f # v0.2.0
+      - uses: arkwarden-io/arkwarden-blastmap/action@c0caf2dfca0349c86b4e3d656f0c171b857350ea95543c411ee98cf53cc58ebb # v0.2.2
         with:
           architecture: blastmap.arch.json
           sarif: sarif/*.sarif
