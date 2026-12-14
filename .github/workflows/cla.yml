@@ -4,13 +4,16 @@
 name: CLA
 
 # Enforces the Contributor License Agreement (CLA.md). On every pull request
-# it sets the CLA commit status on the head commit: green when every author
-# of the pull request's commits has signed, red otherwise, with a comment
-# saying who hasn't. A contributor signs once by commenting the exact phrase
-# below on a pull request; the signature is recorded in
-# signatures/version1/cla.json on the cla-signatures branch, so the status
-# stays green on their later pull requests. Comment `recheck` (or the older
-# `recreate-cla`) to set the status again.
+# it sets the CLA commit status on the head commit: green when the pull
+# request's opener and every author of its commits have signed, red
+# otherwise, with a comment saying who hasn't. The opener counts as well as
+# the commit authors because a commit's author is whatever email its maker
+# chose, and so can name a contributor who signed or an exempt bot, whereas
+# the opener is the account GitHub authenticated. A contributor signs once
+# by commenting the exact phrase below on a pull request; the signature is
+# recorded in signatures/version1/cla.json on the cla-signatures branch, so
+# the status stays green on their later pull requests. Comment `recheck`
+# (or the older `recreate-cla`) to set the status again.
 #
 # One-time setup: the cla-signatures branch must exist (the workflow writes to
 # it but doesn't create it) and must not be protected. Create it empty, and
@@ -23,9 +26,10 @@ name: CLA
 # pull_request_target runs with the base repository's token, which writing
 # the signature store and the status on fork pull requests needs. Nothing is
 # checked out, so the pull request's code never runs with the token, and the
-# script below only compares the comment and the commit authors' logins with
-# fixed strings. It replaces contributor-assistant/github-action, which is
-# archived upstream, and reads and writes the same signature file.
+# script below only compares the comment, the opener's and the commit
+# authors' logins and numeric ids with fixed values. It replaces
+# contributor-assistant/github-action, which is archived upstream, and
+# reads and writes the same signature file.
 
 on:
   issue_comment:
@@ -69,8 +73,13 @@ jobs:
             // Exact bot logins, not a *[bot] pattern, which would exempt any
             // GitHub App that pushes a commit.
             const bots = new Set(['dependabot[bot]', 'github-actions[bot]', 'coderabbitai[bot]']);
-            // The copyright holder's accounts need no CLA: the code is theirs.
-            const holders = new Set(['arkwarden-io', 'IgnatG']);
+            // The copyright holders own the code and need no licence grant.
+            // They are matched by numeric GitHub user id, which a deleted and
+            // re-registered login does not inherit: arkwarden-io is
+            // 364751523 and IgnatG is 6107088. A commit naming a holder is
+            // exempt only when a holder opened the pull request: a commit's
+            // author email proves nothing.
+            const holders = new Set([364751523, 6107088]);
             const marker = '<!-- arkwarden-blastmap-cla -->';
             const { owner, repo } = context.repo;
             const number = context.payload.pull_request
@@ -105,32 +114,24 @@ jobs:
               return '`' + (clean || 'no name') + '`';
             }
 
-            // The pull request's head commit and the authors of its commits:
-            // GitHub users by login, and authors no GitHub user matches by
-            // the name in the commit.
+            // The pull request's head commit, its opener and the authors of
+            // its commits: GitHub users by login, and authors no GitHub user
+            // matches by the name in the commit. The opener must sign unless
+            // an exempt bot: a commit's author is the email its maker chose,
+            // so naming a signed contributor or an exempt bot there says
+            // nothing about who sent the pull request.
             async function authors() {
               const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
               const commits = await github.paginate(github.rest.pulls.listCommits, { owner, repo, pull_number: number, per_page: 100 });
               const users = new Map();
               const unknown = new Set();
-              const exempt = (login) => bots.has(login) || holders.has(login);
-              // The opener is the one identity GitHub verifies, so they sign
-              // unless they are exempt themselves.
-              if (!exempt(pr.user.login)) {
+              const holderOpened = Boolean(pr.user && holders.has(pr.user.id));
+              if (pr.user && !bots.has(pr.user.login) && !holderOpened) {
                 users.set(pr.user.login, pr.user.id);
               }
-              // A commit's author can be set to anyone's address, so a commit
-              // claiming an exempt account is only exempt when that account
-              // opened the pull request or GitHub verified the commit's signature.
               for (const c of commits) {
                 if (c.author && c.author.login) {
-                  // A maintainer who opened the pull request vouches for commits by the
-                  // other maintainer accounts, which are the same owner.
-                  const vouched =
-                    pr.user.login === c.author.login ||
-                    (holders.has(pr.user.login) && holders.has(c.author.login)) ||
-                    (c.commit.verification && c.commit.verification.verified);
-                  if (!(exempt(c.author.login) && vouched)) {
+                  if (!bots.has(c.author.login) && !(holderOpened && holders.has(c.author.id))) {
                     users.set(c.author.login, c.author.id);
                   }
                 } else {
@@ -145,13 +146,13 @@ jobs:
               return { head: pr.head.sha, users, unknown };
             }
 
-            // Signs for the commenter when they author a commit of the pull
-            // request and haven't signed yet. Retries when another run wrote
-            // the store in between.
+            // Signs for the commenter when they opened the pull request or
+            // author a commit of it, and haven't signed yet. Retries when
+            // another run wrote the store in between.
             async function sign(users) {
               const login = context.payload.comment.user.login;
               if (!users.has(login)) {
-                core.info(`${login} signed, but authors no commit of #${number}: not recorded`);
+                core.info(`${login} signed, but neither opened #${number} nor authors a commit of it: not recorded`);
                 return;
               }
               for (let attempt = 0; attempt < 5; attempt++) {
