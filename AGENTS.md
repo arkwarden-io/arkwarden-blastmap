@@ -89,8 +89,9 @@ source builds to, so rebuild and commit it with any change under `action/src` or
 - Import only `@arkwarden/blastmap-engine/<subpath>`, `@arkwarden/blastmap/contain` (the containment
   check and read cap it shares with the CLI) and `node:` modules (`action-no-npm-imports`).
 - **Privacy is the product rule.** On a public repository (or one whose visibility the event does not
-  state) the comment, the job summary and the log carry counts only and the map is not uploaded,
-  unless the workflow opts in (`privacy.ts`). Never log a finding's title, rule, file or component.
+  state) the comment, the job summary and the log carry counts only, the map is not uploaded and the
+  base artifact is a redacted baseline of fingerprints and severities (`baseline.ts`), unless the
+  workflow opts in (`privacy.ts`). Never log a finding's title, rule, file or component.
 - Workspace files go through `safe-fs.ts` (no symlinks, nothing outside the workspace, 64 MiB at
   most); logged text goes through `workflow.log` (a `stop-commands` window); document text reaches
   markdown through `md` in `report.ts`. The comment only ever updates a comment `github-actions[bot]`

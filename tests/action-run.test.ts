@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import type { BlastDocument } from "@arkwarden/blastmap-engine/format";
 
 import { stickyMarker, upsertStickyComment } from "../action/src/comment.ts";
+import { redactDocument } from "../action/src/baseline.ts";
 import type { GitHub } from "../action/src/github.ts";
 import { resolveInside } from "../action/src/inputs.ts";
 import { fetchBasePolicy, judgeWithBasePolicy } from "../action/src/policy.ts";
@@ -331,6 +332,8 @@ async function runExample(options: {
   files?: Record<string, string>;
   /** The architecture file at the pull request's base: its text, or null when the base has none. Defaults to the example's. */
   baseArch?: string | null;
+  /** What the base artifact's JSON file holds, in place of the example's base document. */
+  baseArtifact?: string;
 }) {
   const workspace = freshDir();
   const examples = fileURLToPath(new URL("../examples/", import.meta.url));
@@ -343,7 +346,7 @@ async function runExample(options: {
   writeFileSync(event, JSON.stringify(options.payload));
   const summaryFile = join(temp, "summary.md");
   const outputFile = join(temp, "output");
-  const baseDocument = readFileSync(join(workspace, "base.blast.json"), "utf8");
+  const baseDocument = options.baseArtifact ?? readFileSync(join(workspace, "base.blast.json"), "utf8");
   const baseArch = options.baseArch === undefined ? readFileSync(join(examples, "checkout-platform.arch.json"), "utf8") : options.baseArch;
   const posted: string[] = [];
   const calls: string[] = [];
@@ -392,6 +395,12 @@ async function runExample(options: {
     }
   };
   return { code, log: stdout(), summary: read(summaryFile), output: read(outputFile), posted, workspace, calls };
+}
+
+/** The JSON the step's `head-document-path` output names: what the Action would upload as the base. */
+function savedDocument(output: string): { schema: string; findings: unknown[] } {
+  const path = /head-document-path<<\S+\n(.+)\n/.exec(output)?.[1] ?? "";
+  return JSON.parse(readFileSync(path, "utf8")) as { schema: string; findings: unknown[] };
 }
 
 const PR = (visibility: string, sha = "b".repeat(40)) => ({ repository: { visibility, default_branch: "main" }, pull_request: { number: 7, base: { ref: "main", sha } } });
@@ -538,12 +547,61 @@ describe("the Action's run, other paths", () => {
     assert.equal(r.summary, "");
   });
 
-  it("saves the document on a push to the default branch, with a notice on a public repository", async () => {
+  it("saves the full document on a push to the default branch of a private repository", async () => {
+    const r = await runExample({ event: "push", payload: { ref: "refs/heads/main", repository: { visibility: "private", default_branch: "main" } } });
+    assert.equal(r.code, 0);
+    assert.match(r.output, /save-document<<\S+\ntrue\n/);
+    assert.match(r.output, /document-artifact<<\S+\nfull\n/);
+    assert.match(r.output, /document-retention-days<<\S+\n\n/);
+    assert.equal(savedDocument(r.output).schema, "blast.document/v2");
+  });
+
+  it("saves a redacted baseline, not the document, on a public repository, and says so", async () => {
     const r = await runExample({ event: "push", payload: { ref: "refs/heads/main", repository: { visibility: "public", default_branch: "main" } } });
     assert.equal(r.code, 0);
     assert.match(r.output, /save-document<<\S+\ntrue\n/);
-    assert.match(r.log, /::notice::the blastmap-document artifact is kept 7 days/);
+    assert.match(r.output, /document-artifact<<\S+\nredacted\n/);
+    assert.match(r.log, /::notice::the blastmap-document artifact holds fingerprints and severities only/);
+    const saved = savedDocument(r.output);
+    assert.equal(saved.schema, "blastmap.baseline/v1");
+    assert.equal(saved.findings.length, 55);
+    const text = JSON.stringify(saved).toLowerCase();
+    for (const secret of ["worker/requirements.txt", "aws-0180", "invoice worker", "requests 2.19.1", "orders-db"]) assert.ok(!text.includes(secret), secret);
+  });
+
+  it("keeps the full document on a public repository only when document-artifact is full, for 7 days, with a notice", async () => {
+    const r = await runExample({ event: "push", payload: { ref: "refs/heads/main", repository: { visibility: "public", default_branch: "main" } }, inputs: { INPUT_DOCUMENT_ARTIFACT: "full" } });
+    assert.equal(r.code, 0);
+    assert.match(r.output, /document-artifact<<\S+\nfull\n/);
+    assert.match(r.output, /document-retention-days<<\S+\n7\n/);
+    assert.match(r.log, /::notice::the blastmap-document artifact holds every finding in full and is kept 7 days/);
+    assert.equal(savedDocument(r.output).schema, "blast.document/v2");
     assert.match(r.summary, /Not a pull request/);
+  });
+
+  it("a pull request on a public repository compares with a redacted base exactly as with the full one", async () => {
+    const sha = "b".repeat(40);
+    const baseline = JSON.stringify(redactDocument(readExample("checkout-platform.base.blast.json") as BlastDocument));
+    const full = await runExample({ event: "pull_request", payload: PR("public", sha), runSha: sha });
+    const redacted = await runExample({ event: "pull_request", payload: PR("public", sha), runSha: sha, baseArtifact: baseline });
+    assert.equal(redacted.code, 0);
+    assert.match(redacted.posted[0] ?? "", /6 new, 1 fixed/);
+    assert.equal(redacted.posted[0], full.posted[0]);
+    assert.equal(redacted.summary, full.summary);
+    // fail-on works against it: the example adds a high finding.
+    const gated = await runExample({ event: "pull_request", payload: PR("public", sha), runSha: sha, baseArtifact: baseline, inputs: { INPUT_FAIL_ON: "new-high" } });
+    assert.equal(gated.code, 1);
+    assert.match(gated.log, /fail-on new-high: this change introduces 1 finding/);
+    // and a private repository reads one too, for a workflow that opted in to it.
+    assert.equal((await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, baseArtifact: baseline })).code, 0);
+  });
+
+  it("treats a baseline that is not valid as no base, as it does a bad document", async () => {
+    const sha = "b".repeat(40);
+    const bad = JSON.stringify({ schema: "blastmap.baseline/v1", findings: [{ fingerprint: "x" }] });
+    const r = await runExample({ event: "pull_request", payload: PR("public", sha), runSha: sha, baseArtifact: bad });
+    assert.equal(r.code, 0);
+    assert.match(r.log, /::warning::the base document is not a valid blast document; comparing nothing/);
   });
 
   it("reports missing SARIF, bad JSON and an invalid architecture as step errors", async () => {

@@ -7,15 +7,17 @@
  * On a public repository anyone can read a pull-request comment, open a run's job summary
  * and (signed in) download its artifacts. A finding's title, rule, file and component are
  * a map of where the repository is weak, so on a public repository none of them is
- * published unless the workflow asks for it with `comment: full` or `publish-map: true`.
+ * published unless the workflow asks for it with `comment: full`, `publish-map: true` or
+ * `document-artifact: full`.
  * A visibility the event does not state is treated as public.
  */
 
 export type Visibility = "public" | "private" | "internal";
 export type CommentInput = "auto" | "full" | "summary" | "off";
 export type PublishMapInput = "auto" | "true" | "false";
+export type DocumentArtifactInput = "auto" | "full" | "redacted";
 
-/** The base document artifact lives this long on a public repository, where any signed-in user can download it. */
+/** The full base document artifact lives this long on a public repository, where any signed-in user can download it. */
 export const PUBLIC_DOCUMENT_RETENTION_DAYS = 7;
 
 export type Privacy = {
@@ -25,16 +27,24 @@ export type Privacy = {
   details: boolean;
   /** Whether the HTML map is uploaded as an artifact. */
   publishMap: boolean;
+  /**
+   * What the base document artifact holds: the `full` document, or a `redacted` baseline of fingerprints and
+   * severities (baseline.ts). A public repository gets the redacted one unless the workflow opts in.
+   */
+  document: "full" | "redacted";
   /** Retention of the base document artifact in days; null for the repository's default. */
   documentRetentionDays: number | null;
 };
 
-export function resolvePrivacy(visibility: Visibility, comment: CommentInput, publishMap: PublishMapInput): Privacy {
+export function resolvePrivacy(visibility: Visibility, comment: CommentInput, publishMap: PublishMapInput, documentArtifact: DocumentArtifactInput = "auto"): Privacy {
   const exposed = visibility === "public";
+  const document = documentArtifact === "auto" ? (exposed ? "redacted" : "full") : documentArtifact;
   return {
     comment: comment === "auto" ? (exposed ? "summary" : "full") : comment,
     details: !exposed || comment === "full",
     publishMap: publishMap === "auto" ? !exposed : publishMap === "true",
-    documentRetentionDays: exposed ? PUBLIC_DOCUMENT_RETENTION_DAYS : null,
+    document,
+    // Only the full document is kept short: the redacted one names nothing, so it may live as long as the repository's default.
+    documentRetentionDays: exposed && document === "full" ? PUBLIC_DOCUMENT_RETENTION_DAYS : null,
   };
 }

@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 
 import { isInside } from "@arkwarden/blastmap/contain";
 
-import type { CommentInput, PublishMapInput } from "./privacy.ts";
+import type { CommentInput, DocumentArtifactInput, PublishMapInput } from "./privacy.ts";
 import { ActionError } from "./workflow.ts";
 
 export type FailOn = "none" | "new-critical" | "new-high";
@@ -38,6 +38,7 @@ export type Inputs = {
   base: BaseInput;
   comment: CommentInput;
   publishMap: PublishMapInput;
+  documentArtifact: DocumentArtifactInput;
   githubToken: string | undefined;
   failOn: FailOn;
   onMissingBase: OnMissingBase;
@@ -79,6 +80,7 @@ export function readInputs(env: Readonly<Record<string, string | undefined>>): I
     base,
     comment: oneOf("comment", input(env, "comment") ?? "auto", ["auto", "full", "summary", "off"] as const),
     publishMap: oneOf("publish-map", input(env, "publish-map") ?? "auto", ["auto", "true", "false"] as const),
+    documentArtifact: oneOf("document-artifact", input(env, "document-artifact") ?? "auto", ["auto", "full", "redacted"] as const),
     githubToken: input(env, "github-token"),
     failOn: oneOf("fail-on", input(env, "fail-on") ?? "none", ["none", "new-critical", "new-high"] as const),
     onMissingBase: oneOf("on-missing-base", input(env, "on-missing-base") ?? "fail", ["warn", "fail", "treat-all-as-new"] as const),

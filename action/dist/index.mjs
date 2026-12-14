@@ -21645,10 +21645,108 @@ function hint(error62) {
   return message;
 }
 
-// src/comment.ts
+// src/baseline.ts
 import { createHash } from "node:crypto";
+var BASELINE_SCHEMA = "blastmap.baseline/v1";
+var sha256 = (text2) => createHash("sha256").update(text2).digest("hex");
+var keyOf = (f) => sha256(fingerprintKey(f));
+function redactDocument(doc) {
+  return {
+    schema: BASELINE_SCHEMA,
+    findings: doc.findings.map((f) => ({
+      fingerprint: f.fingerprint,
+      key: keyOf(f),
+      ...f.partialDigest ? { partialDigest: f.partialDigest } : {},
+      severity: f.severity,
+      ...f.accepted !== void 0 ? { accepted: true } : {}
+    }))
+  };
+}
+var isBaseline = (value) => typeof value === "object" && value !== null && value.schema === BASELINE_SCHEMA;
+var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+function entryProblem(raw, seen) {
+  if (!isRecord(raw)) return ": not an object";
+  const { fingerprint, key, partialDigest, severity, accepted } = raw;
+  if (typeof fingerprint !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(fingerprint)) return ".fingerprint: invalid";
+  if (seen.has(fingerprint)) return ".fingerprint: not unique";
+  seen.add(fingerprint);
+  if (typeof key !== "string" || !/^[0-9a-f]{64}$/.test(key)) return ".key: must be 64 lowercase hex digits";
+  if (partialDigest !== void 0 && (typeof partialDigest !== "string" || !/^[0-9a-f]{16}$/.test(partialDigest))) return ".partialDigest: invalid";
+  if (typeof severity !== "string" || !SEVERITIES.includes(severity)) return ".severity: invalid";
+  return {
+    fingerprint,
+    key,
+    ...typeof partialDigest === "string" ? { partialDigest } : {},
+    severity,
+    ...accepted === true ? { accepted: true } : {}
+  };
+}
+function parseBaseline(value) {
+  const problems = [];
+  if (!isRecord(value) || value.schema !== BASELINE_SCHEMA || !Array.isArray(value.findings)) {
+    throw new DocumentError("Invalid base baseline", [`schema: expected ${BASELINE_SCHEMA} with a findings list`]);
+  }
+  if (value.findings.length > MAX_FINDINGS) throw new DocumentError("Invalid base baseline", [`findings: more than ${MAX_FINDINGS}`]);
+  const seen = /* @__PURE__ */ new Set();
+  const findings = [];
+  for (const [i, raw] of value.findings.entries()) {
+    const problem = entryProblem(raw, seen);
+    if (typeof problem === "string") {
+      problems.push(`findings[${i}]${problem}`);
+      continue;
+    }
+    findings.push(problem);
+  }
+  if (problems.length > 0) throw new DocumentError("Invalid base baseline", problems.slice(0, 20));
+  return { schema: BASELINE_SCHEMA, findings };
+}
+function fresh(base, taken) {
+  let value = base;
+  for (let n = 2; taken.has(value); n++) value = `${base.slice(0, 120)}-${n}`;
+  taken.add(value);
+  return value;
+}
+function compareWithBaseline(baselineValue, head, labels) {
+  const baseline = parseBaseline(baselineValue);
+  const pool = new Map(baseline.findings.map((e) => [e.fingerprint, e]));
+  const findings = head.findings.map((f) => {
+    const match = pool.get(f.fingerprint);
+    const same = match !== void 0 && match.key === keyOf(f) && (match.partialDigest === void 0 || f.partialDigest === void 0 || match.partialDigest === f.partialDigest);
+    if (same) pool.delete(f.fingerprint);
+    return { ...f, change: same ? "unchanged" : "new" };
+  });
+  if (findings.length + pool.size > MAX_FINDINGS) {
+    throw new LimitError(`the comparison holds ${findings.length} head and ${pool.size} fixed findings, and a blast document holds at most ${MAX_FINDINGS}`);
+  }
+  const ids = new Set(head.findings.map((f) => f.id));
+  const fingerprints = new Set(head.findings.map((f) => f.fingerprint));
+  let n = 0;
+  for (const entry of pool.values()) {
+    n++;
+    findings.push({
+      id: fresh(`fixed-${n}`, ids),
+      fingerprint: fresh(entry.fingerprint, fingerprints),
+      severity: entry.severity,
+      tool: "withheld",
+      title: "A fixed finding: its details are not kept on a public repository",
+      component: null,
+      paths: [],
+      impact: [],
+      ...entry.accepted ? { accepted: "Accepted risk" } : {},
+      change: "fixed"
+    });
+  }
+  const count = (c) => findings.filter((f) => f.change === c).length;
+  return parseDocument(
+    { ...head, compare: { base: labels.baseLabel, head: labels.headLabel, new: count("new"), fixed: count("fixed"), unchanged: count("unchanged") }, findings },
+    "The comparison is not a valid blast document"
+  );
+}
+
+// src/comment.ts
+import { createHash as createHash2 } from "node:crypto";
 function stickyMarker(architecturePath) {
-  return `<!-- blastmap-action:sticky:${createHash("sha256").update(architecturePath).digest("hex").slice(0, 12)} -->`;
+  return `<!-- blastmap-action:sticky:${createHash2("sha256").update(architecturePath).digest("hex").slice(0, 12)} -->`;
 }
 var MAX_BODY = 65e3;
 var PAGE = 100;
@@ -21880,6 +21978,7 @@ function readInputs(env) {
     base,
     comment: oneOf("comment", input2(env, "comment") ?? "auto", ["auto", "full", "summary", "off"]),
     publishMap: oneOf("publish-map", input2(env, "publish-map") ?? "auto", ["auto", "true", "false"]),
+    documentArtifact: oneOf("document-artifact", input2(env, "document-artifact") ?? "auto", ["auto", "full", "redacted"]),
     githubToken: input2(env, "github-token"),
     failOn: oneOf("fail-on", input2(env, "fail-on") ?? "none", ["none", "new-critical", "new-high"]),
     onMissingBase: oneOf("on-missing-base", input2(env, "on-missing-base") ?? "fail", ["warn", "fail", "treat-all-as-new"]),
@@ -21970,13 +22069,16 @@ function judgeWithBasePolicy(head, base) {
 
 // src/privacy.ts
 var PUBLIC_DOCUMENT_RETENTION_DAYS = 7;
-function resolvePrivacy(visibility, comment, publishMap) {
+function resolvePrivacy(visibility, comment, publishMap, documentArtifact = "auto") {
   const exposed = visibility === "public";
+  const document = documentArtifact === "auto" ? exposed ? "redacted" : "full" : documentArtifact;
   return {
     comment: comment === "auto" ? exposed ? "summary" : "full" : comment,
     details: !exposed || comment === "full",
     publishMap: publishMap === "auto" ? !exposed : publishMap === "true",
-    documentRetentionDays: exposed ? PUBLIC_DOCUMENT_RETENTION_DAYS : null
+    document,
+    // Only the full document is kept short: the redacted one names nothing, so it may live as long as the repository's default.
+    documentRetentionDays: exposed && document === "full" ? PUBLIC_DOCUMENT_RETENTION_DAYS : null
   };
 }
 
@@ -22227,6 +22329,7 @@ var OUTPUT_DIR = "arkwarden-blastmap";
 var HEAD_FILE = "blastmap.blast.json";
 var DIFF_FILE = "blastmap.diff.json";
 var MAP_FILE = "blastmap.html";
+var BASELINE_FILE = "blastmap.baseline.json";
 async function run(host) {
   const workflow = createWorkflow(host);
   try {
@@ -22302,7 +22405,7 @@ async function execute(host, workflow) {
   }
   workflow.log(`imported ${sarifFiles.length} SARIF file(s): ${head.findings.length} finding(s)`);
   const visibility = visibilityOf(payload);
-  const privacy = resolvePrivacy(visibility, inputs.comment, inputs.publishMap);
+  const privacy = resolvePrivacy(visibility, inputs.comment, inputs.publishMap, inputs.documentArtifact);
   let base = { compared: false, detail: "Not a pull request: the findings of this commit, with nothing to compare against." };
   let baseDocument;
   let baseLabel = "base";
@@ -22331,7 +22434,8 @@ async function execute(host, workflow) {
   let doc = head;
   if (baseDocument !== void 0) {
     try {
-      doc = diffDocuments(baseDocument, head, { baseLabel, headLabel: pr ? `#${pr.number}` : "head" });
+      const labels = { baseLabel, headLabel: pr ? `#${pr.number}` : "head" };
+      doc = isBaseline(baseDocument) ? compareWithBaseline(baseDocument, head, labels) : diffDocuments(baseDocument, head, labels);
     } catch (error62) {
       if (!(error62 instanceof DocumentError)) throw error62;
       if (inputs.base.from === "file") throw new ActionError(`${inputs.base.path}: ${error62.message}`);
@@ -22354,6 +22458,12 @@ async function execute(host, workflow) {
   const documentFile = doc === head ? headFile : join(outDir, DIFF_FILE);
   if (doc !== head) writeFileSync(documentFile, `${JSON.stringify(doc, null, 2)}
 `);
+  let savedFile = headFile;
+  if (privacy.document === "redacted") {
+    savedFile = join(outDir, BASELINE_FILE);
+    writeFileSync(savedFile, `${JSON.stringify(redactDocument(head))}
+`);
+  }
   const mapFile = join(outDir, MAP_FILE);
   writeFileSync(mapFile, renderHtml(doc));
   const saveDocument = inputs.base.from === "artifact" && isDefaultBranchPush(eventName, payload);
@@ -22368,14 +22478,17 @@ async function execute(host, workflow) {
   workflow.setOutput("map-path", mapFile);
   workflow.setOutput("publish-map", String(privacy.publishMap));
   workflow.setOutput("save-document", String(saveDocument));
-  workflow.setOutput("head-document-path", headFile);
+  workflow.setOutput("head-document-path", savedFile);
+  workflow.setOutput("document-artifact", privacy.document);
   workflow.setOutput("document-retention-days", privacy.documentRetentionDays === null ? "" : String(privacy.documentRetentionDays));
   workflow.log(
     counts.compared ? `${counts.findings} finding(s): ${counts.new} new, ${counts.fixed} fixed, ${counts.unchanged} unchanged` : `${counts.findings} finding(s), not compared with a base`
   );
-  if (saveDocument && privacy.documentRetentionDays !== null) {
+  if (saveDocument && privacy.document === "redacted") {
+    workflow.notice(`the ${DOCUMENT_ARTIFACT} artifact holds fingerprints and severities only: no finding's title, rule, file or component.`);
+  } else if (saveDocument && privacy.documentRetentionDays !== null) {
     workflow.notice(
-      `the ${DOCUMENT_ARTIFACT} artifact is kept ${privacy.documentRetentionDays} days: on a public repository any signed-in GitHub user can download it. Set base: none to stop saving it.`
+      `the ${DOCUMENT_ARTIFACT} artifact holds every finding in full and is kept ${privacy.documentRetentionDays} days: on a public repository any signed-in GitHub user can download it. Set document-artifact to redacted (the default on a public repository), or base: none to stop saving it.`
     );
   }
   if (pr && privacy.comment !== "off") {

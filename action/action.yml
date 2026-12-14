@@ -16,7 +16,8 @@ branding:
 #
 # On a PUBLIC repository anyone can read a pull-request comment and a run's job summary, and any
 # signed-in GitHub user can download its artifacts. The defaults therefore publish counts only
-# there: see the comment and publish-map inputs, and README.md, "GitHub Action".
+# there, and save a redacted base (fingerprints and severities) rather than the full document:
+# see the comment, publish-map and document-artifact inputs, and README.md, "GitHub Action".
 
 inputs:
   architecture:
@@ -57,6 +58,15 @@ inputs:
     description: >-
       Upload the standalone HTML map as the blastmap-map artifact. `auto` uploads it on a private or
       internal repository only.
+    required: false
+    default: auto
+  document-artifact:
+    description: >-
+      What the blastmap-document artifact (the base for later pull requests, saved from a push to the default
+      branch) holds. `full`: the whole blast document, every finding's title, rule, file and component.
+      `redacted`: a baseline of fingerprints and severities only, enough to tell later pull requests what is
+      new, unchanged and fixed, and nothing a reader can list. `auto` is `full` on a private or internal
+      repository and `redacted` on a public one, where any signed-in GitHub user can download an artifact.
     required: false
     default: auto
   fail-on:
@@ -133,6 +143,7 @@ runs:
         INPUT_BASE: ${{ inputs.base }}
         INPUT_COMMENT: ${{ inputs.comment }}
         INPUT_PUBLISH_MAP: ${{ inputs.publish-map }}
+        INPUT_DOCUMENT_ARTIFACT: ${{ inputs.document-artifact }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_ON_MISSING_BASE: ${{ inputs.on-missing-base }}
         INPUT_GATE: ${{ inputs.gate }}

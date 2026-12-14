@@ -79,8 +79,7 @@ In scope for this repository:
     injection through anything the Action logs;
   - **public-repository privacy**: on a public repository (or one whose visibility the event does not state)
     a finding's title, rule, file or component reaching the comment, the job summary, the log or an uploaded
-    artifact without the workflow opting in, other than the base document described under
-    [Design notes](#design-notes);
+    artifact (the base artifact included) without the workflow opting in;
   - the committed bundle in `action/dist` not matching its source.
 - **The JSON Schemas** (`schemas/`) where a schema accepts a document the engine would treat unsafely.
 
@@ -102,11 +101,14 @@ deliberately vulnerable example app in `examples/checkout-platform`.
   token, the login `/user` returns. A comment by any other bot, app or person is left alone.
 - On a public repository (or one whose visibility the event does not state) the comment, the job summary
   and the log carry counts only, and the HTML map is not uploaded, unless the workflow opts in
-  (`comment: full`, `publish-map: true`). **One exception:** with the default `base: artifact`, a push to
-  the default branch uploads the full blast document (every finding's title, rule, file and component) as
-  the `blastmap-document` artifact, so pull requests have a base to compare with. On a public repository
-  it is kept 7 days, the run logs a notice saying so, and any signed-in GitHub user can download it while
-  it lasts. Set `base: none` (or `base: <path>` to a document you keep elsewhere) to stop saving it.
+  (`comment: full`, `publish-map: true`, `document-artifact: full`). With the default `base: artifact`, a
+  push to the default branch uploads the base that later pull requests compare with as the
+  `blastmap-document` artifact, which any signed-in GitHub user can download on a public repository. There
+  it is a redacted baseline (`action/src/baseline.ts`): each finding's fingerprint, a SHA-256 of the key
+  behind it, its `partialDigest`, severity and accepted flag, and no title, rule, file or component. The
+  hashes are opaque rather than secret (a reader who can guess a rule, a file and a component can confirm
+  the guess); they do not let anyone list the findings. `document-artifact: full` saves the whole document
+  instead (kept 7 days on a public repository, with a notice in the log); `base: none` saves nothing.
 - A pull request must not decide its own gate. The architecture file's `accept` and `severity` entries
   change what `fail-on` counts, so on a pull request the Action reads them from the base commit's copy of
   the file (the contents API, `action/src/policy.ts`) and ignores the pull request's own; only the layout

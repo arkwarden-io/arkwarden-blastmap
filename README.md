@@ -146,6 +146,7 @@ see "Other scanners".
 | `source` | the file's `source` | The scanned checkout, to find the Terraform or Kubernetes block a result falls in. |
 | `base` | `artifact` | `artifact`, `none`, or the path of a base blast document. |
 | `comment` | `auto` | `full`, `summary`, `off`; `auto` is `full` on private and internal repositories, `summary` on public ones. |
+| `document-artifact` | `auto` | What the `blastmap-document` base artifact holds: `full` (every finding in full) or `redacted` (fingerprints and severities only). `auto` is `full` on private and internal repositories and `redacted` on public ones. |
 | `publish-map` | `auto` | `true`, `false`; `auto` uploads the HTML map as the `blastmap-map` artifact on private and internal repositories only. |
 | `fail-on` | `none` | `new-critical` or `new-high` fails the step when the pull request introduces such a finding. With no base to compare with, `on-missing-base` decides. |
 | `on-missing-base` | `fail` | What `fail-on` does on a pull request with no base document (a first run, an expired artifact, no `actions: read`, a renamed workflow, `base: none`): `fail` fails the step with the reason, `treat-all-as-new` counts every open finding as new, `warn` warns and passes. Not used outside a pull request. |
@@ -198,11 +199,17 @@ default the Action publishes counts only there:
   else;
 - the job summary carries the counts table only, unless you set `comment: full`;
 - the HTML map is not uploaded, unless you set `publish-map: true`;
-- the `blastmap-document` artifact, which holds every finding, is still saved
-  from pushes to the default branch so pull requests have a base, but kept for
-  7 days instead of the repository's default. To stop saving it, set
-  `base: none` (pull requests are then not compared), or keep the whole
-  workflow in a private repository.
+- the `blastmap-document` artifact, the base later pull requests compare with,
+  is saved from pushes to the default branch as a **redacted baseline**: for
+  each finding only its fingerprint, a SHA-256 of the key behind it, its
+  severity and whether it is accepted. That is enough to tell a pull request
+  what is new, unchanged and fixed (and how severe), and holds no title, rule,
+  file or component. The hashes are opaque, not secret: someone who can guess a
+  rule, a file and a component can confirm the guess, but cannot read findings
+  out. Set `document-artifact: full` to save the whole document instead (it is
+  then kept 7 days, and any signed-in GitHub user can download it), or
+  `base: none` to save nothing (pull requests are then not compared). A fixed
+  finding appears in a comparison by its severity alone.
 
 A pull request from a fork gets a read-only token, so its comment is skipped
 with a warning and the job summary still has the result. The Action refuses to

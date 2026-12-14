@@ -11,6 +11,7 @@ import { renderHtml } from "@arkwarden/blastmap-engine/html";
 import { importSarif } from "@arkwarden/blastmap-engine/import";
 
 import { DOCUMENT_ARTIFACT, findBaseDocument, workflowFileOf } from "./base-artifact.ts";
+import { compareWithBaseline, isBaseline, redactDocument } from "./baseline.ts";
 import { stickyMarker, upsertStickyComment } from "./comment.ts";
 import { isDefaultBranchPush, pullRequestOf, readPayload, visibilityOf } from "./event.ts";
 import { type GitHub, GitHubApiError, REPOSITORY } from "./github.ts";
@@ -26,6 +27,7 @@ const OUTPUT_DIR = "arkwarden-blastmap";
 const HEAD_FILE = "blastmap.blast.json";
 const DIFF_FILE = "blastmap.diff.json";
 const MAP_FILE = "blastmap.html";
+const BASELINE_FILE = "blastmap.baseline.json";
 
 /**
  * Run the Action and return the process exit status: 0, or 1 when the step failed (`fail-on`
@@ -130,7 +132,7 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   workflow.log(`imported ${sarifFiles.length} SARIF file(s): ${head.findings.length} finding(s)`);
 
   const visibility = visibilityOf(payload);
-  const privacy = resolvePrivacy(visibility, inputs.comment, inputs.publishMap);
+  const privacy = resolvePrivacy(visibility, inputs.comment, inputs.publishMap, inputs.documentArtifact);
 
   // The base to compare against.
   let base: BaseState = { compared: false, detail: "Not a pull request: the findings of this commit, with nothing to compare against." };
@@ -170,7 +172,8 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   let doc = head;
   if (baseDocument !== undefined) {
     try {
-      doc = diffDocuments(baseDocument, head, { baseLabel, headLabel: pr ? `#${pr.number}` : "head" });
+      const labels = { baseLabel, headLabel: pr ? `#${pr.number}` : "head" };
+      doc = isBaseline(baseDocument) ? compareWithBaseline(baseDocument, head, labels) : diffDocuments(baseDocument, head, labels);
     } catch (error) {
       if (!(error instanceof DocumentError)) throw error;
       if (inputs.base.from === "file") throw new ActionError(`${inputs.base.path}: ${error.message}`);
@@ -195,6 +198,13 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   writeFileSync(headFile, `${JSON.stringify(head, null, 2)}\n`);
   const documentFile = doc === head ? headFile : join(outDir, DIFF_FILE);
   if (doc !== head) writeFileSync(documentFile, `${JSON.stringify(doc, null, 2)}\n`);
+  // What a push to the default branch saves as the base: the full head document, or on a public repository
+  // (unless the workflow opts in) a baseline of fingerprints and severities that names no finding.
+  let savedFile = headFile;
+  if (privacy.document === "redacted") {
+    savedFile = join(outDir, BASELINE_FILE);
+    writeFileSync(savedFile, `${JSON.stringify(redactDocument(head))}\n`);
+  }
   const mapFile = join(outDir, MAP_FILE);
   writeFileSync(mapFile, renderHtml(doc));
 
@@ -214,16 +224,19 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   workflow.setOutput("map-path", mapFile);
   workflow.setOutput("publish-map", String(privacy.publishMap));
   workflow.setOutput("save-document", String(saveDocument));
-  workflow.setOutput("head-document-path", headFile);
+  workflow.setOutput("head-document-path", savedFile);
+  workflow.setOutput("document-artifact", privacy.document);
   workflow.setOutput("document-retention-days", privacy.documentRetentionDays === null ? "" : String(privacy.documentRetentionDays));
   workflow.log(
     counts.compared
       ? `${counts.findings} finding(s): ${counts.new} new, ${counts.fixed} fixed, ${counts.unchanged} unchanged`
       : `${counts.findings} finding(s), not compared with a base`,
   );
-  if (saveDocument && privacy.documentRetentionDays !== null) {
+  if (saveDocument && privacy.document === "redacted") {
+    workflow.notice(`the ${DOCUMENT_ARTIFACT} artifact holds fingerprints and severities only: no finding's title, rule, file or component.`);
+  } else if (saveDocument && privacy.documentRetentionDays !== null) {
     workflow.notice(
-      `the ${DOCUMENT_ARTIFACT} artifact is kept ${privacy.documentRetentionDays} days: on a public repository any signed-in GitHub user can download it. Set base: none to stop saving it.`,
+      `the ${DOCUMENT_ARTIFACT} artifact holds every finding in full and is kept ${privacy.documentRetentionDays} days: on a public repository any signed-in GitHub user can download it. Set document-artifact to redacted (the default on a public repository), or base: none to stop saving it.`,
     );
   }
 

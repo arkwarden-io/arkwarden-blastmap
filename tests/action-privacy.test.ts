@@ -14,13 +14,32 @@ describe("the Action's privacy defaults", () => {
       comment: "summary",
       details: false,
       publishMap: false,
+      document: "redacted",
+      documentRetentionDays: null,
+    });
+  });
+
+  it("keeps the full base document on a public repository only when document-artifact: full is explicit, and then for 7 days", () => {
+    assert.deepEqual(resolvePrivacy("public", "auto", "auto", "full"), {
+      comment: "summary",
+      details: false,
+      publishMap: false,
+      document: "full",
       documentRetentionDays: PUBLIC_DOCUMENT_RETENTION_DAYS,
     });
+    assert.equal(resolvePrivacy("public", "auto", "auto", "auto").document, "redacted");
+    // A repository whose visibility the event does not state is treated as public.
+    assert.equal(resolvePrivacy(visibilityOf(null), "auto", "auto").document, "redacted");
+  });
+
+  it("saves the redacted baseline on a private repository only when asked", () => {
+    assert.equal(resolvePrivacy("private", "auto", "auto", "redacted").document, "redacted");
+    assert.equal(resolvePrivacy("internal", "auto", "auto").document, "full");
   });
 
   it("publishes everything on a private or internal repository", () => {
     for (const visibility of ["private", "internal"] as const) {
-      assert.deepEqual(resolvePrivacy(visibility, "auto", "auto"), { comment: "full", details: true, publishMap: true, documentRetentionDays: null });
+      assert.deepEqual(resolvePrivacy(visibility, "auto", "auto"), { comment: "full", details: true, publishMap: true, document: "full", documentRetentionDays: null });
     }
   });
 
@@ -77,12 +96,18 @@ describe("the Action's inputs", () => {
     assert.equal(inputs.publishMap, "auto");
     assert.equal(inputs.failOn, "none");
     assert.equal(inputs.onMissingBase, "fail");
+    assert.equal(inputs.documentArtifact, "auto");
     assert.equal(inputs.gate, undefined);
   });
 
   it("takes on-missing-base as warn, fail or treat-all-as-new, and refuses anything else", () => {
     for (const mode of ["warn", "fail", "treat-all-as-new"] as const) assert.equal(readInputs(env({ INPUT_ON_MISSING_BASE: mode })).onMissingBase, mode);
     assert.throws(() => readInputs(env({ INPUT_ON_MISSING_BASE: "ignore" })), /input on-missing-base must be "warn", "fail", "treat-all-as-new"/);
+  });
+
+  it("takes document-artifact as auto, full or redacted, and refuses anything else", () => {
+    for (const mode of ["auto", "full", "redacted"] as const) assert.equal(readInputs(env({ INPUT_DOCUMENT_ARTIFACT: mode })).documentArtifact, mode);
+    assert.throws(() => readInputs(env({ INPUT_DOCUMENT_ARTIFACT: "none" })), /input document-artifact must be "auto", "full", "redacted"/);
   });
 
   it("takes the findings gate as exactly pass, fail or inconclusive, and empty as none", () => {
