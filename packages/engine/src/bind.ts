@@ -296,6 +296,9 @@ export function createBinder(
   const globs = components.flatMap((c) => (c.match?.paths ?? []).map((g) => ({ id: c.id, glob: compileGlob(g), weight: g.length })));
   const resources = new Map(components.flatMap((c) => (c.match?.resources ?? []).map((r) => [r, c.id] as const)));
   const cache = new Map<string, Block[]>();
+  // The glob a file matches does not depend on the result, and a scan reports many results
+  // per file, so each file is matched against every component once.
+  const byPath = new Map<string, string | undefined>();
 
   const resourceAt = (file: string, line: number | undefined): string | undefined => {
     const parse = /\.tf$/i.test(file) ? terraformBlocks : /\.ya?ml$/i.test(file) ? manifestBlocks : null;
@@ -315,9 +318,16 @@ export function createBinder(
     const resource = named ?? (location?.file ? resourceAt(location.file, location.line) : undefined);
     const byResource = (given === undefined ? undefined : resources.get(given)) ?? (resource === undefined ? undefined : resources.get(resource));
     if (resource !== undefined && byResource !== undefined) return { component: byResource, resource };
-    let best: (typeof globs)[number] | undefined;
     const file = location?.file;
-    if (file) for (const g of globs) if ((!best || g.weight > best.weight) && g.glob.matches(file)) best = g;
-    return { ...(best ? { component: best.id } : {}), ...(resource === undefined ? {} : { resource }) };
+    let component: string | undefined;
+    if (file) {
+      if (!byPath.has(file)) {
+        let best: (typeof globs)[number] | undefined;
+        for (const g of globs) if ((!best || g.weight > best.weight) && g.glob.matches(file)) best = g;
+        byPath.set(file, best?.id);
+      }
+      component = byPath.get(file);
+    }
+    return { ...(component ? { component } : {}), ...(resource === undefined ? {} : { resource }) };
   };
 }

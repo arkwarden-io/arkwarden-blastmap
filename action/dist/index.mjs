@@ -215,6 +215,7 @@ function createBinder(components, readSource) {
   const globs = components.flatMap((c) => (c.match?.paths ?? []).map((g) => ({ id: c.id, glob: compileGlob(g), weight: g.length })));
   const resources = new Map(components.flatMap((c) => (c.match?.resources ?? []).map((r) => [r, c.id])));
   const cache = /* @__PURE__ */ new Map();
+  const byPath = /* @__PURE__ */ new Map();
   const resourceAt = (file2, line2) => {
     const parse3 = /\.tf$/i.test(file2) ? terraformBlocks : /\.ya?ml$/i.test(file2) ? manifestBlocks : null;
     if (!readSource || !line2 || !parse3) return void 0;
@@ -232,12 +233,17 @@ function createBinder(components, readSource) {
     const resource = named2 ?? (location?.file ? resourceAt(location.file, location.line) : void 0);
     const byResource = (given === void 0 ? void 0 : resources.get(given)) ?? (resource === void 0 ? void 0 : resources.get(resource));
     if (resource !== void 0 && byResource !== void 0) return { component: byResource, resource };
-    let best;
     const file2 = location?.file;
+    let component;
     if (file2) {
-      for (const g of globs) if ((!best || g.weight > best.weight) && g.glob.matches(file2)) best = g;
+      if (!byPath.has(file2)) {
+        let best;
+        for (const g of globs) if ((!best || g.weight > best.weight) && g.glob.matches(file2)) best = g;
+        byPath.set(file2, best?.id);
+      }
+      component = byPath.get(file2);
     }
-    return { ...best ? { component: best.id } : {}, ...resource === void 0 ? {} : { resource } };
+    return { ...component ? { component } : {}, ...resource === void 0 ? {} : { resource } };
   };
 }
 
@@ -20301,7 +20307,20 @@ function trace(prev, end, reverse) {
   for (let n = end; n != null; n = prev.get(n)) nodes.push(n);
   return reverse ? nodes.toReversed() : nodes;
 }
+var walks = /* @__PURE__ */ new WeakMap();
+function walksOf(graph) {
+  const known = walks.get(graph);
+  if (known) return known;
+  const fresh2 = { in: /* @__PURE__ */ new Map(), out: /* @__PURE__ */ new Map() };
+  walks.set(graph, fresh2);
+  return fresh2;
+}
 function pathFromEntry(graph, target) {
+  const cache = walksOf(graph).in;
+  if (!cache.has(target)) cache.set(target, searchFromEntry(graph, target));
+  return cache.get(target) ?? null;
+}
+function searchFromEntry(graph, target) {
   if (graph.entries.includes(target)) return null;
   const prev = /* @__PURE__ */ new Map([[target, null]]);
   const queue = [target];
@@ -20318,6 +20337,12 @@ function pathFromEntry(graph, target) {
   return null;
 }
 function pathsToAssets(graph, origin, hops = BLAST_HOPS) {
+  const cache = walksOf(graph).out;
+  const key = `${hops}|${origin}`;
+  if (!cache.has(key)) cache.set(key, searchToAssets(graph, origin, hops));
+  return cache.get(key) ?? [];
+}
+function searchToAssets(graph, origin, hops) {
   const prev = /* @__PURE__ */ new Map([[origin, null]]);
   let frontier = [origin];
   const found = [];
@@ -21374,6 +21399,7 @@ function readSarif(log, onWarning) {
 
 // ../packages/engine/src/import.ts
 var RANK3 = Object.fromEntries(SEVERITIES.map((s, i) => [s, i]));
+var MAX_RAW_RESULTS = 3 * MAX_FINDINGS;
 function importSarif(architectureFile, logs, options = {}) {
   const arch = parseArchitectureFile(architectureFile, options.onWarning);
   const components = arch.architecture.components;
@@ -21381,9 +21407,13 @@ function importSarif(architectureFile, logs, options = {}) {
   const bindAccept = options.acceptLayout === void 0 ? void 0 : createBinder(parseArchitectureFile(options.acceptLayout).architecture.components, options.readSource);
   const graph = createGraph(arch.architecture);
   const overrides = arch.severity.map((o) => ({ glob: compileGlob(o.rule), tool: o.tool, severity: o.severity }));
+  const raws = logs.flatMap((log) => readSarif(log, options.onWarning));
+  if (raws.length > MAX_RAW_RESULTS) {
+    throw new LimitError(`the SARIF logs hold ${raws.length} results, and at most ${MAX_RAW_RESULTS} are read: scan less at once, or with fewer rules`);
+  }
   const seen = /* @__PURE__ */ new Set();
   const drafts = [];
-  for (const raw of logs.flatMap((log) => readSarif(log, options.onWarning))) {
+  for (const raw of raws) {
     const key = occurrenceKey(raw);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -22363,6 +22393,8 @@ var HEAD_FILE = "blastmap.blast.json";
 var DIFF_FILE = "blastmap.diff.json";
 var MAP_FILE = "blastmap.html";
 var BASELINE_FILE = "blastmap.baseline.json";
+var MAX_SARIF_FILES = 500;
+var MAX_SARIF_BYTES = 128 * 1024 * 1024;
 async function run(host) {
   const workflow = createWorkflow(host);
   try {
@@ -22411,7 +22443,16 @@ async function execute(host, workflow) {
   }
   const sarifFiles = findFiles(root, inputs.sarif);
   if (sarifFiles.length === 0) throw new ActionError(`no SARIF file matches ${inputs.sarif.map((p) => JSON.stringify(p)).join(", ")}`);
-  const logs = sarifFiles.map((file2) => parseJson(readRegularFile(root, resolveInside(root, file2, "sarif"), file2), file2));
+  if (sarifFiles.length > MAX_SARIF_FILES) {
+    throw new ActionError(`${sarifFiles.length} SARIF files match ${inputs.sarif.map((p) => JSON.stringify(p)).join(", ")}, and at most ${MAX_SARIF_FILES} are read: narrow the glob`);
+  }
+  let sarifBytes = 0;
+  const logs = sarifFiles.map((file2) => {
+    const text2 = readRegularFile(root, resolveInside(root, file2, "sarif"), file2);
+    sarifBytes += Buffer.byteLength(text2);
+    if (sarifBytes > MAX_SARIF_BYTES) throw new ActionError(`the SARIF files are over ${MAX_SARIF_BYTES / (1024 * 1024)} MiB together (at ${file2}): scan less at once`);
+    return parseJson(text2, file2);
+  });
   const declared = typeof arch === "object" && arch !== null && "source" in arch && typeof arch.source === "string" ? arch.source : void 0;
   const sourceText = inputs.source ?? (declared === void 0 ? void 0 : join(relative2(root, dirname(archPath)), declared));
   const readSource = sourceText === void 0 ? void 0 : safeSourceReader(root, resolveInside(root, sourceText, "source"));

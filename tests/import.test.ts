@@ -252,6 +252,23 @@ test("more findings than one document holds are refused with a LimitError naming
   assert.throws(() => importSarif(arch, [many]), { name: "LimitError", message: /^the SARIF logs hold 10001 findings, and a blast document holds at most 10000/ });
 });
 
+test("more SARIF results than one import reads are refused before any is spread", () => {
+  const arch = { architecture: { components: [{ id: "api", label: "API", pos: [0, 0], size: [10, 10] }] } };
+  // Equal results, so that few would survive de-duplication: the count that is refused is the raw one.
+  const same = log({ name: "Semgrep" }, Array.from({ length: 30001 }, () => ({ ruleId: "r" })));
+  assert.throws(() => importSarif(arch, [same]), { name: "LimitError", message: /^the SARIF logs hold 30001 results, and at most 30000 are read/ });
+  const duplicated = log({ name: "Semgrep" }, Array.from({ length: 30000 }, () => ({ ruleId: "r" })));
+  assert.equal(importSarif(arch, [duplicated]).findings.length, 1);
+});
+
+test("a walk worked out for one component is the same when asked for again", () => {
+  const input = { kind: "code", severity: "critical", component: "api" } as const;
+  const first = spread(graph, input);
+  first.paths[0]?.nodes.push("tampered");
+  assert.deepEqual(spread(graph, input), { paths: [{ evidence: "reachable", nodes: ["net", "lb", "api", "db"] }], impact: ["db"] });
+  assert.deepEqual(spread(graph, { ...input, component: "net" }).paths, []);
+});
+
 test("an Archify diagram is imported, and what it drops is passed to onWarning", () => {
   const diagram = JSON.parse(readFileSync(new URL("fixtures/archify.architecture.json", import.meta.url), "utf8"));
   const warnings: string[] = [];

@@ -55,8 +55,28 @@ function trace(prev: Map<string, string | null>, end: string, reverse: boolean):
   return reverse ? nodes.toReversed() : nodes;
 }
 
+/**
+ * Walks already worked out, per graph and starting component: a scan of thousands of results
+ * mostly lands on few components, and each walk costs a pass over the graph. The node lists
+ * are only read, never changed, by their callers.
+ */
+const walks = new WeakMap<Graph, { in: Map<string, string[] | null>; out: Map<string, string[][]> }>();
+function walksOf(graph: Graph) {
+  const known = walks.get(graph);
+  if (known) return known;
+  const fresh = { in: new Map<string, string[] | null>(), out: new Map<string, string[][]>() };
+  walks.set(graph, fresh);
+  return fresh;
+}
+
 /** The shortest walk from any entry to `target`, as a node list, or null. */
 function pathFromEntry(graph: Graph, target: string): string[] | null {
+  const cache = walksOf(graph).in;
+  if (!cache.has(target)) cache.set(target, searchFromEntry(graph, target));
+  return cache.get(target) ?? null;
+}
+
+function searchFromEntry(graph: Graph, target: string): string[] | null {
   if (graph.entries.includes(target)) return null;
   const prev = new Map<string, string | null>([[target, null]]);
   const queue = [target];
@@ -75,6 +95,13 @@ function pathFromEntry(graph: Graph, target: string): string[] | null {
 
 /** Walks outward from `origin` up to `hops` steps, stopping at assets. One node list per asset reached. */
 function pathsToAssets(graph: Graph, origin: string, hops = BLAST_HOPS): string[][] {
+  const cache = walksOf(graph).out;
+  const key = `${hops}|${origin}`;
+  if (!cache.has(key)) cache.set(key, searchToAssets(graph, origin, hops));
+  return cache.get(key) ?? [];
+}
+
+function searchToAssets(graph: Graph, origin: string, hops: number): string[][] {
   const prev = new Map<string, string | null>([[origin, null]]);
   let frontier = [origin];
   const found: string[][] = [];

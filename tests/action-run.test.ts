@@ -616,6 +616,18 @@ describe("the Action's run, other paths", () => {
     assert.match(invalid.log, /::error::base\.blast\.json: /);
   });
 
+  it("refuses more SARIF files, or more bytes across them, than one run reads", async () => {
+    const tiny = Object.fromEntries(Array.from({ length: 501 }, (_, i) => [`many${i}.sarif`, "{}"]));
+    const files = await runExample({ event: "push", payload: {}, inputs: { INPUT_SARIF: "many*.sarif" }, files: tiny });
+    assert.equal(files.code, 1);
+    assert.match(files.log, /::error::501 SARIF files match "many\*\.sarif", and at most 500 are read: narrow the glob/);
+    // Each file is under the 64 MiB a file may hold; together they are over 128 MiB.
+    const bulky = Object.fromEntries([0, 1, 2].map((i) => [`bulk${i}.sarif`, `{"pad":"${"x".repeat(45 * 1024 * 1024)}"}`]));
+    const bytes = await runExample({ event: "push", payload: {}, inputs: { INPUT_SARIF: "bulk*.sarif" }, files: bulky });
+    assert.equal(bytes.code, 1);
+    assert.match(bytes.log, /::error::the SARIF files are over 128 MiB together \(at bulk2\.sarif\): scan less at once/);
+  });
+
   it("logs what a SARIF log held that was too long, and fails a scan too big for one document with a clear error", async () => {
     const sarif = (results: object[]) => JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "Semgrep" } }, results }] });
     const odd = await runExample({ event: "push", payload: {}, inputs: { INPUT_SARIF: "odd.sarif" }, files: { "odd.sarif": sarif([{ ruleId: "r".repeat(5000) }, { ruleId: "ok" }]) } });

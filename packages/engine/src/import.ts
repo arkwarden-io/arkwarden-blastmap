@@ -30,6 +30,9 @@ export type ImportOptions = {
   onAcceptWithheld?: (count: number) => void;
 };
 
+/** The most SARIF results, before duplicates are dropped, one import reads: several scanners may report the same finding, so more than a document holds. */
+const MAX_RAW_RESULTS = 3 * MAX_FINDINGS;
+
 /** A draft plus what only the fingerprint reads (its scanner's SARIF partialFingerprints and, for a dependency, its package) and the component it binds to in the `acceptLayout`. */
 type Draft = DraftFinding & { partialFingerprints?: string; identity?: string; acceptComponent?: string | null };
 
@@ -48,9 +51,16 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
   const graph = createGraph(arch.architecture);
   const overrides = arch.severity.map((o) => ({ glob: compileGlob(o.rule), tool: o.tool, severity: o.severity }));
 
+  const raws = logs.flatMap((log) => readSarif(log, options.onWarning));
+  // Refused before any is bound and spread, which costs a walk of the graph each: a
+  // pull request controls the logs, so the work is bounded by what one document can hold.
+  if (raws.length > MAX_RAW_RESULTS) {
+    throw new LimitError(`the SARIF logs hold ${raws.length} results, and at most ${MAX_RAW_RESULTS} are read: scan less at once, or with fewer rules`);
+  }
+
   const seen = new Set<string>();
   const drafts: Draft[] = [];
-  for (const raw of logs.flatMap((log) => readSarif(log, options.onWarning))) {
+  for (const raw of raws) {
     // Two results of one rule in one file and line are one finding only if they are the same result
     // (a log given twice): one advisory on two packages of a lockfile is two.
     const key = occurrenceKey(raw);

@@ -28,6 +28,9 @@ const HEAD_FILE = "blastmap.blast.json";
 const DIFF_FILE = "blastmap.diff.json";
 const MAP_FILE = "blastmap.html";
 const BASELINE_FILE = "blastmap.baseline.json";
+/** The most SARIF files, and bytes across them, one run reads. */
+const MAX_SARIF_FILES = 500;
+const MAX_SARIF_BYTES = 128 * 1024 * 1024;
 
 /**
  * Run the Action and return the process exit status: 0, or 1 when the step failed (`fail-on`
@@ -96,7 +99,18 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
 
   const sarifFiles = findFiles(root, inputs.sarif);
   if (sarifFiles.length === 0) throw new ActionError(`no SARIF file matches ${inputs.sarif.map((p) => JSON.stringify(p)).join(", ")}`);
-  const logs = sarifFiles.map((file) => parseJson(readRegularFile(root, resolveInside(root, file, "sarif"), file), file));
+  // A pull request controls which files match and how big they are, and all are held in memory
+  // at once, so the count and the total size are bounded, not only each file.
+  if (sarifFiles.length > MAX_SARIF_FILES) {
+    throw new ActionError(`${sarifFiles.length} SARIF files match ${inputs.sarif.map((p) => JSON.stringify(p)).join(", ")}, and at most ${MAX_SARIF_FILES} are read: narrow the glob`);
+  }
+  let sarifBytes = 0;
+  const logs = sarifFiles.map((file) => {
+    const text = readRegularFile(root, resolveInside(root, file, "sarif"), file);
+    sarifBytes += Buffer.byteLength(text);
+    if (sarifBytes > MAX_SARIF_BYTES) throw new ActionError(`the SARIF files are over ${MAX_SARIF_BYTES / (1024 * 1024)} MiB together (at ${file}): scan less at once`);
+    return parseJson(text, file);
+  });
 
   // The checkout the scanners read, to find the resource block a result falls in: the
   // input, else the architecture file's own `source`, relative to that file.

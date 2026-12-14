@@ -435,3 +435,8 @@ together are, fails with a message giving the count (a `LimitError`, not a
 finding left out could be the very one a `fail-on` gate should fail on, and a
 truncated comparison would misreport what changed. Scan less at once (fewer
 paths or rules per run), or split the architecture into several files.
+
+An import also stops, with the same error, when the SARIF logs hold more than
+30,000 results before duplicates are dropped, so that the work a pull request
+can ask of the importer is bounded. The Action reads at most 500 SARIF files
+and 128 MiB across them.
