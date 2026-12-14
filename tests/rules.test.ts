@@ -101,3 +101,20 @@ test("trivy:AVD-AWS-0092 in ArkWarden's SARIF spreads exactly as Trivy's own AWS
   assert.deepEqual({ ...ark, rule: own?.rule }, own);
   assert.deepEqual(ark?.paths, [{ evidence: "reachable", nodes: ["internet", "invoices"] }]);
 });
+
+test("a plain HTTP listener does not make a load balancer internet-facing", () => {
+  // AWS-0054 and CKV_AWS_2 only say a listener is not HTTPS. An internal load balancer has
+  // the same finding and must not be drawn as reached from the internet.
+  for (const rule of ["AWS-0054", "CKV_AWS_2"]) assert.equal(EXPOSES.has(rule), false, rule);
+  const graph = createGraph({
+    components: [{ id: "internet", entry: true }, { id: "internal-lb" }, { id: "public-lb" }],
+    connections: [{ from: "internet", to: "public-lb" }],
+  });
+  for (const rule of ["AWS-0054", "AVD-AWS-0054", "CKV_AWS_2"]) {
+    assert.deepEqual(spread(graph, { kind: "config", rule, severity: "critical", component: "internal-lb" }).paths, [], rule);
+  }
+  // The check that says the load balancer is public still exposes it.
+  assert.deepEqual(spread(graph, { kind: "config", rule: "AWS-0053", severity: "high", component: "internal-lb" }).paths, [
+    { evidence: "reachable", nodes: ["internet", "internal-lb"] },
+  ]);
+});

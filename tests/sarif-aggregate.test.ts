@@ -66,7 +66,7 @@ describe("ArkWarden SARIF as written today", () => {
     assert.deepEqual(bucket?.paths, [{ evidence: "reachable", nodes: ["internet", "invoices"] }]);
     const listener = doc.findings.find((f) => f.rule === "AVD-AWS-0054");
     assert.equal(listener?.component, "alb");
-    assert.deepEqual(listener?.paths, [{ evidence: "reachable", nodes: ["internet", "alb"] }]);
+    assert.deepEqual(listener?.paths, []); // plain HTTP says nothing about who can reach the load balancer
   });
 
   it("strips only a scanner ArkWarden runs, and the properties win over the prefix", () => {
@@ -260,7 +260,7 @@ describe("MegaLinter's aggregated SARIF", () => {
     assert.deepEqual(
       runs.findings.map((f) => [f.tool, f.rule, f.component, f.also?.map((a) => `${a.tool} ${a.rule}`), f.paths]),
       [
-        ["Trivy", "AWS-0054", "alb", undefined, [{ evidence: "reachable", nodes: ["internet", "alb"] }]],
+        ["Trivy", "AWS-0054", "alb", undefined, []],
         ["Checkov", "CKV_AWS_20", "invoices", ["Trivy AWS-0092"], [{ evidence: "reachable", nodes: ["internet", "invoices"] }]],
         ["tflint", "terraform_required_providers", null, undefined, []],
       ],

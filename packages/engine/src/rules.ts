@@ -19,8 +19,8 @@ export function normalizeRuleId(rule: string): string {
 /** Findings that make a resource reachable straight from the internet. */
 export const EXPOSES: ReadonlySet<string> = new Set([
   // AWS
-  "AWS-0053", "AWS-0054", "AWS-0086", "AWS-0087", "AWS-0091", "AWS-0092", "AWS-0093", "AWS-0107",
-  "CKV_AWS_2", "CKV_AWS_20", "CKV_AWS_53", "CKV_AWS_54", "CKV_AWS_55", "CKV_AWS_56", "CKV_AWS_57",
+  "AWS-0053", "AWS-0086", "AWS-0087", "AWS-0091", "AWS-0092", "AWS-0093", "AWS-0107",
+  "CKV_AWS_20", "CKV_AWS_53", "CKV_AWS_54", "CKV_AWS_55", "CKV_AWS_56", "CKV_AWS_57",
   "CKV_AWS_260", "CKV2_AWS_6",
   "AWS-0180", "CKV_AWS_17", // RDS instance publicly accessible
   // Azure: public blob containers and storage, public databases, open NSG ingress, public IPs
@@ -69,7 +69,7 @@ export const EQUIVALENT_RULES: readonly (readonly [string, string])[] = [
   ["AWS-0177", "CKV_AWS_293"], // RDS deletion protection
   ["AWS-0133", "CKV_AWS_353"], // RDS performance insights
   ["AWS-0096", "CKV_AWS_27"], // SQS encryption
-  ["AWS-0054", "CKV_AWS_2"], // load balancer listener uses HTTPS
+  ["AWS-0054", "CKV_AWS_2"], // load balancer listener uses HTTPS (not an exposure: an internal one has it too)
   ["AWS-0052", "CKV_AWS_131"], // load balancer drops invalid headers
   // Azure
   ["AZU-0007", "CKV_AZURE_34"], // blob container public access

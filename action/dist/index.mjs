@@ -20100,14 +20100,12 @@ function normalizeRuleId(rule) {
 var EXPOSES = /* @__PURE__ */ new Set([
   // AWS
   "AWS-0053",
-  "AWS-0054",
   "AWS-0086",
   "AWS-0087",
   "AWS-0091",
   "AWS-0092",
   "AWS-0093",
   "AWS-0107",
-  "CKV_AWS_2",
   "CKV_AWS_20",
   "CKV_AWS_53",
   "CKV_AWS_54",
@@ -20238,7 +20236,7 @@ var EQUIVALENT_RULES = [
   ["AWS-0096", "CKV_AWS_27"],
   // SQS encryption
   ["AWS-0054", "CKV_AWS_2"],
-  // load balancer listener uses HTTPS
+  // load balancer listener uses HTTPS (not an exposure: an internal one has it too)
   ["AWS-0052", "CKV_AWS_131"],
   // load balancer drops invalid headers
   // Azure

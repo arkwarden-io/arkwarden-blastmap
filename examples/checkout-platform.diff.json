@@ -227,15 +227,7 @@
         "line": 27
       },
       "note": "Listener for application load balancer does not use HTTPS.",
-      "paths": [
-        {
-          "evidence": "reachable",
-          "nodes": [
-            "internet",
-            "alb"
-          ]
-        }
-      ],
+      "paths": [],
       "impact": [],
       "also": [
         {
