@@ -130,7 +130,7 @@ const findingSchema = z.object({
     .string()
     .regex(/^[0-9a-f]{16}$/, "must be 16 lowercase hex digits")
     .optional()
-    .describe("FNV-1a 64 of the SARIF partialFingerprints a code finding with no resource was fingerprinted with. A comparison checks it when both sides carry it."),
+    .describe("FNV-1a 64 of what tells this finding from another with the same fingerprint key: the SARIF partialFingerprints of a code finding with no resource, or the package of a dependency finding. A comparison checks it when both sides carry it."),
   severity: z.enum(SEVERITIES),
   tool: line(),
   rule: line().optional(),

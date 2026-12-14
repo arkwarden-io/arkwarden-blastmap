@@ -250,6 +250,7 @@
     {
       "id": "F03",
       "fingerprint": "573c0e59f2cf498f",
+      "partialDigest": "f6ea1f77e6bef4c1",
       "severity": "critical",
       "tool": "Trivy",
       "rule": "CVE-2020-14343",
@@ -512,6 +513,7 @@
     {
       "id": "F12",
       "fingerprint": "4a3ac5707621a3e9",
+      "partialDigest": "112a3ba960019ff0",
       "severity": "high",
       "tool": "Trivy",
       "rule": "CVE-2020-8203",
@@ -541,6 +543,7 @@
     {
       "id": "F13",
       "fingerprint": "a07f20850501cf5d",
+      "partialDigest": "112a3ba960019ff0",
       "severity": "high",
       "tool": "Trivy",
       "rule": "CVE-2021-23337",
@@ -570,6 +573,7 @@
     {
       "id": "F14",
       "fingerprint": "0bb1a690b8bb79d8",
+      "partialDigest": "112a3ba960019ff0",
       "severity": "high",
       "tool": "Trivy",
       "rule": "CVE-2026-4800",
@@ -599,6 +603,7 @@
     {
       "id": "F15",
       "fingerprint": "b418087da4c0f34a",
+      "partialDigest": "112a3ba960019ff0",
       "severity": "high",
       "tool": "Trivy",
       "rule": "NSWG-ECO-516",
@@ -921,6 +926,7 @@
     {
       "id": "F25",
       "fingerprint": "fe6b28cfbf82c747",
+      "partialDigest": "7166d3e80f26d1f3",
       "severity": "high",
       "tool": "Trivy",
       "rule": "CVE-2018-18074",
@@ -1413,6 +1419,7 @@
     {
       "id": "F47",
       "fingerprint": "07ee269bed6f7e6c",
+      "partialDigest": "d2de17c120552c4f",
       "severity": "medium",
       "tool": "Trivy",
       "rule": "CVE-2024-29041",
@@ -1442,6 +1449,7 @@
     {
       "id": "F48",
       "fingerprint": "662e431f99bfd8c9",
+      "partialDigest": "d2de17c120552c4f",
       "severity": "medium",
       "tool": "Trivy",
       "rule": "CVE-2024-43796",
@@ -1471,6 +1479,7 @@
     {
       "id": "F49",
       "fingerprint": "6396dc74a31599cd",
+      "partialDigest": "112a3ba960019ff0",
       "severity": "medium",
       "tool": "Trivy",
       "rule": "CVE-2020-28500",
@@ -1500,6 +1509,7 @@
     {
       "id": "F50",
       "fingerprint": "8eabfefbe6d430c2",
+      "partialDigest": "112a3ba960019ff0",
       "severity": "medium",
       "tool": "Trivy",
       "rule": "CVE-2025-13465",
@@ -1549,6 +1559,7 @@
     {
       "id": "F52",
       "fingerprint": "0268d950820de043",
+      "partialDigest": "7166d3e80f26d1f3",
       "severity": "medium",
       "tool": "Trivy",
       "rule": "CVE-2023-32681",
@@ -1581,6 +1592,7 @@
     {
       "id": "F53",
       "fingerprint": "90751ea19e98b079",
+      "partialDigest": "7166d3e80f26d1f3",
       "severity": "medium",
       "tool": "Trivy",
       "rule": "CVE-2024-35195",
@@ -1613,6 +1625,7 @@
     {
       "id": "F54",
       "fingerprint": "002d08770a0bd2c2",
+      "partialDigest": "7166d3e80f26d1f3",
       "severity": "medium",
       "tool": "Trivy",
       "rule": "CVE-2024-47081",
@@ -1645,6 +1658,7 @@
     {
       "id": "F55",
       "fingerprint": "9a97c5874c3e8f02",
+      "partialDigest": "7166d3e80f26d1f3",
       "severity": "medium",
       "tool": "Trivy",
       "rule": "CVE-2026-25645",

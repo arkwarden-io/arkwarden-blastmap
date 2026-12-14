@@ -20020,7 +20020,7 @@ var FINGERPRINT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 var findingSchema = external_exports.object({
   id,
   fingerprint: external_exports.string().regex(FINGERPRINT_PATTERN, "must be letters, digits and _ . : - (at most 128)").describe("Stable across scans, unlike id, and unique within the document. What a comparison matches findings by."),
-  partialDigest: external_exports.string().regex(/^[0-9a-f]{16}$/, "must be 16 lowercase hex digits").optional().describe("FNV-1a 64 of the SARIF partialFingerprints a code finding with no resource was fingerprinted with. A comparison checks it when both sides carry it."),
+  partialDigest: external_exports.string().regex(/^[0-9a-f]{16}$/, "must be 16 lowercase hex digits").optional().describe("FNV-1a 64 of what tells this finding from another with the same fingerprint key: the SARIF partialFingerprints of a code finding with no resource, or the package of a dependency finding. A comparison checks it when both sides carry it."),
   severity: external_exports.enum(SEVERITIES),
   tool: line(),
   rule: line().optional(),
@@ -20411,11 +20411,14 @@ function subjectOf(f) {
   const name = f.resource.includes("/") ? f.resource.slice(f.resource.lastIndexOf("/") + 1) : f.resource.slice(f.resource.lastIndexOf(".") + 1);
   return `${file2}#${name}`;
 }
+function occurrenceKey(f) {
+  return [f.tool, f.rule, f.location?.file, f.location?.line, f.resource, f.partialFingerprints, f.identity, f.title, f.note].join("\0");
+}
 function mergeEquivalent(findings) {
   const groups = /* @__PURE__ */ new Map();
   for (const f of findings) {
     const canon = canonicalRule(f.rule ?? "");
-    const key = CANONICAL.has(canon) && f.component ? `${f.component}|${canon}|${subjectOf(f)}${f.resource ? "" : `|${f.location?.line ?? ""}`}` : `${f.tool}|${f.rule}|${f.location?.file}|${f.location?.line}`;
+    const key = CANONICAL.has(canon) && f.component ? `${f.component}|${canon}|${subjectOf(f)}${f.resource ? "" : `|${f.location?.line ?? ""}`}` : occurrenceKey(f);
     const groupKey = "acceptComponent" in f ? `${key}\0${f.acceptComponent ?? ""}` : key;
     const group = groups.get(groupKey);
     if (group) group.push(f);
@@ -20495,14 +20498,16 @@ function fingerprintKey(f, partial2) {
   if (!rule || !locus) parts.push(f.title);
   return parts.join("\0");
 }
-function withFingerprints(findings, partial2 = () => void 0) {
+function withFingerprints(findings, partial2 = () => void 0, identity = () => void 0) {
   const seen = /* @__PURE__ */ new Map();
   return findings.map((f) => {
     const p = partial2(f);
     const hash2 = fnv1a64(fingerprintKey(f, p));
     const n = (seen.get(hash2) ?? 0) + 1;
     seen.set(hash2, n);
-    return { ...f, fingerprint: n === 1 ? hash2 : `${hash2}-${n}`, ...usesPartial(f, p) ? { partialDigest: fnv1a64(p) } : {} };
+    const who = f.kind === "dependency" ? identity(f) : void 0;
+    const digest = usesPartial(f, p) ? fnv1a64(p) : who ? fnv1a64(who) : void 0;
+    return { ...f, fingerprint: n === 1 ? hash2 : `${hash2}-${n}`, ...digest ? { partialDigest: digest } : {} };
   });
 }
 
@@ -20666,10 +20671,28 @@ function diffDocuments(base, head, { baseLabel = "base", headLabel = "head" } = 
   const before = parseDocument(base, "Invalid base document");
   const after = parseDocument(head, "Invalid head document");
   const pool = new Map(before.findings.map((f) => [f.fingerprint, f]));
-  const findings = after.findings.map((f) => {
+  const matched = after.findings.map((f) => {
     const match = pool.get(f.fingerprint);
     const same = match !== void 0 && fingerprintKey(match) === fingerprintKey(f) && (match.partialDigest === void 0 || f.partialDigest === void 0 || match.partialDigest === f.partialDigest);
     if (same) pool.delete(f.fingerprint);
+    return same;
+  });
+  const byIdentity = /* @__PURE__ */ new Map();
+  for (const f of pool.values()) {
+    if (f.partialDigest === void 0) continue;
+    const key = `${fingerprintKey(f)}${f.partialDigest}`;
+    byIdentity.set(key, [...byIdentity.get(key) ?? [], f]);
+  }
+  const findings = after.findings.map((f, i) => {
+    let same = matched[i];
+    if (!same && f.partialDigest !== void 0) {
+      const key = `${fingerprintKey(f)}${f.partialDigest}`;
+      const candidate = byIdentity.get(key)?.shift();
+      if (candidate !== void 0) {
+        pool.delete(candidate.fingerprint);
+        same = true;
+      }
+    }
     return { ...f, change: same ? "unchanged" : "new" };
   });
   if (findings.length + pool.size > MAX_FINDINGS) {
@@ -21306,8 +21329,10 @@ function readSarif(log, onWarning) {
       let title = ruleTitle(rule, result, ruleId);
       let fix;
       let note;
+      let identity;
       if (kind === "dependency") {
         const pkg = messageField(message, "Package");
+        identity = pkg ?? void 0;
         const version2 = messageField(message, "Installed Version");
         const fixed = messageField(message, "Fixed Version");
         if (pkg) title = `${pkg}${version2 ? ` ${version2}` : ""}: ${title.replace(new RegExp(`^${escapeRegExp(pkg)}:\\s*`, "i"), "")}`;
@@ -21323,6 +21348,8 @@ function readSarif(log, onWarning) {
       const partial2 = Object.entries(result.partialFingerprints ?? {}).sort(([a], [b]) => compareText(a, b)).map(([name, value]) => `${name}=${value}`).join(",");
       const resource = resourceOf(result, run2.logicalLocations ?? []);
       const accepted = suppressionOf(result);
+      if (kind === "dependency" && !identity && partial2) identity = partial2;
+      if (identity) identity = clip(identity, LINE);
       out.push({
         tool,
         rule: ruleId,
@@ -21336,6 +21363,7 @@ function readSarif(log, onWarning) {
         flow,
         ...partial2 ? { partialFingerprints: partial2 } : {},
         ...resource ? { resource } : {},
+        ...identity ? { identity } : {},
         ...accepted ? { accepted } : {}
       });
     }
@@ -21358,7 +21386,7 @@ function importSarif(architectureFile, logs, options = {}) {
   const seen = /* @__PURE__ */ new Set();
   const drafts = [];
   for (const raw of logs.flatMap((log) => readSarif(log, options.onWarning))) {
-    const key = [raw.tool, raw.rule, raw.location?.file, raw.location?.line].join("|");
+    const key = occurrenceKey(raw);
     if (seen.has(key)) continue;
     seen.add(key);
     const override = overrides.find((o) => o.glob.matches(raw.rule) && (!o.tool || o.tool === raw.tool));
@@ -21388,7 +21416,8 @@ function importSarif(architectureFile, logs, options = {}) {
       impact,
       ...raw.accepted ? { accepted: raw.accepted } : {},
       ...raw.partialFingerprints ? { partialFingerprints: raw.partialFingerprints } : {},
-      ...acceptComponent !== void 0 ? { acceptComponent } : {}
+      ...acceptComponent !== void 0 ? { acceptComponent } : {},
+      ...raw.identity ? { identity: raw.identity } : {}
     });
   }
   const merged = mergeEquivalent(drafts);
@@ -21401,10 +21430,16 @@ function importSarif(architectureFile, logs, options = {}) {
     throw new LimitError(`the SARIF logs hold ${findings.length} findings, and a blast document holds at most ${MAX_FINDINGS}: scan less at once, or with fewer rules`);
   }
   findings.sort(
-    (a, b) => RANK3[a.severity] - RANK3[b.severity] || compareText(a.tool, b.tool) || compareText(a.location?.file ?? "", b.location?.file ?? "") || (a.location?.line ?? 0) - (b.location?.line ?? 0) || compareText(a.rule ?? "", b.rule ?? "")
+    (a, b) => RANK3[a.severity] - RANK3[b.severity] || compareText(a.tool, b.tool) || compareText(a.location?.file ?? "", b.location?.file ?? "") || (a.location?.line ?? 0) - (b.location?.line ?? 0) || compareText(a.rule ?? "", b.rule ?? "") || // Findings that share a fingerprint are told apart by their place in this order, so it must not
+    // depend on the order the scanner wrote them in.
+    compareText(a.identity ?? "", b.identity ?? "") || compareText(a.title, b.title)
   );
   const width = Math.max(2, String(findings.length).length);
-  const fingerprinted = withFingerprints(findings, (f) => f.partialFingerprints);
+  const fingerprinted = withFingerprints(
+    findings,
+    (f) => f.partialFingerprints,
+    (f) => f.identity
+  );
   return parseDocument({
     schema: DOCUMENT_SCHEMA,
     ...arch.title ? { title: arch.title } : {},
@@ -21414,7 +21449,7 @@ function importSarif(architectureFile, logs, options = {}) {
       boundaries: arch.architecture.boundaries,
       connections: arch.architecture.connections
     },
-    findings: fingerprinted.map(({ partialFingerprints: _partial, acceptComponent: _accept, ...f }, i) => ({ id: `F${String(i + 1).padStart(width, "0")}`, ...f }))
+    findings: fingerprinted.map(({ partialFingerprints: _partial, identity: _identity, acceptComponent: _accept, ...f }, i) => ({ id: `F${String(i + 1).padStart(width, "0")}`, ...f }))
   }, "The importer wrote an invalid blast document");
 }
 

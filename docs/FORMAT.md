@@ -108,7 +108,7 @@ hand-placed.
 | --- | --- |
 | `id` | Unique, such as `F01`. The importer numbers findings in order, so an id moves when a finding is added above it: track a finding by its `fingerprint`. |
 | `fingerprint` | Required. Unique within the document, and the same for the same finding in the next scan (see [Fingerprints](#fingerprints)). Letters, digits and `_ . : -`, at most 128 characters. |
-| `partialDigest` | Optional: 16 lowercase hex digits, the FNV-1a 64 of the SARIF `partialFingerprints` a `code` finding with no resource was fingerprinted with. Set by the importer; `diff` checks it (see [Fingerprints](#fingerprints)). |
+| `partialDigest` | Optional: 16 lowercase hex digits, the FNV-1a 64 of what tells the finding from another with the same fingerprint key: the SARIF `partialFingerprints` of a `code` finding with no resource, or the package of a `dependency` finding. Set by the importer; `diff` checks it (see [Fingerprints](#fingerprints)). |
 | `severity` | `critical`, `high`, `medium` or `low`. |
 | `tool`, `rule` | Which scanner reported it, and its rule or advisory id. |
 | `title`, `note`, `fix`, `cwe` | Text for the detail panel. `fix` also goes into the copied fix task. |
@@ -160,9 +160,13 @@ UTF-8 bytes, as 16 lowercase hex digits (see `packages/engine/src/fingerprint.ts
 FNV-1a is a small, published, non-cryptographic hash that needs no crypto
 library and gives the same value in any language; the fingerprint is not a
 security boundary. Findings with the same parts, such as one advisory found
-twice in one lockfile, or two hits of one check in one file where no resource
-is known, are told apart by their order in the document: the second gets `-2`,
-the third `-3`.
+on two packages of one lockfile, or two hits of one check in one file where no
+resource is known, are told apart by their order in the document: the second
+gets `-2`, the third `-3`. The importer orders such findings by the package or
+`partialFingerprints` and then the title, not by the order the scanner wrote
+them in. The package of a dependency finding is not part of the key (so the
+fingerprint of a finding that was unique keeps its value) but is written as
+`partialDigest`, which `diff` uses to match them (below).
 
 Order, not the line, is what tells those apart, and the trade-off is
 deliberate. With the line in the key, every hit would change fingerprint
@@ -182,9 +186,13 @@ A hand-written document may use any fingerprints that follow the rules above
 Fingerprints identify findings; they are not a security boundary. FNV-1a can be
 aimed at, so `diff` counts a fingerprint match only when the key behind it (rule,
 component, subject, and the title where the key uses it) agrees too. The
-`partialFingerprints` the key may also hold are not kept in the document, so
-the importer writes their own hash as `partialDigest`, and `diff` requires it
-to agree as well when both sides carry one. A side without it (a document
+`partialFingerprints` the key may also hold, and a dependency's package, are not
+kept in the document, so the importer writes their own hash as `partialDigest`,
+and `diff` requires it to agree as well when both sides carry one. A head
+finding with no match by fingerprint also looks for a base finding with the
+same key and `partialDigest` under another number, so when a second package is
+added under an advisory, it is that package that reads as `new`, not its
+neighbour. A side without it (a document
 written before the field existed, or by hand) is not held to it, so upgrading
 the engine does not turn every such finding `new` against an older base.
 
@@ -327,8 +335,10 @@ of twins work as they do on the scanners' own SARIF.
 1. **Reads** each result: tool, rule, title, CWE, location and any
    `codeFlows`. Severity comes from `security-severity` (9+ critical, 7+
    high, 4+ medium, else low), falling back to the SARIF level (`error` is
-   high, `warning` medium, `note` low). Duplicate results (same tool, rule,
-   file and line) are dropped. A path is made repository-relative (`./` and
+   high, `warning` medium, `note` low). Duplicate results are
+   dropped: the same tool, rule, file and line **and** the same resource,
+   `partialFingerprints`, package, title and note, so a log given twice is one
+   finding but one advisory on two packages of a lockfile is two. A path is made repository-relative (`./` and
    `a/../` collapsed); an absolute path outside the run's base URI, a base
    that is a filesystem root, and a relative path that climbs above where it
    starts (`../../etc/passwd`) all leave the result with no location. One
@@ -397,7 +407,9 @@ arkwarden-blastmap build pr.diff.json
 
 A finding matches across the two sides by its `fingerprint`: the canonical
 rule (so Trivy and Checkov ids for one check match), component, and file and
-resource name, never the line or, when there is a rule and a file, the title.
+resource name, never the line or, when there is a rule and a file, the title; a
+finding's `partialDigest` must agree when both sides have one, which tells the
+packages of one advisory apart.
 Head findings are marked `new` or `unchanged`, and base findings with no
 match are added as `fixed`, with `-fixed` after their id (and `-2`, `-3`… if
 that id is taken; likewise their fingerprint, if a head finding carries it).

@@ -6,7 +6,7 @@
 import { compileGlob, createBinder, type SourceReader } from "./bind.ts";
 import { withFingerprints } from "./fingerprint.ts";
 import { type BlastDocument, DOCUMENT_SCHEMA, LINE, LimitError, MAX_FINDINGS, SEVERITIES, type Severity } from "./format.ts";
-import { applyAccepted, type DraftFinding, mergeEquivalent } from "./merge.ts";
+import { applyAccepted, type DraftFinding, mergeEquivalent, occurrenceKey } from "./merge.ts";
 import { readSarif } from "./sarif.ts";
 import { createGraph, spread } from "./spread.ts";
 import { compareText } from "./text.ts";
@@ -30,8 +30,8 @@ export type ImportOptions = {
   onAcceptWithheld?: (count: number) => void;
 };
 
-/** A draft plus its scanner's SARIF partialFingerprints (which only the fingerprint reads) and the component it binds to in the `acceptLayout`. */
-type Draft = DraftFinding & { partialFingerprints?: string; acceptComponent?: string | null };
+/** A draft plus what only the fingerprint reads (its scanner's SARIF partialFingerprints and, for a dependency, its package) and the component it binds to in the `acceptLayout`. */
+type Draft = DraftFinding & { partialFingerprints?: string; identity?: string; acceptComponent?: string | null };
 
 /**
  * `architectureFile` is an architecture file (docs/FORMAT.md, "Importing SARIF") and `logs`
@@ -51,7 +51,9 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
   const seen = new Set<string>();
   const drafts: Draft[] = [];
   for (const raw of logs.flatMap((log) => readSarif(log, options.onWarning))) {
-    const key = [raw.tool, raw.rule, raw.location?.file, raw.location?.line].join("|");
+    // Two results of one rule in one file and line are one finding only if they are the same result
+    // (a log given twice): one advisory on two packages of a lockfile is two.
+    const key = occurrenceKey(raw);
     if (seen.has(key)) continue;
     seen.add(key);
 
@@ -84,6 +86,7 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
       ...(raw.accepted ? { accepted: raw.accepted } : {}),
       ...(raw.partialFingerprints ? { partialFingerprints: raw.partialFingerprints } : {}),
       ...(acceptComponent !== undefined ? { acceptComponent } : {}),
+      ...(raw.identity ? { identity: raw.identity } : {}),
     });
   }
 
@@ -103,10 +106,18 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
       compareText(a.tool, b.tool) ||
       compareText(a.location?.file ?? "", b.location?.file ?? "") ||
       (a.location?.line ?? 0) - (b.location?.line ?? 0) ||
-      compareText(a.rule ?? "", b.rule ?? ""),
+      compareText(a.rule ?? "", b.rule ?? "") ||
+      // Findings that share a fingerprint are told apart by their place in this order, so it must not
+      // depend on the order the scanner wrote them in.
+      compareText(a.identity ?? "", b.identity ?? "") ||
+      compareText(a.title, b.title),
   );
   const width = Math.max(2, String(findings.length).length);
-  const fingerprinted = withFingerprints(findings, (f) => f.partialFingerprints);
+  const fingerprinted = withFingerprints(
+    findings,
+    (f) => f.partialFingerprints,
+    (f) => f.identity,
+  );
 
   return parseDocument({
     schema: DOCUMENT_SCHEMA,
@@ -117,6 +128,6 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
       boundaries: arch.architecture.boundaries,
       connections: arch.architecture.connections,
     },
-    findings: fingerprinted.map(({ partialFingerprints: _partial, acceptComponent: _accept, ...f }, i) => ({ id: `F${String(i + 1).padStart(width, "0")}`, ...f })),
+    findings: fingerprinted.map(({ partialFingerprints: _partial, identity: _identity, acceptComponent: _accept, ...f }, i) => ({ id: `F${String(i + 1).padStart(width, "0")}`, ...f })),
   }, "The importer wrote an invalid blast document");
 }

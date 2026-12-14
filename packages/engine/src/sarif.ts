@@ -134,6 +134,11 @@ export type RawFinding = {
   partialFingerprints?: string;
   /** The address of a `logicalLocations` entry of kind `resource`: what the result is about, as the scanner names it. */
   resource?: string;
+  /**
+   * What tells a dependency finding apart from another of the same advisory in the same file:
+   * the package it is about (its `Package:` line, else its `partialFingerprints`). Not set for other kinds.
+   */
+  identity?: string;
   /** Why the result is suppressed in the log (its SARIF `suppressions`), when it is. */
   accepted?: string;
 };
@@ -380,8 +385,10 @@ export function readSarif(log: unknown, onWarning?: (warning: string) => void): 
       let title = ruleTitle(rule, result, ruleId);
       let fix: string | undefined;
       let note: string | undefined;
+      let identity: string | undefined;
       if (kind === "dependency") {
         const pkg = messageField(message, "Package");
+        identity = pkg ?? undefined;
         const version = messageField(message, "Installed Version");
         const fixed = messageField(message, "Fixed Version");
         if (pkg) title = `${pkg}${version ? ` ${version}` : ""}: ${title.replace(new RegExp(`^${escapeRegExp(pkg)}:\\s*`, "i"), "")}`;
@@ -405,6 +412,8 @@ export function readSarif(log: unknown, onWarning?: (warning: string) => void): 
         .join(",");
       const resource = resourceOf(result, run.logicalLocations ?? []);
       const accepted = suppressionOf(result);
+      if (kind === "dependency" && !identity && partial) identity = partial;
+      if (identity) identity = clip(identity, MAX_LINE);
 
       out.push({
         tool,
@@ -419,6 +428,7 @@ export function readSarif(log: unknown, onWarning?: (warning: string) => void): 
         flow,
         ...(partial ? { partialFingerprints: partial } : {}),
         ...(resource ? { resource } : {}),
+        ...(identity ? { identity } : {}),
         ...(accepted ? { accepted } : {}),
       });
     }

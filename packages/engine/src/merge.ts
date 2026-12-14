@@ -39,7 +39,26 @@ export function subjectOf(f: Pick<Finding, "resource" | "location">): string {
   return `${file}#${name}`;
 }
 
-export function mergeEquivalent<T extends DraftFinding & { acceptComponent?: string | null }>(findings: readonly T[]): T[] {
+/**
+ * What one scanner result is, to tell two of them apart where they share a rule, file and line:
+ * the same advisory on two packages of one lockfile, say. Everything a result carries that the
+ * fingerprint does not read is here (resource, partialFingerprints, package, title and note), so
+ * only a result repeated in full, as when a log is given twice, is the same one.
+ */
+export function occurrenceKey(f: {
+  tool: string;
+  rule?: string | undefined;
+  location?: { file: string; line?: number | undefined } | null | undefined;
+  resource?: string | undefined;
+  partialFingerprints?: string | undefined;
+  identity?: string | undefined;
+  title: string;
+  note?: string | undefined;
+}): string {
+  return [f.tool, f.rule, f.location?.file, f.location?.line, f.resource, f.partialFingerprints, f.identity, f.title, f.note].join("\u0000");
+}
+
+export function mergeEquivalent<T extends DraftFinding & { partialFingerprints?: string; identity?: string; acceptComponent?: string | null }>(findings: readonly T[]): T[] {
   const groups = new Map<string, T[]>();
   for (const f of findings) {
     const canon = canonicalRule(f.rule ?? "");
@@ -50,7 +69,7 @@ export function mergeEquivalent<T extends DraftFinding & { acceptComponent?: str
     const key =
       CANONICAL.has(canon) && f.component
         ? `${f.component}|${canon}|${subjectOf(f)}${f.resource ? "" : `|${f.location?.line ?? ""}`}`
-        : `${f.tool}|${f.rule}|${f.location?.file}|${f.location?.line}`;
+        : occurrenceKey(f);
     // Reports that bind to different components in the layout a component-scoped accept reads (`acceptComponent`)
     // are not one finding: one inside an accepted component must not carry another outside it with it.
     const groupKey = "acceptComponent" in f ? `${key}\u0000${f.acceptComponent ?? ""}` : key;

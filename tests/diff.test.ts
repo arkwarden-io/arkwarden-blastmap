@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { diffDocuments } from "@arkwarden/blastmap-engine/diff";
-import { withFingerprints } from "@arkwarden/blastmap-engine/fingerprint";
+import { fingerprintKey, fnv1a64, withFingerprints } from "@arkwarden/blastmap-engine/fingerprint";
 import type { BlastDocument, Finding } from "@arkwarden/blastmap-engine/format";
 import { importSarif } from "@arkwarden/blastmap-engine/import";
 import { validate } from "@arkwarden/blastmap-engine/validate";
@@ -190,8 +190,12 @@ test("a fingerprint forged between two hits told apart only by partialFingerprin
   const [first, second] = base.findings as [Finding, Finding];
   assert.ok(first.partialDigest && second.partialDigest && first.partialDigest !== second.partialDigest);
   head.findings = [{ ...structuredClone(second), id: "F98", fingerprint: first.fingerprint }];
-  const out = diffDocuments(base, head);
-  assert.deepEqual(out.compare, { base: "base", head: "head", new: 1, fixed: 2, unchanged: 0 });
+  // It is the base's second hit under a wrong number, and matches that one: the first reads as fixed.
+  assert.deepEqual(diffDocuments(base, head).compare, { base: "base", head: "head", new: 0, fixed: 1, unchanged: 1 });
+  // With a digest no base hit has, the borrowed fingerprint matches nothing.
+  const stranger = importSarif(ARCH_API, [semgrep([[10, "three"]])]).findings[0] as Finding;
+  head.findings = [{ ...structuredClone(stranger), id: "F98", fingerprint: first.fingerprint }];
+  assert.deepEqual(diffDocuments(base, head).compare, { base: "base", head: "head", new: 1, fixed: 2, unchanged: 0 });
 });
 
 test("a side written without partialDigest still matches on its fingerprint", () => {
@@ -223,4 +227,63 @@ test("a fixed finding's id and fingerprint stay within 128 characters when suffi
 test("a comparison with more findings than one document holds is refused with a LimitError", () => {
   const many = (prefix: string) => doc(Array.from({ length: 5001 }, (_, i) => ({ rule: `${prefix}${i}`, location: { file: "a" } })));
   assert.throws(() => diffDocuments(many("B"), many("H")), { name: "LimitError", message: /holds 5001 head and 5001 fixed findings, and a blast document holds at most 10000$/ });
+});
+
+/** A Trivy-shaped log: one result per package, all under one advisory in one lockfile and, as Trivy writes it, with no line. */
+const trivy = (packages: string[], version = "1.0.0") => ({
+  version: "2.1.0",
+  runs: [
+    {
+      tool: { driver: { name: "Trivy", rules: [{ id: "CVE-2024-0001", shortDescription: { text: "Prototype pollution" }, properties: { "security-severity": "8.1" } }] } },
+      results: packages.map((pkg) => ({
+        ruleId: "CVE-2024-0001",
+        level: "error",
+        message: { text: `Package: ${pkg}\nInstalled Version: ${version}\nVulnerability CVE-2024-0001\nFixed Version: 2.0.0` },
+        locations: [{ physicalLocation: { artifactLocation: { uri: "api/package-lock.json" }, region: { startLine: 1 } } }],
+      })),
+    },
+  ],
+});
+const deps = (packages: string[], version?: string) => importSarif(ARCH_API, [trivy(packages, version)]);
+
+test("a second package hit by the same advisory in one lockfile is its own finding, and reads as new", () => {
+  const base = deps(["foo"]);
+  const head = deps(["foo", "bar"]);
+  assert.equal(base.findings.length, 1);
+  assert.equal(head.findings.length, 2);
+  assert.deepEqual(diffDocuments(base, head).compare, { base: "base", head: "head", new: 1, fixed: 0, unchanged: 1 });
+});
+
+test("the package that is new is the one reported as new, wherever it sorts", () => {
+  for (const added of ["aaa", "zzz"]) {
+    const out = diffDocuments(deps(["foo"]), deps(["foo", added]));
+    const [fresh] = out.findings.filter((f) => f.change === "new");
+    assert.match(fresh?.title ?? "", new RegExp(`^${added} `), added);
+    assert.equal(out.findings.filter((f) => f.change === "unchanged").length, 1);
+  }
+});
+
+test("replacing one vulnerable package by another under the same advisory is one new and one fixed", () => {
+  assert.deepEqual(diffDocuments(deps(["foo"]), deps(["bar"])).compare, { base: "base", head: "head", new: 1, fixed: 1, unchanged: 0 });
+});
+
+test("a package bumped to another still-vulnerable version stays unchanged", () => {
+  assert.deepEqual(diffDocuments(deps(["foo"], "1.0.0"), deps(["foo"], "1.0.1")).compare, { base: "base", head: "head", new: 0, fixed: 0, unchanged: 1 });
+});
+
+test("a dependency finding's fingerprint is still its key's hash, so one that was unique before keeps it", () => {
+  const [only] = deps(["foo"]).findings as [Finding];
+  assert.equal(only.fingerprint, fnv1a64(fingerprintKey(only)));
+  assert.ok(only.partialDigest, "the package is carried as the digest, outside the key");
+  // Two packages under one advisory share the key and are numbered; the comparison above matches them by package.
+  const both = deps(["foo", "bar"]).findings.map((f) => f.fingerprint);
+  assert.deepEqual(both, [only.fingerprint, `${only.fingerprint}-2`]);
+  // A base written before dependency findings carried a digest is not held to one.
+  const older = deps(["foo"]);
+  for (const f of older.findings) delete f.partialDigest;
+  assert.deepEqual(diffDocuments(older, deps(["foo"])).compare, { base: "base", head: "head", new: 0, fixed: 0, unchanged: 1 });
+});
+
+test("the same result given twice (a log passed twice) is still one finding", () => {
+  assert.equal(importSarif(ARCH_API, [trivy(["foo"]), trivy(["foo"])]).findings.length, 1);
 });

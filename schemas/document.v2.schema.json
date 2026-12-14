@@ -189,7 +189,7 @@
             "description": "Stable across scans, unlike id, and unique within the document. What a comparison matches findings by."
           },
           "partialDigest": {
-            "description": "FNV-1a 64 of the SARIF partialFingerprints a code finding with no resource was fingerprinted with. A comparison checks it when both sides carry it.",
+            "description": "FNV-1a 64 of what tells this finding from another with the same fingerprint key: the SARIF partialFingerprints of a code finding with no resource, or the package of a dependency finding. A comparison checks it when both sides carry it.",
             "type": "string",
             "pattern": "^[0-9a-f]{16}$"
           },

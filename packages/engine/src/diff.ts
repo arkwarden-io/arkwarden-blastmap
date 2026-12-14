@@ -12,7 +12,9 @@
  * anyone can aim at (a pull request controls its file paths and resource names), so a match
  * counts only when the key it hashes (rule, component, subject, and the title where the key
  * uses it) agrees too, and so does `partialDigest` when both sides carry one; a forged
- * collision reads as new. A side without `partialDigest` (written before it existed, or by
+ * collision reads as new. A finding that matches no fingerprint but has a base finding with the same key
+ * and `partialDigest` under another number (one advisory on two packages, with one added) matches that one.
+ * A side without `partialDigest` (written before it existed, or by
  * hand) is not held to it, so upgrading the engine does not turn every such finding new.
  */
 
@@ -49,15 +51,38 @@ export function diffDocuments(base: unknown, head: unknown, { baseLabel = "base"
   const before = parseDocument(base, "Invalid base document");
   const after = parseDocument(head, "Invalid head document");
 
-  // Fingerprints are unique within a document, so each finding has at most one match.
+  // Fingerprints are unique within a document, so each finding has at most one match by fingerprint.
   const pool = new Map(before.findings.map((f) => [f.fingerprint, f]));
-  const findings: Finding[] = after.findings.map((f) => {
+  const matched = after.findings.map((f) => {
     const match = pool.get(f.fingerprint);
     const same =
       match !== undefined &&
       fingerprintKey(match) === fingerprintKey(f) &&
       (match.partialDigest === undefined || f.partialDigest === undefined || match.partialDigest === f.partialDigest);
     if (same) pool.delete(f.fingerprint);
+    return same;
+  });
+
+  // Findings with one key (one advisory on two packages of a lockfile) are numbered by their order, which
+  // an added finding can shift. A head finding with no match by fingerprint therefore also looks for a base
+  // finding that has its key and its `partialDigest` under another number, so the one that is new is the
+  // one that is new, rather than its neighbour.
+  const byIdentity = new Map<string, Finding[]>();
+  for (const f of pool.values()) {
+    if (f.partialDigest === undefined) continue;
+    const key = `${fingerprintKey(f)}\u0001${f.partialDigest}`;
+    byIdentity.set(key, [...(byIdentity.get(key) ?? []), f]);
+  }
+  const findings: Finding[] = after.findings.map((f, i) => {
+    let same = matched[i] as boolean;
+    if (!same && f.partialDigest !== undefined) {
+      const key = `${fingerprintKey(f)}\u0001${f.partialDigest}`;
+      const candidate = byIdentity.get(key)?.shift();
+      if (candidate !== undefined) {
+        pool.delete(candidate.fingerprint);
+        same = true;
+      }
+    }
     return { ...f, change: same ? "unchanged" : "new" };
   });
 

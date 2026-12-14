@@ -353,3 +353,17 @@ test("acceptLayout: two reports of one check that bind to different base compone
   ]);
   assert.deepEqual(withheld, [1]);
 });
+
+test("results that share a rule, file and line but say different things are separate findings; a repeated result is one", () => {
+  const arch = { architecture: { components: [{ id: "api", type: "backend", label: "API", pos: [0, 0], size: [10, 10], match: { paths: ["api/**"] } }], boundaries: [], connections: [] } };
+  const result = (text: string) => ({ ruleId: "js.xss", level: "error", message: { text }, locations: [at("api/a.ts", 4)] });
+  const logOf = (...texts: string[]) => log({ name: "Semgrep", rules: [{ id: "js.xss" }] }, texts.map(result));
+  assert.equal(importSarif(arch, [logOf("a", "b")]).findings.length, 2);
+  assert.equal(importSarif(arch, [logOf("a"), logOf("a")]).findings.length, 1);
+  // The same advisory on two packages is two dependency findings, numbered by package rather than by the order they were written in.
+  const dep = (pkg: string) => ({ ruleId: "CVE-1", level: "error", message: { text: `Package: ${pkg}\nInstalled Version: 1.0.0` }, locations: [at("api/package-lock.json", 1)] });
+  const depLog = (...pkgs: string[]) => log({ name: "Trivy", rules: [{ id: "CVE-1" }] }, pkgs.map(dep));
+  const order = (pkgs: string[]) => importSarif(arch, [depLog(...pkgs)]).findings.map((f) => `${f.fingerprint}:${f.title.split(" ")[0]}`);
+  assert.deepEqual(order(["foo", "bar"]), order(["bar", "foo"]));
+  assert.equal(order(["foo", "bar"]).length, 2);
+});

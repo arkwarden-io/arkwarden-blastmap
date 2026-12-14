@@ -15,7 +15,10 @@
  * location. A code finding with no resource adds the SARIF `partialFingerprints` its
  * scanner gave, which tell apart two hits of one rule in one file without using the line;
  * the finding then carries `partialDigest`, their own FNV-1a 64, so a comparison can check
- * them too without the raw values.
+ * them too without the raw values. A dependency finding carries `partialDigest` too, of the
+ * package it is about, which stays out of the key (so the fingerprints of findings that were
+ * already unique do not change) but tells two packages hit by one advisory in one lockfile
+ * apart in a comparison.
  *
  * The fingerprint is FNV-1a 64 of the key's UTF-8 bytes, as 16 hex digits: pure (no
  * crypto module, which the engine may not import), the same in any language, short and
@@ -94,11 +97,13 @@ export function fingerprintKey(f: FingerprintInput, partial?: string): string {
  * Gives each finding its fingerprint, in list order. Equal keys get `-2`, `-3`… after the
  * first, so every fingerprint in the list is unique. `partial` returns a finding's flattened
  * SARIF `partialFingerprints`, if it had any; a finding whose key reads them also gets
- * `partialDigest`.
+ * `partialDigest`. `identity` returns the package of a dependency finding, which gets
+ * `partialDigest` from it in the same way.
  */
 export function withFingerprints<T extends FingerprintInput>(
   findings: readonly T[],
   partial: (f: T) => string | undefined = () => undefined,
+  identity: (f: T) => string | undefined = () => undefined,
 ): (T & { fingerprint: string; partialDigest?: string })[] {
   const seen = new Map<string, number>();
   return findings.map((f) => {
@@ -106,6 +111,8 @@ export function withFingerprints<T extends FingerprintInput>(
     const hash = fnv1a64(fingerprintKey(f, p));
     const n = (seen.get(hash) ?? 0) + 1;
     seen.set(hash, n);
-    return { ...f, fingerprint: n === 1 ? hash : `${hash}-${n}`, ...(usesPartial(f, p) ? { partialDigest: fnv1a64(p) } : {}) };
+    const who = f.kind === "dependency" ? identity(f) : undefined;
+    const digest = usesPartial(f, p) ? fnv1a64(p) : who ? fnv1a64(who) : undefined;
+    return { ...f, fingerprint: n === 1 ? hash : `${hash}-${n}`, ...(digest ? { partialDigest: digest } : {}) };
   });
 }
