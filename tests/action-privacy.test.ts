@@ -76,7 +76,13 @@ describe("the Action's inputs", () => {
     assert.equal(inputs.comment, "auto");
     assert.equal(inputs.publishMap, "auto");
     assert.equal(inputs.failOn, "none");
+    assert.equal(inputs.onMissingBase, "fail");
     assert.equal(inputs.gate, undefined);
+  });
+
+  it("takes on-missing-base as warn, fail or treat-all-as-new, and refuses anything else", () => {
+    for (const mode of ["warn", "fail", "treat-all-as-new"] as const) assert.equal(readInputs(env({ INPUT_ON_MISSING_BASE: mode })).onMissingBase, mode);
+    assert.throws(() => readInputs(env({ INPUT_ON_MISSING_BASE: "ignore" })), /input on-missing-base must be "warn", "fail", "treat-all-as-new"/);
   });
 
   it("takes the findings gate as exactly pass, fail or inconclusive, and empty as none", () => {

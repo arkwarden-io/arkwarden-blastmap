@@ -4,7 +4,7 @@
 import { type BlastDocument, type Finding, SEVERITIES, type Severity } from "@arkwarden/blastmap-engine/format";
 import { compareText } from "@arkwarden/blastmap-engine/text";
 
-import type { FailOn, Gate } from "./inputs.ts";
+import type { FailOn, Gate, OnMissingBase } from "./inputs.ts";
 
 /**
  * The job summary and the pull-request comment, from a blast document (a comparison when
@@ -79,14 +79,51 @@ const THRESHOLD: Record<Exclude<FailOn, "none">, readonly Severity[]> = {
   "new-high": ["critical", "high"],
 };
 
+export type FailOnVerdict = {
+  evaluated: boolean;
+  count: number;
+  failed: boolean;
+  /** Set when `fail-on` was asked for and there was no base to compare with. */
+  missingBase?: true;
+};
+
 /**
- * What `fail-on` decides. Without a comparison nothing is new, so it is not evaluated
- * (`evaluated: false`) rather than failing every finding of a first run.
+ * What `fail-on` decides. Without a comparison nothing is new, so what happens is
+ * `onMissingBase`'s to say: `warn` leaves it not evaluated (`evaluated: false`), `fail` fails with
+ * `missingBase` set, and `treat-all-as-new` counts every open finding as new.
  */
-export function evaluateFailOn(counts: Counts, failOn: FailOn): { evaluated: boolean; count: number; failed: boolean } {
-  if (failOn === "none" || !counts.compared) return { evaluated: false, count: 0, failed: false };
+export function evaluateFailOn(counts: Counts, failOn: FailOn, onMissingBase: OnMissingBase = "warn"): FailOnVerdict {
+  if (failOn === "none") return { evaluated: false, count: 0, failed: false };
+  if (!counts.compared) {
+    if (onMissingBase === "treat-all-as-new") {
+      const count = THRESHOLD[failOn].reduce((n, s) => n + counts.open[s], 0);
+      return { evaluated: true, count, failed: count > 0, missingBase: true };
+    }
+    return { evaluated: false, count: 0, failed: onMissingBase === "fail", missingBase: true };
+  }
   const count = THRESHOLD[failOn].reduce((n, s) => n + counts.newBySeverity[s], 0);
   return { evaluated: true, count, failed: count > 0 };
+}
+
+/**
+ * The `fail-on` state as one line for the comment and the job summary: fixed text, a severity and
+ * counts, no finding, so it is shown on a public repository too. Empty when `fail-on` is off.
+ */
+export function failOnLine(failOn: FailOn, onMissingBase: OnMissingBase, verdict: FailOnVerdict): string {
+  if (failOn === "none") return "";
+  const head = `**Gate (fail-on \`${failOn}\`)`;
+  const floor = failOn === "new-critical" ? "critical" : "high";
+  if (!verdict.missingBase) {
+    return verdict.failed
+      ? `${head}: fail.** This change introduces ${verdict.count} finding(s) at or above ${floor}.`
+      : `${head}: pass.** This change introduces no finding at or above ${floor}.`;
+  }
+  const mode = `\`on-missing-base: ${onMissingBase}\``;
+  if (onMissingBase === "warn") return `${head}: not evaluated.** There is no base to compare with, so nothing was checked (${mode}). This is not a pass.`;
+  if (onMissingBase === "fail") {
+    return `${head}: fail.** There is no base to compare with, so the gate cannot tell what is new (${mode}). Run the workflow on the default branch to save a base, or set \`on-missing-base\` to \`warn\` or \`treat-all-as-new\`.`;
+  }
+  return `${head}: ${verdict.failed ? "fail" : "pass"}.** There is no base to compare with, so every open finding counts as new (${mode}): ${verdict.count} at or above ${floor}.`;
 }
 
 const ENTITY = new Set(["&", "<", ">", '"', "'", "|", "@"]);
@@ -148,8 +185,8 @@ const WITHHELD =
   "Set the Action's `comment` input to `full` to publish them._";
 
 /** The job summary. With `details` false it carries counts only. A `gate` adds its verdict under the heading. */
-export function renderSummary(doc: BlastDocument, counts: Counts, base: BaseState, details: boolean, gate?: Gate): string {
-  const out = ["## ArkWarden Blastmap", "", ...(gate ? [GATE_LINE[gate], ""] : []), md(base.detail, 400), "", ...noteLines(base)];
+export function renderSummary(doc: BlastDocument, counts: Counts, base: BaseState, details: boolean, gate?: Gate, failOnText = ""): string {
+  const out = ["## ArkWarden Blastmap", "", ...(gate ? [GATE_LINE[gate], ""] : []), ...(failOnText ? [failOnText, ""] : []), md(base.detail, 400), "", ...noteLines(base)];
   out.push(counts.compared ? "| Severity | Findings | New | Fixed |" : "| Severity | Findings |");
   out.push(counts.compared ? "| --- | ---: | ---: | ---: |" : "| --- | ---: |");
   for (const s of SEVERITIES) {
@@ -184,6 +221,7 @@ export function renderComment(
   details: boolean,
   marker: string,
   gate?: Gate,
+  failOnText = "",
 ): string {
   const tally = counts.compared ? `${counts.new} new, ${counts.fixed} fixed` : `${counts.findings} finding(s), with no base to compare against`;
   if (mode === "summary") {
@@ -191,9 +229,9 @@ export function renderComment(
       ? "details are in the job summary for people with access."
       : "details are withheld because this repository is public (see the Action's `comment` input).";
     const notes = noteLines(base).join("\n");
-    return `${marker}\n**ArkWarden Blastmap ran:** ${tally}. Finding ${pointer}\n${gate ? `\n${GATE_LINE[gate]}\n` : ""}${notes ? `\n${notes}` : ""}`;
+    return `${marker}\n**ArkWarden Blastmap ran:** ${tally}. Finding ${pointer}\n${gate ? `\n${GATE_LINE[gate]}\n` : ""}${failOnText ? `\n${failOnText}\n` : ""}${notes ? `\n${notes}` : ""}`;
   }
-  const out = [marker, "## ArkWarden Blastmap", "", ...(gate ? [GATE_LINE[gate], ""] : []), md(base.detail, 400), "", ...noteLines(base), `**${tally}.**`, ""];
+  const out = [marker, "## ArkWarden Blastmap", "", ...(gate ? [GATE_LINE[gate], ""] : []), ...(failOnText ? [failOnText, ""] : []), md(base.detail, 400), "", ...noteLines(base), `**${tally}.**`, ""];
   if (counts.compared) {
     const added = listed(doc, "new");
     out.push("### New findings", "", ...(added.length ? findingTable(doc, added, 20) : ["None."]));

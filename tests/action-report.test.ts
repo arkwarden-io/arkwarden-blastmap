@@ -8,7 +8,7 @@ import { diffDocuments } from "@arkwarden/blastmap-engine/diff";
 import type { BlastDocument, Finding } from "@arkwarden/blastmap-engine/format";
 
 import { stickyMarker } from "../action/src/comment.ts";
-import { countFindings, evaluateFailOn, md, renderComment, renderSummary } from "../action/src/report.ts";
+import { countFindings, evaluateFailOn, failOnLine, md, renderComment, renderSummary } from "../action/src/report.ts";
 import { readExample } from "./helpers.ts";
 
 const head = readExample("checkout-platform.blast.json") as BlastDocument;
@@ -90,8 +90,27 @@ describe("the Action's counts and fail-on", () => {
     assert.deepEqual(evaluateFailOn(counts, "none"), { evaluated: false, count: 0, failed: false });
   });
 
-  it("does not evaluate fail-on without a base", () => {
-    assert.deepEqual(evaluateFailOn(countFindings(head), "new-high"), { evaluated: false, count: 0, failed: false });
+  it("without a base, on-missing-base decides: warn does not evaluate, fail fails, treat-all-as-new counts every open finding", () => {
+    const counts = countFindings(head);
+    assert.deepEqual(evaluateFailOn(counts, "new-high"), { evaluated: false, count: 0, failed: false, missingBase: true });
+    assert.deepEqual(evaluateFailOn(counts, "new-high", "warn"), { evaluated: false, count: 0, failed: false, missingBase: true });
+    assert.deepEqual(evaluateFailOn(counts, "new-high", "fail"), { evaluated: false, count: 0, failed: true, missingBase: true });
+    const all = evaluateFailOn(counts, "new-high", "treat-all-as-new");
+    assert.deepEqual(all, { evaluated: true, count: counts.open.critical + counts.open.high, failed: counts.open.critical + counts.open.high > 0, missingBase: true });
+    assert.ok(all.count > 0);
+    assert.equal(evaluateFailOn(counts, "new-critical", "treat-all-as-new").count, counts.open.critical);
+    assert.deepEqual(evaluateFailOn(counts, "none", "fail"), { evaluated: false, count: 0, failed: false });
+  });
+
+  it("shows the fail-on state as one fixed line, counts only", () => {
+    const counts = countFindings(head);
+    const line = (onMissing: "warn" | "fail" | "treat-all-as-new") => failOnLine("new-high", onMissing, evaluateFailOn(counts, "new-high", onMissing));
+    assert.match(line("warn"), /^\*\*Gate \(fail-on `new-high`\): not evaluated\.\*\* .*not a pass/);
+    assert.match(line("fail"), /^\*\*Gate \(fail-on `new-high`\): fail\.\*\* .*on-missing-base: fail/);
+    assert.match(line("treat-all-as-new"), /^\*\*Gate \(fail-on `new-high`\): fail\.\*\* .*every open finding counts as new/);
+    assert.match(failOnLine("new-high", "fail", evaluateFailOn(countFindings(diff), "new-critical")), /: pass\./);
+    assert.match(failOnLine("new-high", "fail", evaluateFailOn(countFindings(diff), "new-high")), /: fail\.\*\* This change introduces 1 finding\(s\) at or above high/);
+    assert.equal(failOnLine("none", "fail", evaluateFailOn(counts, "none")), "");
   });
 
   it("ignores an accepted new finding", () => {

@@ -62,9 +62,17 @@ inputs:
   fail-on:
     description: >-
       Fail the step when the comparison with the base introduces a finding at or above a severity:
-      `none`, `new-critical` or `new-high`. Not evaluated (a warning) when there is no base to compare with.
+      `none`, `new-critical` or `new-high`. With no base to compare with on a pull request, `on-missing-base` decides.
     required: false
     default: none
+  on-missing-base:
+    description: >-
+      What `fail-on` does on a pull request when there is no base document to compare with (a first run,
+      an expired artifact, no `actions: read`, a renamed workflow, `base: none`). `fail`: fail the step,
+      saying why. `treat-all-as-new`: judge every open finding as new. `warn`: warn and pass (the gate is
+      then not evaluated, and the comment says so). The comment and the job summary show the gate's state.
+    required: false
+    default: fail
   gate:
     description: >-
       ArkWarden Scan's verdict, to show near the top of the comment and the job summary: pass its
@@ -126,6 +134,7 @@ runs:
         INPUT_COMMENT: ${{ inputs.comment }}
         INPUT_PUBLISH_MAP: ${{ inputs.publish-map }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_ON_MISSING_BASE: ${{ inputs.on-missing-base }}
         INPUT_GATE: ${{ inputs.gate }}
         INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
       run: node "$GITHUB_ACTION_PATH/dist/index.mjs"

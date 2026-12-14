@@ -111,7 +111,12 @@ has no run with that artifact, it falls back to the latest successful run that
 has one, and the summary says so: a finding the base branch gained or lost
 since the base commit may then show as new or fixed. When there is none (the
 first run, an expired artifact, a missing `actions: read`) the summary says why
-and shows the pull request's findings alone; `fail-on` is then not evaluated.
+and shows the pull request's findings alone. What `fail-on` does then is the
+`on-missing-base` input's to say: by default (`fail`) the step fails with that
+reason, so a required check is never green merely because there was nothing to
+compare with; `treat-all-as-new` judges every open finding of the pull request
+as new; `warn` only warns, and the comment says the gate was not evaluated.
+The comment and the job summary show the gate's state either way.
 `base: <path>` compares with a blast document an earlier step wrote instead,
 and `base: none` turns both the lookup and the saving off.
 
@@ -142,7 +147,8 @@ see "Other scanners".
 | `base` | `artifact` | `artifact`, `none`, or the path of a base blast document. |
 | `comment` | `auto` | `full`, `summary`, `off`; `auto` is `full` on private and internal repositories, `summary` on public ones. |
 | `publish-map` | `auto` | `true`, `false`; `auto` uploads the HTML map as the `blastmap-map` artifact on private and internal repositories only. |
-| `fail-on` | `none` | `new-critical` or `new-high` fails the step when the pull request introduces such a finding. |
+| `fail-on` | `none` | `new-critical` or `new-high` fails the step when the pull request introduces such a finding. With no base to compare with, `on-missing-base` decides. |
+| `on-missing-base` | `fail` | What `fail-on` does on a pull request with no base document (a first run, an expired artifact, no `actions: read`, a renamed workflow, `base: none`): `fail` fails the step with the reason, `treat-all-as-new` counts every open finding as new, `warn` warns and passes. Not used outside a pull request. |
 | `gate` | (empty) | ArkWarden Scan's `findings-gate` output: `pass`, `fail` or `inconclusive`, shown in the comment and the job summary; any other value fails the run. Display only: it does not change `fail-on`. Empty shows nothing. |
 | `github-token` | `github.token` | Token for the artifact lookup and the comment. |
 

@@ -422,10 +422,70 @@ describe("the Action's run, other paths", () => {
     const file = await runExample({ event: "pull_request", payload: PR("private"), inputs: { INPUT_BASE: "base.blast.json", INPUT_COMMENT: "off" } });
     assert.equal(file.code, 0);
     assert.match(file.summary, /Compared with the base document base\\\.blast\\\.json/);
-    const none = await runExample({ event: "pull_request", payload: PR("private"), inputs: { INPUT_BASE: "none", INPUT_COMMENT: "off", INPUT_FAIL_ON: "new-critical" } });
+    const none = await runExample({ event: "pull_request", payload: PR("private"), inputs: { INPUT_BASE: "none", INPUT_COMMENT: "off", INPUT_FAIL_ON: "new-critical", INPUT_ON_MISSING_BASE: "warn" } });
     assert.equal(none.code, 0);
     assert.match(none.summary, /Base comparison is off/);
     assert.match(none.log, /::warning::fail-on new-critical was not evaluated/);
+  });
+
+  describe("fail-on with no base (on-missing-base)", () => {
+    const noBase = { INPUT_BASE: "none", INPUT_FAIL_ON: "new-high" };
+
+    it("fails by default, with the reason in the log, the job summary and the comment", async () => {
+      const r = await runExample({ event: "pull_request", payload: PR("private"), inputs: noBase });
+      assert.equal(r.code, 1);
+      assert.match(r.log, /::error::fail-on new-high: Base comparison is off \(base: none\).*cannot tell what this change introduces.*on-missing-base/);
+      assert.match(r.summary, /^\*\*Gate \(fail-on `new-high`\): fail\.\*\* There is no base to compare with/m);
+      assert.match(r.summary, /on-missing-base: fail/);
+      assert.match(r.posted[0] ?? "", /\*\*Gate \(fail-on `new-high`\): fail\.\*\* There is no base to compare with/);
+    });
+
+    it("fails when the base artifact cannot be found (no token)", async () => {
+      const r = await runExample({ event: "pull_request", payload: PR("private"), inputs: { INPUT_FAIL_ON: "new-high", INPUT_GITHUB_TOKEN: "" } });
+      assert.equal(r.code, 1);
+      assert.match(r.log, /::error::fail-on new-high: No base document to compare with \(no github-token/);
+    });
+
+    it("warn keeps the old behaviour and says the gate was not evaluated, in the comment too", async () => {
+      const r = await runExample({ event: "pull_request", payload: PR("private"), inputs: { ...noBase, INPUT_ON_MISSING_BASE: "warn" } });
+      assert.equal(r.code, 0);
+      assert.match(r.log, /::warning::fail-on new-high was not evaluated/);
+      assert.match(r.posted[0] ?? "", /\*\*Gate \(fail-on `new-high`\): not evaluated\.\*\*.*not a pass/);
+    });
+
+    it("treat-all-as-new judges every open finding, and passes when none is at that severity", async () => {
+      const r = await runExample({ event: "pull_request", payload: PR("private"), inputs: { ...noBase, INPUT_ON_MISSING_BASE: "treat-all-as-new" } });
+      assert.equal(r.code, 1);
+      assert.match(r.log, /::error::fail-on new-high: with no base to compare with, every open finding counts as new, and \d+ are at or above that severity/);
+      assert.match(r.posted[0] ?? "", /every open finding counts as new/);
+      const sarif = JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "Semgrep" } }, results: [{ ruleId: "minor", level: "note" }] }] });
+      const ok = await runExample({ event: "pull_request", payload: PR("private"), inputs: { ...noBase, INPUT_ON_MISSING_BASE: "treat-all-as-new", INPUT_SARIF: "minor.sarif" }, files: { "minor.sarif": sarif } });
+      assert.equal(ok.code, 0);
+      assert.match(ok.log, /::warning::fail-on new-high: .*Every open finding was counted as new/);
+      assert.match(ok.posted[0] ?? "", /Gate \(fail-on `new-high`\): pass\.\*\* There is no base/);
+    });
+
+    it("shows the line on a public repository too, with counts and no finding", async () => {
+      const r = await runExample({ event: "pull_request", payload: PR("public"), inputs: noBase });
+      assert.equal(r.code, 1);
+      assert.match(r.posted[0] ?? "", /Gate \(fail-on `new-high`\): fail/);
+      assert.doesNotMatch(r.posted[0] ?? "", /###/);
+    });
+
+    it("is not asked of a push, where nothing is introduced: that only warns, as before", async () => {
+      const r = await runExample({ event: "push", payload: { ref: "refs/heads/main", repository: { visibility: "private", default_branch: "main" } }, inputs: { INPUT_FAIL_ON: "new-high" } });
+      assert.equal(r.code, 0);
+      assert.match(r.log, /::warning::fail-on new-high was not evaluated/);
+    });
+
+    it("leaves a run with a base, and a run without fail-on, as they were", async () => {
+      const withBase = await runExample({ event: "pull_request", payload: PR("private"), runSha: "b".repeat(40), inputs: { INPUT_FAIL_ON: "new-critical" } });
+      assert.equal(withBase.code, 0);
+      assert.match(withBase.posted[0] ?? "", /Gate \(fail-on `new-critical`\): pass\.\*\* This change introduces no finding at or above critical/);
+      const off = await runExample({ event: "pull_request", payload: PR("private"), inputs: { INPUT_BASE: "none" } });
+      assert.equal(off.code, 0);
+      assert.doesNotMatch(off.posted[0] ?? "", /Gate \(fail-on/);
+    });
   });
 
   it("shows the findings gate in the comment and the job summary, and leaves fail-on to decide the step", async () => {

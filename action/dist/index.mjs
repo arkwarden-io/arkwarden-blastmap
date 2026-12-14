@@ -21882,6 +21882,7 @@ function readInputs(env) {
     publishMap: oneOf("publish-map", input2(env, "publish-map") ?? "auto", ["auto", "true", "false"]),
     githubToken: input2(env, "github-token"),
     failOn: oneOf("fail-on", input2(env, "fail-on") ?? "none", ["none", "new-critical", "new-high"]),
+    onMissingBase: oneOf("on-missing-base", input2(env, "on-missing-base") ?? "fail", ["warn", "fail", "treat-all-as-new"]),
     gate: gate === void 0 ? void 0 : oneOf("gate", gate, ["pass", "fail", "inconclusive"])
   };
 }
@@ -22017,10 +22018,31 @@ var THRESHOLD = {
   "new-critical": ["critical"],
   "new-high": ["critical", "high"]
 };
-function evaluateFailOn(counts, failOn) {
-  if (failOn === "none" || !counts.compared) return { evaluated: false, count: 0, failed: false };
+function evaluateFailOn(counts, failOn, onMissingBase = "warn") {
+  if (failOn === "none") return { evaluated: false, count: 0, failed: false };
+  if (!counts.compared) {
+    if (onMissingBase === "treat-all-as-new") {
+      const count2 = THRESHOLD[failOn].reduce((n, s) => n + counts.open[s], 0);
+      return { evaluated: true, count: count2, failed: count2 > 0, missingBase: true };
+    }
+    return { evaluated: false, count: 0, failed: onMissingBase === "fail", missingBase: true };
+  }
   const count = THRESHOLD[failOn].reduce((n, s) => n + counts.newBySeverity[s], 0);
   return { evaluated: true, count, failed: count > 0 };
+}
+function failOnLine(failOn, onMissingBase, verdict) {
+  if (failOn === "none") return "";
+  const head = `**Gate (fail-on \`${failOn}\`)`;
+  const floor = failOn === "new-critical" ? "critical" : "high";
+  if (!verdict.missingBase) {
+    return verdict.failed ? `${head}: fail.** This change introduces ${verdict.count} finding(s) at or above ${floor}.` : `${head}: pass.** This change introduces no finding at or above ${floor}.`;
+  }
+  const mode = `\`on-missing-base: ${onMissingBase}\``;
+  if (onMissingBase === "warn") return `${head}: not evaluated.** There is no base to compare with, so nothing was checked (${mode}). This is not a pass.`;
+  if (onMissingBase === "fail") {
+    return `${head}: fail.** There is no base to compare with, so the gate cannot tell what is new (${mode}). Run the workflow on the default branch to save a base, or set \`on-missing-base\` to \`warn\` or \`treat-all-as-new\`.`;
+  }
+  return `${head}: ${verdict.failed ? "fail" : "pass"}.** There is no base to compare with, so every open finding counts as new (${mode}): ${verdict.count} at or above ${floor}.`;
 }
 var ENTITY = /* @__PURE__ */ new Set(["&", "<", ">", '"', "'", "|", "@"]);
 var PUNCTUATION = /* @__PURE__ */ new Set(["\\", "`", "*", "_", "{", "}", "[", "]", "(", ")", "#", "+", "-", ".", "!", "~", ":", "="]);
@@ -22057,8 +22079,8 @@ var GATE_LINE = {
   inconclusive: "**Findings gate (ArkWarden Scan): inconclusive.** The scan could not reach a verdict (a scanner did not run, a root could not be validated or initialised, or the scan crashed). This is not a pass."
 };
 var WITHHELD = "_Finding details are withheld: this repository is public, and anyone can read a public run's job summary. Set the Action's `comment` input to `full` to publish them._";
-function renderSummary(doc, counts, base, details, gate) {
-  const out = ["## ArkWarden Blastmap", "", ...gate ? [GATE_LINE[gate], ""] : [], md(base.detail, 400), "", ...noteLines(base)];
+function renderSummary(doc, counts, base, details, gate, failOnText = "") {
+  const out = ["## ArkWarden Blastmap", "", ...gate ? [GATE_LINE[gate], ""] : [], ...failOnText ? [failOnText, ""] : [], md(base.detail, 400), "", ...noteLines(base)];
   out.push(counts.compared ? "| Severity | Findings | New | Fixed |" : "| Severity | Findings |");
   out.push(counts.compared ? "| --- | ---: | ---: | ---: |" : "| --- | ---: |");
   for (const s of SEVERITIES) {
@@ -22080,7 +22102,7 @@ function renderSummary(doc, counts, base, details, gate) {
   }
   return out.join("\n");
 }
-function renderComment(doc, counts, base, mode, details, marker, gate) {
+function renderComment(doc, counts, base, mode, details, marker, gate, failOnText = "") {
   const tally = counts.compared ? `${counts.new} new, ${counts.fixed} fixed` : `${counts.findings} finding(s), with no base to compare against`;
   if (mode === "summary") {
     const pointer = details ? "details are in the job summary for people with access." : "details are withheld because this repository is public (see the Action's `comment` input).";
@@ -22089,10 +22111,12 @@ function renderComment(doc, counts, base, mode, details, marker, gate) {
 **ArkWarden Blastmap ran:** ${tally}. Finding ${pointer}
 ${gate ? `
 ${GATE_LINE[gate]}
+` : ""}${failOnText ? `
+${failOnText}
 ` : ""}${notes ? `
 ${notes}` : ""}`;
   }
-  const out = [marker, "## ArkWarden Blastmap", "", ...gate ? [GATE_LINE[gate], ""] : [], md(base.detail, 400), "", ...noteLines(base), `**${tally}.**`, ""];
+  const out = [marker, "## ArkWarden Blastmap", "", ...gate ? [GATE_LINE[gate], ""] : [], ...failOnText ? [failOnText, ""] : [], md(base.detail, 400), "", ...noteLines(base), `**${tally}.**`, ""];
   if (counts.compared) {
     const added = listed(doc, "new");
     out.push("### New findings", "", ...added.length ? findingTable(doc, added, 20) : ["None."]);
@@ -22317,7 +22341,10 @@ async function execute(host, workflow) {
   }
   if (policyNotes.length > 0) base = { ...base, notes: policyNotes };
   const counts = countFindings(doc);
-  workflow.summary(renderSummary(doc, counts, base, privacy.details, inputs.gate));
+  const onMissingBase = pr ? inputs.onMissingBase : "warn";
+  const verdict = evaluateFailOn(counts, inputs.failOn, onMissingBase);
+  const gateStatus = pr ? failOnLine(inputs.failOn, onMissingBase, verdict) : "";
+  workflow.summary(renderSummary(doc, counts, base, privacy.details, inputs.gate, gateStatus));
   const outDir = join(host.env.RUNNER_TEMP || tmpdir(), OUTPUT_DIR);
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
@@ -22353,14 +22380,23 @@ async function execute(host, workflow) {
   }
   if (pr && privacy.comment !== "off") {
     const marker = stickyMarker(toPosix(relative2(root, archPath)));
-    await postComment(workflow, github, pr.number, renderComment(doc, counts, base, privacy.comment, privacy.details, marker, inputs.gate), marker);
+    await postComment(workflow, github, pr.number, renderComment(doc, counts, base, privacy.comment, privacy.details, marker, inputs.gate, gateStatus), marker);
   }
-  const verdict = evaluateFailOn(counts, inputs.failOn);
-  if (inputs.failOn !== "none" && !verdict.evaluated) {
-    workflow.warning(`fail-on ${inputs.failOn} was not evaluated: there was no base document to compare with`);
+  if (verdict.missingBase) {
+    if (verdict.failed && !verdict.evaluated) {
+      workflow.error(
+        `fail-on ${inputs.failOn}: ${base.detail} The gate cannot tell what this change introduces. Run the workflow on the default branch to save a base, or set on-missing-base to warn or treat-all-as-new.`
+      );
+      return 1;
+    }
+    workflow.warning(
+      verdict.evaluated ? `fail-on ${inputs.failOn}: ${base.detail} Every open finding was counted as new.` : `fail-on ${inputs.failOn} was not evaluated: there was no base document to compare with`
+    );
   }
   if (verdict.failed) {
-    workflow.error(`fail-on ${inputs.failOn}: this change introduces ${verdict.count} finding(s) at or above that severity`);
+    workflow.error(
+      verdict.missingBase ? `fail-on ${inputs.failOn}: with no base to compare with, every open finding counts as new, and ${verdict.count} are at or above that severity` : `fail-on ${inputs.failOn}: this change introduces ${verdict.count} finding(s) at or above that severity`
+    );
     return 1;
   }
   return 0;

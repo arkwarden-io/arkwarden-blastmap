@@ -17,7 +17,7 @@ import { type GitHub, GitHubApiError, REPOSITORY } from "./github.ts";
 import { readInputs, resolveInside } from "./inputs.ts";
 import { fetchBasePolicy, judgeWithBasePolicy } from "./policy.ts";
 import { resolvePrivacy } from "./privacy.ts";
-import { type BaseState, countFindings, evaluateFailOn, renderComment, renderSummary } from "./report.ts";
+import { type BaseState, countFindings, evaluateFailOn, failOnLine, renderComment, renderSummary } from "./report.ts";
 import { findFiles, readRegularFile, safeSourceReader } from "./safe-fs.ts";
 import { ActionError, createWorkflow, type Host, type Workflow } from "./workflow.ts";
 
@@ -182,7 +182,11 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   if (policyNotes.length > 0) base = { ...base, notes: policyNotes };
 
   const counts = countFindings(doc);
-  workflow.summary(renderSummary(doc, counts, base, privacy.details, inputs.gate));
+  // What `fail-on` does with no base is the input's to say on a pull request; a push has nothing to introduce, so it only warns.
+  const onMissingBase = pr ? inputs.onMissingBase : "warn";
+  const verdict = evaluateFailOn(counts, inputs.failOn, onMissingBase);
+  const gateStatus = pr ? failOnLine(inputs.failOn, onMissingBase, verdict) : "";
+  workflow.summary(renderSummary(doc, counts, base, privacy.details, inputs.gate, gateStatus));
 
   const outDir = join(host.env.RUNNER_TEMP || tmpdir(), OUTPUT_DIR);
   rmSync(outDir, { recursive: true, force: true });
@@ -225,15 +229,28 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
 
   if (pr && privacy.comment !== "off") {
     const marker = stickyMarker(toPosix(relative(root, archPath)));
-    await postComment(workflow, github, pr.number, renderComment(doc, counts, base, privacy.comment, privacy.details, marker, inputs.gate), marker);
+    await postComment(workflow, github, pr.number, renderComment(doc, counts, base, privacy.comment, privacy.details, marker, inputs.gate, gateStatus), marker);
   }
 
-  const verdict = evaluateFailOn(counts, inputs.failOn);
-  if (inputs.failOn !== "none" && !verdict.evaluated) {
-    workflow.warning(`fail-on ${inputs.failOn} was not evaluated: there was no base document to compare with`);
+  if (verdict.missingBase) {
+    if (verdict.failed && !verdict.evaluated) {
+      workflow.error(
+        `fail-on ${inputs.failOn}: ${base.detail} The gate cannot tell what this change introduces. Run the workflow on the default branch to save a base, or set on-missing-base to warn or treat-all-as-new.`,
+      );
+      return 1;
+    }
+    workflow.warning(
+      verdict.evaluated
+        ? `fail-on ${inputs.failOn}: ${base.detail} Every open finding was counted as new.`
+        : `fail-on ${inputs.failOn} was not evaluated: there was no base document to compare with`,
+    );
   }
   if (verdict.failed) {
-    workflow.error(`fail-on ${inputs.failOn}: this change introduces ${verdict.count} finding(s) at or above that severity`);
+    workflow.error(
+      verdict.missingBase
+        ? `fail-on ${inputs.failOn}: with no base to compare with, every open finding counts as new, and ${verdict.count} are at or above that severity`
+        : `fail-on ${inputs.failOn}: this change introduces ${verdict.count} finding(s) at or above that severity`,
+    );
     return 1;
   }
   return 0;

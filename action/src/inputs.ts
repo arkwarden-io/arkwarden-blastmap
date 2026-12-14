@@ -11,6 +11,13 @@ import { ActionError } from "./workflow.ts";
 export type FailOn = "none" | "new-critical" | "new-high";
 
 /**
+ * What `fail-on` does on a pull request when there is no base document to compare with (a first
+ * run, an expired artifact, a missing `actions: read`, a renamed workflow): `fail` fails the step
+ * with the reason, `treat-all-as-new` judges every open finding as new, `warn` only warns.
+ */
+export type OnMissingBase = "warn" | "fail" | "treat-all-as-new";
+
+/**
  * ArkWarden Scan's `findings-gate` verdict, shown in the comment and the job summary and
  * nothing else: it never changes what `fail-on` decides.
  */
@@ -33,6 +40,7 @@ export type Inputs = {
   publishMap: PublishMapInput;
   githubToken: string | undefined;
   failOn: FailOn;
+  onMissingBase: OnMissingBase;
   /** Undefined when the input is empty: nothing is shown. */
   gate: Gate | undefined;
 };
@@ -73,6 +81,7 @@ export function readInputs(env: Readonly<Record<string, string | undefined>>): I
     publishMap: oneOf("publish-map", input(env, "publish-map") ?? "auto", ["auto", "true", "false"] as const),
     githubToken: input(env, "github-token"),
     failOn: oneOf("fail-on", input(env, "fail-on") ?? "none", ["none", "new-critical", "new-high"] as const),
+    onMissingBase: oneOf("on-missing-base", input(env, "on-missing-base") ?? "fail", ["warn", "fail", "treat-all-as-new"] as const),
     gate: gate === undefined ? undefined : oneOf("gate", gate, ["pass", "fail", "inconclusive"] as const),
   };
 }
