@@ -78,6 +78,9 @@ const resultSchema = z.looseObject({
   ruleId: lenient(z.string()),
   ruleIndex: lenient(z.number().int()),
   level: lenient(z.string()),
+  // What the result is (SARIF 3.27.9, "fail" when absent) and how it stands against the baseline run the scanner compared with (3.27.24).
+  kind: lenient(z.string()),
+  baselineState: lenient(z.string()),
   message: lenient(text),
   locations: lenient(z.array(z.looseObject({ physicalLocation: lenient(physicalLocation), logicalLocations }))),
   logicalLocations,
@@ -338,7 +341,8 @@ function locationOf(physical: z.infer<typeof physicalLocation> | undefined, base
 /**
  * One entry per SARIF result, across every run in the log. Throws when `log` is not SARIF.
  * `onWarning` hears, as counts, about results skipped or locations dropped for being too long,
- * and about ArkWarden results left out for not being security findings.
+ * about ArkWarden results left out for not being security findings, and about results left out
+ * for not being open findings.
  */
 export function readSarif(log: unknown, onWarning?: (warning: string) => void): RawFinding[] {
   const parsed = sarifSchema.safeParse(log);
@@ -346,6 +350,7 @@ export function readSarif(log: unknown, onWarning?: (warning: string) => void): 
   // What was cut short, reported once at the end as counts.
   const tooLong = { rules: 0, paths: 0 };
   let notSecurity = 0;
+  let notOpen = 0;
   const out: RawFinding[] = [];
   for (const run of parsed.data.runs) {
     const driver = run.tool?.driver;
@@ -356,6 +361,12 @@ export function readSarif(log: unknown, onWarning?: (warning: string) => void): 
     const attribute = attributionOf(run);
 
     for (const result of run.results ?? []) {
+      // A pass, a check that does not apply, and a result the baseline run had but this one does
+      // not (a finding that went away, which Scan writes at level "none") are not open findings.
+      if (result.kind === "pass" || result.kind === "notApplicable" || result.baselineState === "absent") {
+        notOpen++;
+        continue;
+      }
       const rule = (result.ruleIndex === undefined ? undefined : rules[result.ruleIndex]) ?? byId.get(result.ruleId);
       const fullId = result.ruleId ?? rule?.id ?? "unknown";
       if (attribute === arkwarden) {
@@ -435,6 +446,7 @@ export function readSarif(log: unknown, onWarning?: (warning: string) => void): 
   }
   if (tooLong.rules) onWarning?.(`skipped ${tooLong.rules} SARIF result(s) whose rule id is longer than ${MAX_LINE} characters`);
   if (notSecurity) onWarning?.(`left out ${notSecurity} ArkWarden SARIF result(s) whose arkwarden/category is not security`);
+  if (notOpen) onWarning?.(`left out ${notOpen} SARIF result(s) that are not open findings (a pass, not applicable, or absent from the baseline run)`);
   if (tooLong.paths) onWarning?.(`dropped ${tooLong.paths} SARIF location(s) whose path is longer than ${MAX_LINE} characters`);
   return out;
 }

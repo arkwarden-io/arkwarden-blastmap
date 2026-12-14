@@ -21148,6 +21148,9 @@ var resultSchema = external_exports.looseObject({
   ruleId: lenient(external_exports.string()),
   ruleIndex: lenient(external_exports.number().int()),
   level: lenient(external_exports.string()),
+  // What the result is (SARIF 3.27.9, "fail" when absent) and how it stands against the baseline run the scanner compared with (3.27.24).
+  kind: lenient(external_exports.string()),
+  baselineState: lenient(external_exports.string()),
   message: lenient(text),
   locations: lenient(external_exports.array(external_exports.looseObject({ physicalLocation: lenient(physicalLocation), logicalLocations }))),
   logicalLocations,
@@ -21318,6 +21321,7 @@ function readSarif(log, onWarning) {
   if (!parsed.success) throw new Error("not a SARIF log: missing runs[]");
   const tooLong = { rules: 0, paths: 0 };
   let notSecurity = 0;
+  let notOpen = 0;
   const out = [];
   for (const run2 of parsed.data.runs) {
     const driver = run2.tool?.driver;
@@ -21327,6 +21331,10 @@ function readSarif(log, onWarning) {
     const baseIds = run2.originalUriBaseIds;
     const attribute = attributionOf(run2);
     for (const result of run2.results ?? []) {
+      if (result.kind === "pass" || result.kind === "notApplicable" || result.baselineState === "absent") {
+        notOpen++;
+        continue;
+      }
       const rule = (result.ruleIndex === void 0 ? void 0 : rules[result.ruleIndex]) ?? byId.get(result.ruleId);
       const fullId = result.ruleId ?? rule?.id ?? "unknown";
       if (attribute === arkwarden) {
@@ -21393,6 +21401,7 @@ function readSarif(log, onWarning) {
   }
   if (tooLong.rules) onWarning?.(`skipped ${tooLong.rules} SARIF result(s) whose rule id is longer than ${LINE} characters`);
   if (notSecurity) onWarning?.(`left out ${notSecurity} ArkWarden SARIF result(s) whose arkwarden/category is not security`);
+  if (notOpen) onWarning?.(`left out ${notOpen} SARIF result(s) that are not open findings (a pass, not applicable, or absent from the baseline run)`);
   if (tooLong.paths) onWarning?.(`dropped ${tooLong.paths} SARIF location(s) whose path is longer than ${LINE} characters`);
   return out;
 }

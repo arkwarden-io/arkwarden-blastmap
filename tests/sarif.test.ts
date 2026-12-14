@@ -106,4 +106,26 @@ describe("normalizeUri", () => {
     assert.equal(normalizeUri("api//x.ts"), "api/x.ts");
     assert.equal(normalizeUri("/scan/api/../web/x.ts", "/scan"), "web/x.ts");
   });
+
+  it("leaves out passes, checks that do not apply and results absent from the baseline, and says how many", () => {
+    const warnings: string[] = [];
+    const base = { message: { text: "x" }, locations: [{ physicalLocation: { artifactLocation: { uri: "main.tf" }, region: { startLine: 3 } } }] };
+    const found = readSarif(
+      run([
+        { ...base, ruleId: "open" },
+        { ...base, ruleId: "kept", kind: "fail", baselineState: "unchanged" },
+        { ...base, ruleId: "new", baselineState: "new" },
+        { ...base, ruleId: "gone", kind: "pass", level: "none", baselineState: "absent" },
+        { ...base, ruleId: "absent-only", baselineState: "absent" },
+        { ...base, ruleId: "pass-only", kind: "pass" },
+        { ...base, ruleId: "n/a", kind: "notApplicable" },
+      ]),
+      (w) => warnings.push(w),
+    );
+    assert.deepEqual(
+      found.map((f) => f.rule),
+      ["open", "kept", "new"],
+    );
+    assert.deepEqual(warnings, ["left out 4 SARIF result(s) that are not open findings (a pass, not applicable, or absent from the baseline run)"]);
+  });
 });

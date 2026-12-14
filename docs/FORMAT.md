@@ -351,6 +351,9 @@ of twins work as they do on the scanners' own SARIF.
    in its log). A result the log suppresses (a non-empty `suppressions`, each
    with no `status` or `accepted`) is imported as accepted, with the first
    justification as its reason; one `underReview` or `rejected` leaves it open.
+   A result that is not an open finding is left out, counted in a warning: a
+   `kind` of `pass` or `notApplicable`, and a `baselineState` of `absent`
+   (the scanner compared the run with a baseline and the finding is gone).
    Aggregated logs are read per result, as below.
 2. **Classifies** it as `dependency` (CVE, GHSA and similar advisories),
    `config` (Terraform or a scanner's misconfiguration rule) or `code`.
