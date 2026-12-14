@@ -49,9 +49,12 @@ writes SARIF; the Action imports it onto your architecture file, compares a pull
 request with its base branch, writes the job summary and keeps one comment on
 the pull request up to date. The recipe below scans with
 [ArkWarden Scan](https://github.com/arkwarden-io/arkwarden-scan) and shows its
-findings gate in the comment. **Scan is not released yet**, so there is no
-version to pin and that step cannot run today; [Other scanners](#other-scanners)
-feeds any SARIF in instead.
+findings gate in the comment; [Other scanners](#other-scanners) feeds any SARIF
+in instead. It uses two jobs. `scan` runs `terraform init` and the scanners over
+the pull request's code, so it gets read access to the repository and nothing
+else. `map` takes Scan's SARIF as an artifact and runs no code from the pull
+request, so it alone holds the token permissions: the comment, the code-scanning
+upload and `id-token: write`, which sends the blast document to ArkWarden Cloud.
 
 ```yaml
 name: Blastmap
@@ -64,7 +67,39 @@ on:
 permissions: {}
 
 jobs:
-  blastmap:
+  scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      gate: ${{ steps.scan.outputs.findings-gate }}
+      sarif: ${{ steps.scan.outputs.findings-sarif-path != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Runs the scanners and writes their findings as one SARIF file;
+      # findings-gate is its verdict on them.
+      - id: scan
+        uses: arkwarden-io/arkwarden-scan@d82d324072a4d87220215a4e116c1be07b7b29873b8df0763d745a807cb6e6dd # v0.1.1
+        with:
+          # A failed gate fails a pull request's check. A push run must succeed:
+          # it saves the base document later pull requests compare with.
+          fail-on: ${{ github.event_name == 'pull_request' && 'fail' || 'never' }}
+
+      # Also after a failed gate, as long as Scan wrote its SARIF.
+      - if: ${{ !cancelled() && steps.scan.outputs.findings-sarif-path != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scan-sarif
+          path: ${{ steps.scan.outputs.findings-sarif-path }}
+          retention-days: 1
+
+  map:
+    needs: scan
+    if: ${{ !cancelled() && needs.scan.outputs.sarif == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -76,33 +111,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      # Runs the scanners and writes their findings as one SARIF file;
-      # findings-gate is its verdict on them. Scan has no release yet: pin the
-      # commit of its first release here once there is one.
-      - id: scan
-        uses: arkwarden-io/arkwarden-scan@<commit of a Scan release> # <its version>
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scan-sarif
+          path: sarif
 
       # A fork's pull request has a read-only token, which cannot upload.
       - if: ${{ !github.event.pull_request.head.repo.fork }}
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          sarif_file: ${{ steps.scan.outputs.findings-sarif-path }}
+          sarif_file: sarif
 
       - uses: arkwarden-io/arkwarden-blastmap@5ce98423c86b3a439aadaa56b6029cc8bce3758ce51f5fc9cce630ad7c658e8b # v0.2.3
         with:
           architecture: blastmap.arch.json
-          sarif: ${{ steps.scan.outputs.findings-sarif-path }}
-          gate: ${{ steps.scan.outputs.findings-gate }}
+          sarif: sarif/*.sarif
+          gate: ${{ needs.scan.outputs.gate }}
           fail-on: new-high
 ```
 
 `gate` puts Scan's verdict near the top of the comment and the job summary:
 `pass`, `fail` (a new finding is high or critical, or an open finding maps to a
 required control) or `inconclusive` (the scan could not reach a verdict, which
-is never a pass). It is display only: `fail-on` alone decides whether the
-Blastmap step fails. To block a pull request on the gate itself, fail a later
-step of the pull request's run on `steps.scan.outputs.findings-gate`; a failed
+is never a pass). In Blastmap it is display only: `fail-on` alone decides
+whether the Blastmap step fails. The gate itself blocks a pull request through
+Scan's own `fail-on: fail`, which the recipe sets on pull requests only: a failed
 push run on the default branch would leave later pull requests without a base.
 
 On a push to the default branch the Action saves the blast document as the
