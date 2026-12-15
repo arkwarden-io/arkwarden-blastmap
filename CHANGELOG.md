@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.7](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.2.6...v0.2.7) (2026-12-15)
+
+
+### Bug Fixes
+
+* **action:** name ArkWarden as the Action's author and keep the README's release versions current ([#13](https://github.com/arkwarden-io/arkwarden-blastmap/issues/13)) ([ef80a9c](https://github.com/arkwarden-io/arkwarden-blastmap/commit/ef80a9c86e80b7d8470595027380af4db2ab354f59371986d6eeaab9412e7a52))
+
 ## [0.2.6](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.2.5...v0.2.6) (2026-12-15)
 
 
