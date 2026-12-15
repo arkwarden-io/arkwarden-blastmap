@@ -196,6 +196,7 @@ export const planChangeShape = {
   changed: z.array(z.string().max(128)).max(500).optional().describe("Names of the attributes that change; never their values."),
   forces_replacement: z.array(z.string().max(256)).max(100).optional().describe("Attributes that force the replacement."),
   values: z.array(planValueSchema).max(MAX_PLAN_VALUES).optional().describe("An allow-list of exposure attributes (CIDR blocks, ports, protocols, public-access and encryption flags)."),
+  truncated: z.literal(true).optional().describe("Set when the change had more exposure values than the digest keeps: a rule that is not listed is not \"no exposure\"."),
 };
 
 /** A deferred change: Terraform will plan it in a later run. */

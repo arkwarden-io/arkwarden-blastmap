@@ -20082,7 +20082,8 @@ var planChangeShape = {
   deposed: external_exports.literal(true).optional().describe("A deposed object: an old copy of the resource that shares the live address, left from a failed replacement. It marks nothing else as affected."),
   changed: external_exports.array(external_exports.string().max(128)).max(500).optional().describe("Names of the attributes that change; never their values."),
   forces_replacement: external_exports.array(external_exports.string().max(256)).max(100).optional().describe("Attributes that force the replacement."),
-  values: external_exports.array(planValueSchema).max(MAX_PLAN_VALUES).optional().describe("An allow-list of exposure attributes (CIDR blocks, ports, protocols, public-access and encryption flags).")
+  values: external_exports.array(planValueSchema).max(MAX_PLAN_VALUES).optional().describe("An allow-list of exposure attributes (CIDR blocks, ports, protocols, public-access and encryption flags)."),
+  truncated: external_exports.literal(true).optional().describe('Set when the change had more exposure values than the digest keeps: a rule that is not listed is not "no exposure".')
 };
 var deferredSchema = external_exports.object({
   address: external_exports.string().min(1).max(1024),
@@ -21223,6 +21224,7 @@ var FOR_TYPE = {
   aws_launch_configuration: new Set(ENCRYPTED),
   aws_launch_template: /* @__PURE__ */ new Set(["network_interfaces.associate_public_ip_address", "block_device_mappings.ebs.encrypted"])
 };
+var ANYONE = /* @__PURE__ */ new Set(["0.0.0.0/0", "::/0", "0.0.0.0", "*", "Internet", "Any", "any"]);
 function parsePlanDigest(value) {
   const parsed = planDigestSchema.safeParse(value);
   if (!parsed.success) throw new DocumentError("Invalid plan digest", parsed.error.issues.map((i) => `${i.path.join(".") || "digest"}: ${i.message}`));
@@ -21230,7 +21232,6 @@ function parsePlanDigest(value) {
 }
 
 // ../packages/engine/src/plan.ts
-var ANYONE = /* @__PURE__ */ new Set(["0.0.0.0/0", "::/0", "0.0.0.0", "*", "Internet", "Any", "any"]);
 var CIDR_ATTRIBUTES = /* @__PURE__ */ new Set(["cidr_blocks", "ipv6_cidr_blocks", "cidr_ipv4", "cidr_ipv6", "source_ranges", "source_address_prefix", "source_address_prefixes"]);
 var PUBLIC_WHEN_TRUE = /* @__PURE__ */ new Set([
   "publicly_accessible",
@@ -21246,7 +21247,6 @@ var PUBLIC_NETWORK_ACCESS = /* @__PURE__ */ new Set(["enabled"]);
 var PUBLIC_ACLS = /* @__PURE__ */ new Set(["public-read", "public-read-write", "authenticated-read"]);
 var PUBLIC_ACCESS = /* @__PURE__ */ new Set(["blob", "container"]);
 var list = (v) => v === void 0 ? [] : Array.isArray(v) ? v : [v];
-var stripped = (path2) => path2.replace(/\[\d+\]/g, "");
 var leaf = (path2) => path2.slice(path2.lastIndexOf(".") + 1);
 var parent = (path2) => path2.includes(".") ? path2.slice(0, path2.lastIndexOf(".")) : "";
 function portsBeside(values, block, protocol) {
@@ -21260,24 +21260,78 @@ function portsBeside(values, block, protocol) {
   if (named2 === void 0) return void 0;
   return named2 === "*" ? "all ports" : `${named2.includes(",") || named2.includes("-") ? "ports" : "port"} ${named2}`;
 }
+var WILDCARD_PROTOCOLS = /* @__PURE__ */ new Set(["-1", "all", "*"]);
+function parseRanges(raw) {
+  if (raw.length === 0) return "all";
+  const ranges = [];
+  for (const item of raw) {
+    const text2 = String(item).trim();
+    if (text2 === "*") return "all";
+    const m = /^(-?\d+)(?:-(\d+))?$/.exec(text2);
+    if (!m) return void 0;
+    ranges.push([Number(m[1]), Number(m[2] ?? m[1])]);
+  }
+  return ranges;
+}
+function serviceIn(values, block, side) {
+  const at = (name) => values.find((v) => parent(v.path) === block && leaf(v.path) === name)?.[side];
+  const raw = at("protocol") ?? at("ip_protocol");
+  const text2 = raw === void 0 ? void 0 : String(list(raw)[0] ?? "").toLowerCase();
+  const protocol = text2 === void 0 ? void 0 : WILDCARD_PROTOCOLS.has(text2) ? "any" : text2;
+  if (protocol === "any") return { protocol, ports: "all" };
+  const from = at("from_port");
+  const to = at("to_port");
+  if (from !== void 0 && to !== void 0) {
+    const [lo, hi] = [Number(list(from)[0]), Number(list(to)[0])];
+    return { protocol, ports: Number.isNaN(lo) || Number.isNaN(hi) ? void 0 : [[lo, hi]] };
+  }
+  for (const name of ["destination_port_range", "destination_port_ranges", "ports", "port"]) {
+    const named2 = at(name);
+    if (named2 !== void 0) return { protocol, ports: parseRanges(list(named2)) };
+  }
+  return { protocol, ports: void 0 };
+}
+function covers(before, after) {
+  if (before.protocol !== "any" && before.protocol !== after.protocol) return false;
+  if (before.ports === "all") return true;
+  if (after.ports === "all" || before.ports === void 0 || after.ports === void 0) return before.ports === after.ports;
+  const held = before.ports;
+  return after.ports.every(([lo, hi]) => held.some(([from, to]) => from <= lo && hi <= to));
+}
 function openings(change) {
   if (change.action !== "create" && change.action !== "update" && change.action !== "replace") return [];
   const values = change.values ?? [];
   const found = [];
-  const everBefore = /* @__PURE__ */ new Map();
-  for (const v of values) everBefore.set(stripped(v.path), [...everBefore.get(stripped(v.path)) ?? [], ...list(v.before)]);
+  const firewall = change.type === "google_compute_firewall";
   const denies = values.some((o) => /^deny\b/.test(o.path) && o.after !== void 0) && !values.some((o) => /^allow\b/.test(o.path) && o.after !== void 0);
+  const isOutbound = (v, block, side) => {
+    const beside = (n) => values.find((o) => parent(o.path) === block && leaf(o.path) === n)?.[side];
+    return v.path.startsWith("egress") || (change.type ?? "").includes("egress") || list(beside("type")).includes("egress") || list(beside("direction")).some((d) => ["outbound", "egress"].includes(String(d).toLowerCase())) || list(beside("access")).some((a) => String(a).toLowerCase() === "deny");
+  };
+  const servicesOf = (block, side) => {
+    if (!firewall) return [serviceIn(values, block, side)];
+    const allows = new Set(values.filter((o) => /^allow\b/.test(o.path) && o[side] !== void 0).map((o) => parent(o.path)));
+    return [...allows].map((b) => serviceIn(values, b, side));
+  };
+  const rules = [];
+  for (const v of values) {
+    const name = leaf(v.path);
+    if (!CIDR_ATTRIBUTES.has(name) || v.before === void 0) continue;
+    const block = parent(v.path);
+    if (isOutbound(v, block, "before")) continue;
+    rules.push({ attribute: name, cidrs: new Set(list(v.before).map(String)), services: servicesOf(block, "before") });
+  }
+  const known = (attribute, cidr, now) => rules.some((r) => r.attribute === attribute && r.cidrs.has(cidr) && (now.length === 0 ? r.services.length === 0 : now.every((s) => r.services.some((b) => covers(b, s)))));
   for (const v of values) {
     if (v.unknown || v.after === void 0) continue;
     const name = leaf(v.path);
-    const was = everBefore.get(stripped(v.path)) ?? [];
     const block = parent(v.path);
-    const beside = (n) => values.find((o) => parent(o.path) === block && leaf(o.path) === n)?.after;
     if (CIDR_ATTRIBUTES.has(name)) {
-      const outbound = v.path.startsWith("egress") || (change.type ?? "").includes("egress") || list(beside("type")).includes("egress") || list(beside("direction")).some((d) => ["outbound", "egress"].includes(String(d).toLowerCase())) || denies || list(beside("access")).some((a) => String(a).toLowerCase() === "deny");
-      const opened = list(v.after).filter((c) => typeof c === "string" && ANYONE.has(c) && !was.includes(c));
+      const outbound = denies || isOutbound(v, block, "after");
+      const now = servicesOf(block, "after");
+      const opened = list(v.after).filter((c) => typeof c === "string" && ANYONE.has(c) && !known(name, c, now));
       if (opened.length && !outbound) {
-        const protocol = String(list(beside("protocol") ?? beside("ip_protocol"))[0] ?? "");
+        const protocol = String(list(values.find((o) => parent(o.path) === block && (leaf(o.path) === "protocol" || leaf(o.path) === "ip_protocol"))?.after)[0] ?? "");
         const ports = portsBeside(values, block, protocol || void 0);
         found.push({ kind: "network", cidrs: opened.sort(), ...ports === void 0 ? {} : { ports } });
       }

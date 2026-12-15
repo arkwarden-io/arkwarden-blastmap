@@ -19,7 +19,7 @@
 import { moduleCalls } from "./bind.ts";
 import type { Deferred, PlanChange, PlanRoot, PlanValue } from "./format.ts";
 import { DocumentError, type Plan } from "./format.ts";
-import { parsePlanDigest } from "./plan-digest.ts";
+import { ANYONE, parsePlanDigest } from "./plan-digest.ts";
 import { connected, exposure, type Graph } from "./spread.ts";
 
 export type PlanInput = {
@@ -32,8 +32,6 @@ export type PlanInput = {
 /** What binds an address to a component. */
 export type AddressBinder = (address: string) => string | undefined;
 
-/** A value that opens a network rule to anyone. */
-const ANYONE = new Set(["0.0.0.0/0", "::/0", "0.0.0.0", "*", "Internet", "Any", "any"]);
 const CIDR_ATTRIBUTES = new Set(["cidr_blocks", "ipv6_cidr_blocks", "cidr_ipv4", "cidr_ipv6", "source_ranges", "source_address_prefix", "source_address_prefixes"]);
 /** A flag that makes something public when it is true. */
 const PUBLIC_WHEN_TRUE = new Set([
@@ -54,8 +52,6 @@ export type Opening =
 
 type Scalar = string | number | boolean | null;
 const list = (v: PlanValue["after"]): Scalar[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
-/** The same attribute across a resource's blocks: `ingress[0].cidr_blocks` and `ingress[1].cidr_blocks` are both `ingress.cidr_blocks`. */
-const stripped = (path: string) => path.replace(/\[\d+\]/g, "");
 /** The attribute's own name: `ingress[0].cidr_blocks` is `cidr_blocks`. */
 const leaf = (path: string) => path.slice(path.lastIndexOf(".") + 1);
 /** What a path sits in: `ingress[0].cidr_blocks` is in `ingress[0]`. */
@@ -74,37 +70,111 @@ function portsBeside(values: readonly PlanValue[], block: string, protocol: stri
   return named === "*" ? "all ports" : `${named.includes(",") || named.includes("-") ? "ports" : "port"} ${named}`;
 }
 
+type Side = "before" | "after";
+/** What a rule lets in: a protocol (`any` for all of them) and the port ranges (`all`, or `undefined` when the digest does not say). */
+type Service = { protocol: string | undefined; ports: "all" | (readonly [number, number])[] | undefined };
+/** One inbound rule as it stood on one side of the plan: the CIDRs of one attribute and what they may reach. */
+type Rule = { attribute: string; cidrs: ReadonlySet<string>; services: Service[] };
+
+const WILDCARD_PROTOCOLS = new Set(["-1", "all", "*"]);
+
+/** Port ranges from `22`, `80-90`, `*`; `undefined` when any of them cannot be read. An empty list is every port, as for a Google firewall. */
+function parseRanges(raw: readonly Scalar[]): Service["ports"] {
+  if (raw.length === 0) return "all";
+  const ranges: [number, number][] = [];
+  for (const item of raw) {
+    const text = String(item).trim();
+    if (text === "*") return "all";
+    const m = /^(-?\d+)(?:-(\d+))?$/.exec(text);
+    if (!m) return undefined;
+    ranges.push([Number(m[1]), Number(m[2] ?? m[1])]);
+  }
+  return ranges;
+}
+
+/** The protocol and ports named by the values of one block, on one side of the plan. */
+function serviceIn(values: readonly PlanValue[], block: string, side: Side): Service {
+  const at = (name: string) => values.find((v) => parent(v.path) === block && leaf(v.path) === name)?.[side];
+  const raw = at("protocol") ?? at("ip_protocol");
+  const text = raw === undefined ? undefined : String(list(raw)[0] ?? "").toLowerCase();
+  const protocol = text === undefined ? undefined : WILDCARD_PROTOCOLS.has(text) ? "any" : text;
+  if (protocol === "any") return { protocol, ports: "all" };
+  const from = at("from_port");
+  const to = at("to_port");
+  if (from !== undefined && to !== undefined) {
+    const [lo, hi] = [Number(list(from)[0]), Number(list(to)[0])];
+    return { protocol, ports: Number.isNaN(lo) || Number.isNaN(hi) ? undefined : [[lo, hi] as const] };
+  }
+  for (const name of ["destination_port_range", "destination_port_ranges", "ports", "port"]) {
+    const named = at(name);
+    if (named !== undefined) return { protocol, ports: parseRanges(list(named)) };
+  }
+  return { protocol, ports: undefined };
+}
+
+/** Whether a rule that lets `before` in already lets `after` in: the same or a wider protocol, and ports inside its ranges. */
+function covers(before: Service, after: Service): boolean {
+  if (before.protocol !== "any" && before.protocol !== after.protocol) return false;
+  if (before.ports === "all") return true;
+  if (after.ports === "all" || before.ports === undefined || after.ports === undefined) return before.ports === after.ports;
+  const held = before.ports;
+  return after.ports.every(([lo, hi]) => held.some(([from, to]) => from <= lo && hi <= to));
+}
+
 /**
- * How a change opens access, from the exposure attributes it carries, newly: an `after` that
- * was not already the `before`. Rules for outbound traffic and rules that deny are not openings.
- * Nothing for a delete or a read.
+ * How a change opens access, from the exposure attributes it carries, newly. A rule is known by
+ * its whole tuple, not its CIDR: `0.0.0.0/0` on port 22 is new when only port 443 was open to
+ * it before, and a rule is not new when an earlier rule of the set had the same CIDR with the
+ * same or a wider protocol and port range, wherever it sat in the set. Rules for outbound
+ * traffic and rules that deny are not openings. Nothing for a delete or a read.
  */
 export function openings(change: Pick<PlanChange, "action" | "type" | "values">): Opening[] {
   if (change.action !== "create" && change.action !== "update" && change.action !== "replace") return [];
   const values = change.values ?? [];
   const found: Opening[] = [];
-  // A rule is in a set, so its index is not its identity: a CIDR is new only when no rule had it before.
-  const everBefore = new Map<string, Scalar[]>();
-  for (const v of values) everBefore.set(stripped(v.path), [...(everBefore.get(stripped(v.path)) ?? []), ...list(v.before)]);
+  const firewall = change.type === "google_compute_firewall";
   // A firewall that denies opens nothing, whoever its source ranges name.
   const denies = values.some((o) => /^deny\b/.test(o.path) && o.after !== undefined) && !values.some((o) => /^allow\b/.test(o.path) && o.after !== undefined);
+
+  const isOutbound = (v: PlanValue, block: string, side: Side) => {
+    const beside = (n: string) => values.find((o) => parent(o.path) === block && leaf(o.path) === n)?.[side];
+    return (
+      v.path.startsWith("egress") ||
+      (change.type ?? "").includes("egress") ||
+      list(beside("type")).includes("egress") ||
+      list(beside("direction")).some((d) => ["outbound", "egress"].includes(String(d).toLowerCase())) ||
+      list(beside("access")).some((a) => String(a).toLowerCase() === "deny")
+    );
+  };
+  /** What a CIDR attribute's rule lets in: a Google firewall's lives in its allow blocks, any other's beside the CIDR. */
+  const servicesOf = (block: string, side: Side): Service[] => {
+    if (!firewall) return [serviceIn(values, block, side)];
+    const allows = new Set(values.filter((o) => /^allow\b/.test(o.path) && o[side] !== undefined).map((o) => parent(o.path)));
+    return [...allows].map((b) => serviceIn(values, b, side));
+  };
+
+  // Every inbound rule the resource had before, by CIDR attribute; a rule is in a set, so its index is not its identity.
+  const rules: Rule[] = [];
+  for (const v of values) {
+    const name = leaf(v.path);
+    if (!CIDR_ATTRIBUTES.has(name) || v.before === undefined) continue;
+    const block = parent(v.path);
+    if (isOutbound(v, block, "before")) continue;
+    rules.push({ attribute: name, cidrs: new Set(list(v.before).map(String)), services: servicesOf(block, "before") });
+  }
+  const known = (attribute: string, cidr: string, now: readonly Service[]) =>
+    rules.some((r) => r.attribute === attribute && r.cidrs.has(cidr) && (now.length === 0 ? r.services.length === 0 : now.every((s) => r.services.some((b) => covers(b, s)))));
+
   for (const v of values) {
     if (v.unknown || v.after === undefined) continue;
     const name = leaf(v.path);
-    const was = everBefore.get(stripped(v.path)) ?? [];
     const block = parent(v.path);
-    const beside = (n: string) => values.find((o) => parent(o.path) === block && leaf(o.path) === n)?.after;
     if (CIDR_ATTRIBUTES.has(name)) {
-      const outbound =
-        v.path.startsWith("egress") ||
-        (change.type ?? "").includes("egress") ||
-        list(beside("type")).includes("egress") ||
-        list(beside("direction")).some((d) => ["outbound", "egress"].includes(String(d).toLowerCase())) ||
-        denies ||
-        list(beside("access")).some((a) => String(a).toLowerCase() === "deny");
-      const opened = list(v.after).filter((c): c is string => typeof c === "string" && ANYONE.has(c) && !was.includes(c));
+      const outbound = denies || isOutbound(v, block, "after");
+      const now = servicesOf(block, "after");
+      const opened = list(v.after).filter((c): c is string => typeof c === "string" && ANYONE.has(c) && !known(name, c, now));
       if (opened.length && !outbound) {
-        const protocol = String(list(beside("protocol") ?? beside("ip_protocol"))[0] ?? "");
+        const protocol = String(list(values.find((o) => parent(o.path) === block && (leaf(o.path) === "protocol" || leaf(o.path) === "ip_protocol"))?.after)[0] ?? "");
         const ports = portsBeside(values, block, protocol || undefined);
         found.push({ kind: "network", cidrs: opened.sort(), ...(ports === undefined ? {} : { ports }) });
       }
