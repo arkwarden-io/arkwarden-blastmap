@@ -9,6 +9,7 @@
       "component": "arkwarden-blastmap",
       "changelog-path": "CHANGELOG.md",
       "extra-files": [
+        "README.md",
         { "type": "json", "path": "packages/cli/package.json", "jsonpath": "$.version" },
         { "type": "json", "path": "package-lock.json", "jsonpath": "$.packages['packages/cli'].version" },
         { "type": "json", "path": "action/package.json", "jsonpath": "$.version" },

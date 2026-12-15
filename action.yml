@@ -3,7 +3,7 @@
 
 name: ArkWarden Blastmap
 description: Map a pull request's SARIF findings onto your architecture and report what the change introduces and fixes.
-author: arkwarden-io
+author: ArkWarden
 
 branding:
   icon: map
