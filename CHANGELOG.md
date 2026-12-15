@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.5](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.2.4...v0.2.5) (2026-12-15)
+
+
+### Documentation
+
+* pin the README to v0.2.4 and use it in the plan recipe ([#9](https://github.com/arkwarden-io/arkwarden-blastmap/issues/9)) ([02495aa](https://github.com/arkwarden-io/arkwarden-blastmap/commit/02495aa1d0cb49bb8255504ddecda4dd63d6be5867e0b2c50f7979de3ba42cf7))
+
 ## [0.2.4](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.2.3...v0.2.4) (2026-12-15)
 
 
