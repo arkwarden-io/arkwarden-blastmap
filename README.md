@@ -36,7 +36,7 @@ Or download the bundle from a [release](https://github.com/arkwarden-io/arkwarde
 and check it before you run it:
 
 ```sh
-gh release download v0.2.4 -R arkwarden-io/arkwarden-blastmap -p arkwarden-blastmap.mjs -p SHA256SUMS
+gh release download v0.2.6 -R arkwarden-io/arkwarden-blastmap -p arkwarden-blastmap.mjs -p SHA256SUMS # x-release-please-version
 sha256sum --check SHA256SUMS
 gh attestation verify arkwarden-blastmap.mjs -R arkwarden-io/arkwarden-blastmap
 node arkwarden-blastmap.mjs --version
@@ -54,7 +54,8 @@ in instead. It uses two jobs. `scan` runs `terraform init` and the scanners over
 the pull request's code, so it gets read access to the repository and nothing
 else. `map` takes Scan's SARIF as an artifact and runs no code from the pull
 request, so it alone holds the token permissions: the comment, the code-scanning
-upload and `id-token: write`, which sends the blast document to ArkWarden Cloud.
+upload and `id-token: write`, which sends the blast document to ArkWarden Cloud. Replace each
+`<full commit SHA>` with the commit the release tag points at, shown on its release page.
 
 ```yaml
 name: Blastmap
@@ -83,7 +84,7 @@ jobs:
       # Runs the scanners and writes their findings as one SARIF file;
       # findings-gate is its verdict on them.
       - id: scan
-        uses: arkwarden-io/arkwarden-scan@d82d324072a4d87220215a4e116c1be07b7b29873b8df0763d745a807cb6e6dd # v0.1.1
+        uses: arkwarden-io/arkwarden-scan@<full commit SHA> # the latest Scan release
         with:
           # A failed gate fails a pull request's check. A push run must succeed:
           # it saves the base document later pull requests compare with.
@@ -122,7 +123,7 @@ jobs:
         with:
           sarif_file: sarif
 
-      - uses: arkwarden-io/arkwarden-blastmap@13fb19acd240f334c6ab93ac89a4cec9d48335d92d724156fded1f39111c9281 # v0.2.4
+      - uses: arkwarden-io/arkwarden-blastmap@<full commit SHA> # v0.2.6 x-release-please-version
         with:
           architecture: blastmap.arch.json
           sarif: sarif/*.sarif
@@ -242,7 +243,7 @@ writes SARIF, so the pull request looks as if it fixed them.
       - name: Checkov
         run: pipx run checkov -d infra --soft-fail -o sarif --output-file-path sarif/
 
-      - uses: arkwarden-io/arkwarden-blastmap@13fb19acd240f334c6ab93ac89a4cec9d48335d92d724156fded1f39111c9281 # v0.2.4
+      - uses: arkwarden-io/arkwarden-blastmap@<full commit SHA> # v0.2.6 x-release-please-version
         with:
           architecture: blastmap.arch.json
           sarif: sarif/*.sarif
@@ -349,7 +350,7 @@ digest; the map job has none and downloads it.
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.2.4 -R arkwarden-io/arkwarden-blastmap -p arkwarden-blastmap.mjs -p SHA256SUMS --dir "$RUNNER_TEMP/bm"
+          gh release download v0.2.6 -R arkwarden-io/arkwarden-blastmap -p arkwarden-blastmap.mjs -p SHA256SUMS --dir "$RUNNER_TEMP/bm" # x-release-please-version
           (cd "$RUNNER_TEMP/bm" && sha256sum --check SHA256SUMS)
           mkdir -p digest && node "$RUNNER_TEMP/bm/arkwarden-blastmap.mjs" plan-digest "$RUNNER_TEMP/plan.json" -o digest/plan.digest.json --root envs/prod
       # Only the digest leaves this job: addresses, actions, attribute names and a short allow-list of values.
@@ -367,7 +368,7 @@ digest; the map job has none and downloads it.
         with:
           name: plan-digest
           path: plans/prod
-      - uses: arkwarden-io/arkwarden-blastmap@13fb19acd240f334c6ab93ac89a4cec9d48335d92d724156fded1f39111c9281 # v0.2.4
+      - uses: arkwarden-io/arkwarden-blastmap@<full commit SHA> # v0.2.6 x-release-please-version
         with:
           architecture: blastmap.arch.json
           sarif: sarif/*.sarif
