@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.2.4](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.2.3...v0.2.4) (2026-12-15)
+
+
+### Features
+
+* **action:** show what a Terraform plan changes in the comment and job summary ([#7](https://github.com/arkwarden-io/arkwarden-blastmap/issues/7)) ([d9e9324](https://github.com/arkwarden-io/arkwarden-blastmap/commit/d9e9324425bbf4157c660c0518b555c88e55a57e2fcb72e707056dd2de27af6f))
+* **cli:** add plan-digest and import --plan for Terraform plan impact ([#6](https://github.com/arkwarden-io/arkwarden-blastmap/issues/6)) ([0d83c48](https://github.com/arkwarden-io/arkwarden-blastmap/commit/0d83c4804a14c375acd294672dc882d5bc6f47752558ef9e9654af9144d3eb4b))
+
+
+### Bug Fixes
+
+* **engine:** judge plan openings by whole rule and flag cut plan values ([#8](https://github.com/arkwarden-io/arkwarden-blastmap/issues/8)) ([01534c2](https://github.com/arkwarden-io/arkwarden-blastmap/commit/01534c280bc7ad72fa38493b34ae667a604a61d90df2d07e3010917484f62d7e))
+
+
+### Documentation
+
+* pin the README examples to v0.2.3, the first release with the Action at the repository root ([#3](https://github.com/arkwarden-io/arkwarden-blastmap/issues/3)) ([1d2d7c9](https://github.com/arkwarden-io/arkwarden-blastmap/commit/1d2d7c9bfa0d79dc8b6c610b2a809bc044b35991fa2d5e02729d6a0b2b7121d6))
+* split the README recipe into a scan job and a map job, pin Scan v0.1.1, and keep push runs green ([#5](https://github.com/arkwarden-io/arkwarden-blastmap/issues/5)) ([9a38ffe](https://github.com/arkwarden-io/arkwarden-blastmap/commit/9a38ffe98027d38024c16e96b14dcf678fca6bbc6a1f3984fffae4b861fa64ad))
+
 ## [0.2.3](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.2.2...v0.2.3) (2026-12-14)
 
 
