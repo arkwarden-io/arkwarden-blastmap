@@ -169,6 +169,9 @@ export type IncompleteReason = (typeof INCOMPLETE_REASONS)[number];
 /** How many changes a plan digest or a document holds. */
 export const MAX_CHANGES = 10000;
 
+/** How many allow-listed values one planned change keeps. */
+export const MAX_PLAN_VALUES = 100;
+
 const planScalar = z.union([z.string().max(256), z.number(), z.boolean(), z.null()]);
 
 /** One allow-listed attribute of a planned change: its path (`ingress[0].cidr_blocks`) and the value before and after. A value Terraform marks sensitive is never here. */
@@ -189,9 +192,10 @@ export const planChangeShape = {
   replace_order: z.enum(REPLACE_ORDERS).optional().describe("Set for a replace."),
   reason: reasonSchema.optional().describe("Terraform's action_reason."),
   importing: z.literal(true).optional().describe("The resource is being imported."),
+  deposed: z.literal(true).optional().describe("A deposed object: an old copy of the resource that shares the live address, left from a failed replacement. It marks nothing else as affected."),
   changed: z.array(z.string().max(128)).max(500).optional().describe("Names of the attributes that change; never their values."),
   forces_replacement: z.array(z.string().max(256)).max(100).optional().describe("Attributes that force the replacement."),
-  values: z.array(planValueSchema).max(100).optional().describe("An allow-list of exposure attributes (CIDR blocks, ports, protocols, public-access and encryption flags)."),
+  values: z.array(planValueSchema).max(MAX_PLAN_VALUES).optional().describe("An allow-list of exposure attributes (CIDR blocks, ports, protocols, public-access and encryption flags)."),
 };
 
 /** A deferred change: Terraform will plan it in a later run. */

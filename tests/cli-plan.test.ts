@@ -120,6 +120,14 @@ describe("import --plan", () => {
     assert.match(bad.err, /Invalid plan digest/);
   });
 
+  it("quotes nothing of a plan file that is not JSON", async () => {
+    writeFileSync(join(scratch, "broken.digest.json"), '{"secret": "canary-value", ');
+    const { code, err } = await cli("import", "orders.arch.json", "--plan", "broken.digest.json", "-o", "x.blast.json");
+    assert.equal(code, 1);
+    assert.match(err, /broken\.digest\.json is not JSON/);
+    assert.equal(err.includes("canary"), false, err);
+  });
+
   it("needs a SARIF log or a plan", async () => {
     assert.equal((await cli("import", "orders.arch.json")).code, 2);
   });

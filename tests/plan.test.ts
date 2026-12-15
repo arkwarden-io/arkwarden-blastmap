@@ -202,3 +202,44 @@ describe("the document with a plan", () => {
 
   it("is deterministic", () => assert.equal(JSON.stringify(doc()), JSON.stringify(doc())));
 });
+
+describe("import --plan: openings", () => {
+  const run = (type: string, before: unknown, after: unknown) => {
+    const plan = { format_version: "1", resource_changes: [{ address: "aws_security_group.web", type, change: { actions: before === null ? ["create"] : ["update"], before, after, after_unknown: {}, before_sensitive: {}, after_sensitive: {} } }] };
+    return importSarif(arch(), [], { plans: [{ digest: digestPlan(redactPlan(plan)), label: "x" }] }).changes?.[0];
+  };
+  const rule = (cidr: string, from: number) => ({ cidr_blocks: [cidr], from_port: from, to_port: from, protocol: "tcp" });
+
+  it("compares a CIDR with every rule the set had before, not the rule at the same index", () => {
+    // the open rule moved from index 0 to 1: nothing new is open
+    assert.equal(run("aws_security_group", { ingress: [rule("0.0.0.0/0", 22), rule("10.0.0.0/8", 80)] }, { ingress: [rule("10.0.0.0/8", 80), rule("0.0.0.0/0", 22)] })?.reaches, undefined);
+    // an index that held a private rule now holds an open one that no rule had before
+    assert.ok(run("aws_security_group", { ingress: [rule("10.0.0.0/8", 80), rule("10.1.0.0/16", 81)] }, { ingress: [rule("10.0.0.0/8", 80), rule("0.0.0.0/0", 81)] })?.reaches);
+  });
+
+  it("does not count a google_compute_firewall that denies", () => {
+    const fw = (block: string) => ({ source_ranges: ["0.0.0.0/0"], direction: "INGRESS", [block]: [{ protocol: "tcp", ports: ["22"] }] });
+    assert.equal(run("google_compute_firewall", { source_ranges: ["10.0.0.0/8"], direction: "INGRESS", deny: [{ protocol: "tcp", ports: ["22"] }] }, fw("deny"))?.reaches, undefined);
+    assert.equal(run("google_compute_firewall", null, fw("deny"))?.reaches, undefined);
+    assert.ok(run("google_compute_firewall", null, fw("allow"))?.reaches);
+    assert.equal(run("google_compute_firewall", null, { ...fw("allow"), direction: "EGRESS" })?.reaches, undefined);
+  });
+
+  it("counts public_network_access turned to Enabled", () => {
+    assert.ok(run("azurerm_storage_account", { public_network_access: "Disabled" }, { public_network_access: "Enabled" })?.reaches);
+    assert.equal(run("azurerm_storage_account", { public_network_access: "Enabled" }, { public_network_access: "Enabled" })?.reaches, undefined);
+    assert.equal(run("azurerm_storage_account", { public_network_access: "Enabled" }, { public_network_access: "Disabled" })?.reaches, undefined);
+  });
+
+  it("leaves a deposed object out of the affected and exposure computation", () => {
+    const entry = (extra: Record<string, unknown>) => ({ address: "aws_db_instance.orders", type: "aws_db_instance", ...extra, change: { actions: ["delete"], before: { engine_version: "15" }, after: null, after_unknown: {}, before_sensitive: {}, after_sensitive: {} } });
+    const plan = (...entries: unknown[]) => ({ format_version: "1", resource_changes: entries });
+    const go = (p: unknown) => importSarif(arch(), [], { plans: [{ digest: digestPlan(redactPlan(p)), label: "x" }] }).changes ?? [];
+    const [stale] = go(plan(entry({ deposed: "0a1b2c3d" })));
+    assert.equal(stale?.deposed, true);
+    assert.equal(stale?.component, "orders-db");
+    assert.equal(stale?.affected, undefined);
+    // the live delete of the same address still marks its neighbours
+    assert.deepEqual(go(plan(entry({})))[0]?.affected, ["api", "worker"]);
+  });
+});

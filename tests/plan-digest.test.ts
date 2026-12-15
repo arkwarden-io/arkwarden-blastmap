@@ -191,12 +191,124 @@ describe("plan-digest: fails closed", () => {
     refuses(redactPlan({ format_version: "1", resource_changes: [{ address: "a" }] }), /resource_changes\[0\]/);
     refuses(redactPlan({ format_version: "1", resource_changes: {} }), /resource_changes: not a list/);
     refuses(redactPlan({ format_version: "1", resource_drift: "x" }), /resource_drift: not a list/);
-    refuses(redactPlan({ format_version: "1", deferred_changes: [{ reason: "x" }] }), /deferred_changes\[0\]/);
-    refuses(redactPlan({ format_version: "1", deferred_changes: {} }), /deferred_changes: not a list/);
+    refuses(redactPlan({ format_version: "1", planned_values: {}, deferred_changes: [{ reason: "x" }] }), /deferred_changes\[0\]/);
+    refuses(redactPlan({ format_version: "1", planned_values: {}, deferred_changes: {} }), /deferred_changes: not a list/);
   });
   it("refuses an address longer than a digest holds", () => {
     const p = redactPlan({ format_version: "1", resource_changes: [{ address: "a".repeat(2000), change: { actions: ["create"] } }] });
     assert.throws(() => digestPlan(p), DocumentError);
   });
   it("redactPlan itself refuses a document that is not an object", () => assert.throws(() => redactPlan("secret-canary")));
+});
+
+describe("plan-digest: values are matched by attribute path", () => {
+  const typed = (type: string, change: Record<string, unknown>) => ({
+    format_version: "1.2",
+    arkwarden_redacted: true,
+    resource_changes: [{ address: `${type}.y`, type, change: { before_sensitive: {}, after_sensitive: {}, after_unknown: {}, ...change } }],
+  });
+  const valuesOf = (p: ReturnType<typeof typed>) => digestPlan(p).changes[0]!.values ?? [];
+
+  it("keeps no value from a user-keyed map whose key is an allow-listed name", () => {
+    const traps = { port: "s3cr3t", cidr_blocks: "s3cr3t", access: "s3cr3t", acl: "s3cr3t", protocol: "s3cr3t", publicly_accessible: "s3cr3t" };
+    const after = {
+      tags: traps,
+      tags_all: traps,
+      labels: traps,
+      annotations: traps,
+      metadata: traps,
+      data: traps,
+      triggers: traps,
+      parameters: traps,
+      environment: [{ variables: traps }],
+      app_settings: traps,
+      site_settings: traps,
+      settings: [{ app: traps }],
+    };
+    for (const type of ["aws_lambda_function", "azurerm_linux_function_app", "google_sql_database_instance", "aws_x"]) {
+      const p = typed(type, { actions: ["create"], before: null, after });
+      assert.equal(JSON.stringify(digestPlan(p)).includes("s3cr3t"), false, type);
+      assert.deepEqual(valuesOf(p), [], type);
+    }
+  });
+
+  it("keeps an allow-listed attribute at its listed path only, and still reads the real rules", () => {
+    const sg = typed("aws_security_group", {
+      actions: ["create"],
+      before: null,
+      after: { tags: { port: "s3cr3t" }, ingress: [{ cidr_blocks: ["0.0.0.0/0"], from_port: 22, to_port: 22, protocol: "tcp", description: "s3cr3t", self: true }] },
+    });
+    assert.deepEqual(
+      valuesOf(sg).map((v) => v.path),
+      ["ingress[0].cidr_blocks", "ingress[0].from_port", "ingress[0].protocol", "ingress[0].to_port"],
+    );
+    // a nested name no list names for the type is dropped, though the same name is kept at the top level
+    const nested = typed("aws_db_instance", { actions: ["create"], before: null, after: { publicly_accessible: true, other: [{ publicly_accessible: "s3cr3t", port: "s3cr3t" }] } });
+    assert.deepEqual(valuesOf(nested), [{ path: "publicly_accessible", after: true }]);
+  });
+
+  it("holds an update to the path it lists: a free-form key does not ride on a changed rule", () => {
+    const p = typed("aws_security_group", {
+      actions: ["update"],
+      before: { tags: { cidr_blocks: "a" }, ingress: [{ cidr_blocks: ["10.0.0.0/8"], from_port: 80 }] },
+      after: { tags: { cidr_blocks: "s3cr3t" }, ingress: [{ cidr_blocks: ["0.0.0.0/0"], from_port: 80 }] },
+    });
+    assert.equal(JSON.stringify(digestPlan(p)).includes("s3cr3t"), false);
+    assert.deepEqual(
+      valuesOf(p).map((v) => v.path),
+      ["ingress[0].cidr_blocks", "ingress[0].from_port"],
+    );
+  });
+});
+
+describe("plan-digest: bounds", () => {
+  const sg = (n: number, action: "create" | "update" = "create") => {
+    const rule = (i: number, cidr: string) => ({ cidr_blocks: [cidr], from_port: i, to_port: i, protocol: "tcp" });
+    const after = { ingress: Array.from({ length: n }, (_, i) => rule(i, "0.0.0.0/0")) };
+    const before = action === "create" ? null : { ingress: Array.from({ length: n }, (_, i) => rule(i, "10.0.0.0/8")) };
+    return { format_version: "1.2", arkwarden_redacted: true, resource_changes: [{ address: "aws_security_group.web", type: "aws_security_group", change: { actions: [action], before, after, after_unknown: {}, before_sensitive: {}, after_sensitive: {} } }] };
+  };
+
+  it("caps the values of a change at what the schema holds instead of failing the digest", () => {
+    const d = digestPlan(sg(40));
+    assert.equal(d.changes[0]!.values?.length, 100);
+    assert.deepEqual(parsePlanDigest(JSON.parse(JSON.stringify(d))), d);
+  });
+
+  it("keeps what changed first when it cuts", () => {
+    const p = sg(40, "update");
+    const rules = p.resource_changes[0]!.change.after.ingress;
+    // 39 CIDRs change; their unchanged ports and protocols fill the rest, and are what a cut drops
+    p.resource_changes[0]!.change.before!.ingress[39] = { ...rules[39]!, cidr_blocks: ["0.0.0.0/0"] };
+    const values = digestPlan(p).changes[0]!.values!;
+    assert.equal(values.length, 100);
+    assert.equal(values.filter((v) => JSON.stringify(v.before) !== JSON.stringify(v.after)).length, 39);
+    assert.deepEqual(values.slice(0, 39).map((v) => v.path.endsWith(".cidr_blocks")), Array(39).fill(true));
+  });
+
+  it("clips a long attribute name instead of failing the digest", () => {
+    const long = "n".repeat(300);
+    const p = { format_version: "1.2", arkwarden_redacted: true, resource_changes: [{ address: "a.b", type: "a", change: { actions: ["update"], before: { [long]: 1 }, after: { [long]: 2 }, after_unknown: {}, before_sensitive: {}, after_sensitive: {} } }] };
+    assert.deepEqual(digestPlan(p).changes[0]!.changed, ["n".repeat(128)]);
+  });
+});
+
+describe("plan-digest: reads only a plan", () => {
+  it("refuses a state file, another major format version and a document with no plan in it", () => {
+    const state = { format_version: "1.0", arkwarden_redacted: true, terraform_version: "1.9.0", values: { root_module: { resources: [] } } };
+    assert.throws(() => digestPlan(state), (e: unknown) => e instanceof DocumentError && /no planned_values or resource_changes/.test(e.message));
+    assert.throws(() => digestPlan({ ...state, format_version: "2.0", planned_values: {} }), (e: unknown) => e instanceof DocumentError && /major version 1/.test(e.message));
+    assert.throws(() => digestPlan({ ...state, format_version: "0.2", planned_values: {} }), DocumentError);
+  });
+
+  it("reads a plan that changes nothing, which carries planned_values and no resource_changes", () => {
+    const d = digestPlan({ format_version: "1.2", arkwarden_redacted: true, planned_values: { root_module: {} } });
+    assert.deepEqual([d.changes, d.drift, d.unchanged], [[], [], 0]);
+  });
+
+  it("marks a deposed object, which shares the live address", () => {
+    const change = { actions: ["delete"], before: { id: "x" }, after: null, after_unknown: {}, before_sensitive: {}, after_sensitive: {} };
+    const d = digestPlan({ format_version: "1.2", arkwarden_redacted: true, resource_changes: [{ address: "aws_x.y", type: "aws_x", deposed: "0a1b2c3d", change }, { address: "aws_x.y", type: "aws_x", change: { ...change, actions: ["create"], before: null, after: {} } }] });
+    assert.deepEqual(d.changes.map((c) => [c.action, c.deposed]), [["delete", true], ["create", undefined]]);
+  });
 });

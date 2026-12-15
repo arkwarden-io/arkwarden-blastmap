@@ -44,7 +44,7 @@ export function importCommand(argv: string[], io: Io): number {
   const planPaths = values.plan ?? [];
   if (!archPath || !(sarifPaths.length || planPaths.length)) throw new UsageError("give an architecture file and at least one SARIF log or --plan digest");
   const plans = planPaths.map((path) => {
-    const digest = readJson(io, path);
+    const digest = readJson(io, path, { quiet: true });
     const root = typeof digest === "object" && digest !== null && "root" in digest && typeof digest.root === "string" && digest.root !== "" ? digest.root : undefined;
     const dir = dirname(path);
     return { digest, label: root ?? (dir === "." ? "plan" : dir) };

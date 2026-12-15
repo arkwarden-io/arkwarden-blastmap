@@ -28,6 +28,7 @@ import {
   INCOMPLETE_REASONS,
   type IncompleteReason,
   MAX_CHANGES,
+  MAX_PLAN_VALUES,
   PLAN_ACTIONS,
   type PlanAction,
   type PlanValue,
@@ -58,8 +59,11 @@ export const planDigestSchema = z.object({
 export type PlanDigest = z.infer<typeof planDigestSchema>;
 
 /**
- * The attributes whose values are kept: never secrets, and what an exposure turns on. Matched
- * by the attribute's own name at any depth (`ingress[0].cidr_blocks` is `cidr_blocks`).
+ * The attributes whose values are kept: never secrets, and what an exposure turns on. These are
+ * matched as a TOP-LEVEL attribute of the resource only. A nested attribute is kept only when its
+ * whole path, indexes stripped (`ingress[0].cidr_blocks` is `ingress.cidr_blocks`), is listed
+ * for the resource type in {@link NESTED}; a name that merely matches deeper down, such as a
+ * `port` key a user chose in `tags`, is never kept.
  */
 const ALLOWED = new Set([
   // network rules: who, which ports, which protocol
@@ -82,13 +86,28 @@ const RULE = new Set([
   "from_port", "to_port", "port", "ports", "protocol", "ip_protocol", "access", "direction", "type",
 ]);
 
-/** Allowed for one resource type only: `type` alone is too common a name. */
-const ALLOWED_FOR_TYPE: Readonly<Record<string, ReadonlySet<string>>> = {
+const SG_RULE = ["cidr_blocks", "ipv6_cidr_blocks", "from_port", "to_port", "protocol"];
+const NSG_RULE = ["access", "direction", "protocol", "source_address_prefix", "source_address_prefixes", "destination_port_range", "destination_port_ranges"];
+const FIREWALL = ["protocol", "ports"];
+const ENCRYPTED = ["root_block_device.encrypted", "ebs_block_device.encrypted"];
+
+/** The nested attributes (full path, indexes stripped) and the top-level extras kept for one resource type. `type` alone is too common a name to allow anywhere else. */
+const FOR_TYPE: Readonly<Record<string, ReadonlySet<string>>> = {
   aws_security_group_rule: new Set(["type"]),
+  aws_security_group: new Set([...SG_RULE.map((a) => `ingress.${a}`), ...SG_RULE.map((a) => `egress.${a}`)]),
+  aws_default_security_group: new Set([...SG_RULE.map((a) => `ingress.${a}`), ...SG_RULE.map((a) => `egress.${a}`)]),
+  azurerm_network_security_group: new Set(NSG_RULE.map((a) => `security_rule.${a}`)),
+  google_compute_firewall: new Set([...FIREWALL.map((a) => `allow.${a}`), ...FIREWALL.map((a) => `deny.${a}`)]),
+  google_sql_database_instance: new Set(["settings.ip_configuration.ipv4_enabled"]),
+  aws_instance: new Set(ENCRYPTED),
+  aws_launch_configuration: new Set(ENCRYPTED),
+  aws_launch_template: new Set(["network_interfaces.associate_public_ip_address", "block_device_mappings.ebs.encrypted"]),
 };
 
+/** Attribute names that hold free-form, user-keyed maps: never entered, whatever their keys are called. */
+const FREE_FORM = /^(tags|tags_all|labels|effective_labels|terraform_labels|environment|variables|metadata|data|triggers|parameters|annotations|[a-z_]*_settings)$/;
+
 const MARK = "(sensitive value";
-const MAX_VALUES = 500;
 
 type Obj = Record<string, unknown>;
 type Seg = string | number;
@@ -128,13 +147,22 @@ function maskedAt(mask: unknown, path: readonly Seg[]): boolean {
 
 const pathText = (path: readonly Seg[]) => path.reduce<string>((out, seg) => (typeof seg === "number" ? `${out}[${seg}]` : out ? `${out}.${seg}` : seg), "");
 
-/** The paths under `node` of every allowed attribute; an allowed attribute is not entered. */
+/** Whether the attribute at this path (index segments are dropped) is one whose value is kept for the type. */
+function allowedPath(type: string, path: readonly Seg[]): boolean {
+  const names = path.filter((s): s is string => typeof s === "string");
+  if (names.some((n) => n.includes("."))) return false;
+  const full = names.join(".");
+  return (names.length === 1 && (ALLOWED.has(full) || (FOR_TYPE[type]?.has(full) ?? false))) || (names.length > 1 && (FOR_TYPE[type]?.has(full) ?? false));
+}
+
+/** The paths under `node` of every allowed attribute; an allowed attribute is not entered, and a free-form map never is. */
 function collect(node: unknown, type: string, path: readonly Seg[], into: Map<string, Seg[]>): void {
   if (Array.isArray(node)) {
     for (const [i, v] of node.entries()) collect(v, type, [...path, i], into);
   } else if (isObj(node)) {
     for (const [key, value] of Object.entries(node)) {
-      if (ALLOWED.has(key) || ALLOWED_FOR_TYPE[type]?.has(key)) into.set(pathText([...path, key]), [...path, key]);
+      if (FREE_FORM.test(key)) continue;
+      if (allowedPath(type, [...path, key])) into.set(pathText([...path, key]), [...path, key]);
       else collect(value, type, [...path, key], into);
     }
   }
@@ -162,16 +190,18 @@ function exposureValues(type: string, action: PlanAction, c: Obj): PlanValue[] {
     const before = beforeHidden || action === "create" ? undefined : keep(at(c.before, path));
     const after = afterHidden || unknown ? undefined : keep(at(c.after, path));
     if (before === undefined && after === undefined && !unknown) continue;
-    out.push({ path: text, ...(before === undefined ? {} : { before }), ...(after === undefined ? {} : { after }), ...(unknown ? { unknown: true as const } : {}) });
+    out.push({ path: text.slice(0, 256), ...(before === undefined ? {} : { before }), ...(after === undefined ? {} : { after }), ...(unknown ? { unknown: true as const } : {}) });
   }
   const changed = (v: PlanValue) => v.unknown === true || !same(v.before, v.after);
   const leaf = (path: string) => path.slice(path.lastIndexOf(".") + 1).replace(/\[\d+\]$/, "");
   const block = (path: string) => (path.includes(".") ? path.slice(0, path.lastIndexOf(".")) : "");
   // An update lists what it changes, and the rest of a network rule it changes; a create or a replace shows the whole setting.
   const ruleBlocks = new Set(out.filter((v) => changed(v) && RULE.has(leaf(v.path))).map((v) => block(v.path)));
-  const kept = action === "update" ? out.filter((v) => changed(v) || (RULE.has(leaf(v.path)) && ruleBlocks.has(block(v.path)))) : out;
+  // A firewall's allow and deny blocks are kept whole: whether its source ranges open anything depends on them.
+  const verdict = (v: PlanValue) => type === "google_compute_firewall" && /^(allow|deny)\b/.test(v.path);
+  const kept = action === "update" ? out.filter((v) => changed(v) || verdict(v) || (RULE.has(leaf(v.path)) && ruleBlocks.has(block(v.path)))) : out;
   // What changes comes first, so a long list is cut from what stays the same.
-  return kept.sort((a, b) => Number(!changed(a)) - Number(!changed(b)) || compareText(a.path, b.path)).slice(0, MAX_VALUES);
+  return kept.sort((a, b) => Number(!changed(a)) - Number(!changed(b)) || compareText(a.path, b.path)).slice(0, MAX_PLAN_VALUES);
 }
 
 /** The names of the top-level attributes that differ between before and after, or are unknown until apply. */
@@ -179,7 +209,7 @@ function changedNames(c: Obj): string[] {
   const { before, after, after_unknown: unknown } = c;
   if (!isObj(before) || !isObj(after)) return [];
   const keys = new Set([...Object.keys(before), ...Object.keys(after), ...(isObj(unknown) ? Object.keys(unknown) : [])]);
-  return [...keys].filter((k) => flagged(child(unknown, k)) || !same(before[k], after[k])).sort(compareText);
+  return [...new Set([...keys].filter((k) => flagged(child(unknown, k)) || !same(before[k], after[k])).map((k) => k.slice(0, 128)))].sort(compareText).slice(0, 500);
 }
 
 /** `replace_paths` as attribute paths: `["settings", 0, "tier"]` is `settings[0].tier`. */
@@ -207,7 +237,8 @@ function digestChange(rc: unknown, where: string, problems: string[]): Kept {
   }
   const previous = typeof rc.previous_address === "string" && rc.previous_address !== rc.address ? rc.previous_address : undefined;
   const importing = isObj(c.importing);
-  if (kind.action === "no-op" && previous === undefined && !importing) return { unchanged: true };
+  const deposed = typeof rc.deposed === "string" && rc.deposed !== "";
+  if (kind.action === "no-op" && previous === undefined && !importing && !deposed) return { unchanged: true };
   const type = typeof rc.type === "string" ? rc.type : "";
   const reason = reasonOf(rc.action_reason);
   const changed = kind.action === "update" || kind.action === "replace" ? changedNames(c) : [];
@@ -222,6 +253,7 @@ function digestChange(rc: unknown, where: string, problems: string[]): Kept {
       ...(kind.order ? { replace_order: kind.order } : {}),
       ...(reason ? { reason } : {}),
       ...(importing ? { importing: true as const } : {}),
+      ...(deposed ? { deposed: true as const } : {}),
       ...(changed.length ? { changed } : {}),
       ...(forces.length ? { forces_replacement: forces } : {}),
       ...(values.length ? { values } : {}),
@@ -252,7 +284,10 @@ function digestList(list: unknown, name: string, problems: string[]): { changes:
  */
 export function digestPlan(plan: unknown, options: { root?: string } = {}): PlanDigest {
   if (!isObj(plan) || plan.arkwarden_redacted !== true) throw new DocumentError("Refusing a plan that was not redacted", ["plan: run it through redactPlan first"]);
-  if (typeof plan.format_version !== "string") throw new DocumentError("Not a Terraform plan", ["plan: no format_version; give `terraform show -json` output"]);
+  if (typeof plan.format_version !== "string" || !/^1(\.\d+)*$/.test(plan.format_version))
+    throw new DocumentError("Not a Terraform plan this reader knows", ["plan: format_version is missing or not major version 1; give `terraform show -json` output of a plan"]);
+  if (!isObj(plan.planned_values) && !("resource_changes" in plan) && !("resource_drift" in plan))
+    throw new DocumentError("Not a Terraform plan", ["plan: no planned_values or resource_changes; this is not a plan (a state file, for one); give `terraform show -json <planfile>` output"]);
   const problems: string[] = [];
   const main = digestList(plan.resource_changes, "resource_changes", problems);
   const drift = digestList(plan.resource_drift, "resource_drift", problems);

@@ -463,6 +463,11 @@
             "type": "boolean",
             "const": true
           },
+          "deposed": {
+            "description": "A deposed object: an old copy of the resource that shares the live address, left from a failed replacement. It marks nothing else as affected.",
+            "type": "boolean",
+            "const": true
+          },
           "changed": {
             "description": "Names of the attributes that change; never their values.",
             "maxItems": 500,

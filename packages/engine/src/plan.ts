@@ -42,6 +42,8 @@ const PUBLIC_WHEN_TRUE = new Set([
 ]);
 /** A public-access block that does not block when it is false. */
 const PUBLIC_WHEN_FALSE = new Set(["block_public_acls", "block_public_policy", "ignore_public_acls", "restrict_public_buckets"]);
+/** A `public_network_access` value that opens the service to the internet. */
+const PUBLIC_NETWORK_ACCESS = new Set(["enabled"]);
 const PUBLIC_ACLS = new Set(["public-read", "public-read-write", "authenticated-read"]);
 const PUBLIC_ACCESS = new Set(["blob", "container"]);
 
@@ -52,6 +54,8 @@ export type Opening =
 
 type Scalar = string | number | boolean | null;
 const list = (v: PlanValue["after"]): Scalar[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
+/** The same attribute across a resource's blocks: `ingress[0].cidr_blocks` and `ingress[1].cidr_blocks` are both `ingress.cidr_blocks`. */
+const stripped = (path: string) => path.replace(/\[\d+\]/g, "");
 /** The attribute's own name: `ingress[0].cidr_blocks` is `cidr_blocks`. */
 const leaf = (path: string) => path.slice(path.lastIndexOf(".") + 1);
 /** What a path sits in: `ingress[0].cidr_blocks` is in `ingress[0]`. */
@@ -79,10 +83,15 @@ export function openings(change: Pick<PlanChange, "action" | "type" | "values">)
   if (change.action !== "create" && change.action !== "update" && change.action !== "replace") return [];
   const values = change.values ?? [];
   const found: Opening[] = [];
+  // A rule is in a set, so its index is not its identity: a CIDR is new only when no rule had it before.
+  const everBefore = new Map<string, Scalar[]>();
+  for (const v of values) everBefore.set(stripped(v.path), [...(everBefore.get(stripped(v.path)) ?? []), ...list(v.before)]);
+  // A firewall that denies opens nothing, whoever its source ranges name.
+  const denies = values.some((o) => /^deny\b/.test(o.path) && o.after !== undefined) && !values.some((o) => /^allow\b/.test(o.path) && o.after !== undefined);
   for (const v of values) {
     if (v.unknown || v.after === undefined) continue;
     const name = leaf(v.path);
-    const was = list(v.before);
+    const was = everBefore.get(stripped(v.path)) ?? [];
     const block = parent(v.path);
     const beside = (n: string) => values.find((o) => parent(o.path) === block && leaf(o.path) === n)?.after;
     if (CIDR_ATTRIBUTES.has(name)) {
@@ -90,7 +99,8 @@ export function openings(change: Pick<PlanChange, "action" | "type" | "values">)
         v.path.startsWith("egress") ||
         (change.type ?? "").includes("egress") ||
         list(beside("type")).includes("egress") ||
-        list(beside("direction")).some((d) => String(d).toLowerCase() === "outbound") ||
+        list(beside("direction")).some((d) => ["outbound", "egress"].includes(String(d).toLowerCase())) ||
+        denies ||
         list(beside("access")).some((a) => String(a).toLowerCase() === "deny");
       const opened = list(v.after).filter((c): c is string => typeof c === "string" && ANYONE.has(c) && !was.includes(c));
       if (opened.length && !outbound) {
@@ -98,7 +108,8 @@ export function openings(change: Pick<PlanChange, "action" | "type" | "values">)
         const ports = portsBeside(values, block, protocol || undefined);
         found.push({ kind: "network", cidrs: opened.sort(), ...(ports === undefined ? {} : { ports }) });
       }
-    } else if (PUBLIC_WHEN_TRUE.has(name) && v.after === true && v.before !== true) found.push({ kind: "flag", attribute: name, value: "true" });
+    } else if (name === "public_network_access" && typeof v.after === "string" && PUBLIC_NETWORK_ACCESS.has(v.after.toLowerCase()) && String(v.before).toLowerCase() !== v.after.toLowerCase()) found.push({ kind: "flag", attribute: name, value: v.after });
+    else if (PUBLIC_WHEN_TRUE.has(name) && v.after === true && v.before !== true) found.push({ kind: "flag", attribute: name, value: "true" });
     else if (PUBLIC_WHEN_FALSE.has(name) && v.after === false && v.before !== false) found.push({ kind: "flag", attribute: name, value: "false" });
     else if (name === "acl" && typeof v.after === "string" && PUBLIC_ACLS.has(v.after) && v.before !== v.after) found.push({ kind: "flag", attribute: name, value: v.after });
     else if (name === "container_access_type" && typeof v.after === "string" && PUBLIC_ACCESS.has(v.after) && v.before !== v.after) found.push({ kind: "flag", attribute: name, value: v.after });
@@ -141,9 +152,11 @@ export function bindPlans(inputs: readonly PlanInput[], bind: AddressBinder, gra
     for (const [drift, planned] of [[false, digest.changes], [true, digest.drift]] as const) {
       for (const c of planned) {
         const component = componentOf(c.address);
-        const hit = !drift && component !== undefined ? exposure(graph, component) : null;
+        // A deposed object shares the live address; its fate says nothing about the live resource's neighbours.
+        const live = !drift && !c.deposed && component !== undefined;
+        const hit = live ? exposure(graph, component) : null;
         const reaches = hit && openings(c).length ? hit : null;
-        const affected = !drift && component !== undefined && (c.action === "delete" || c.action === "replace") ? connected(graph, component) : [];
+        const affected = live && (c.action === "delete" || c.action === "replace") ? connected(graph, component) : [];
         changes.push({
           root: label,
           ...c,

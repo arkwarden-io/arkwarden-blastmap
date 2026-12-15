@@ -37,18 +37,22 @@ const NAMED = 8;
 const CONNECTED = 6;
 
 const ENTITY = new Set(["&", "<", ">", '"', "'", "|", "@"]);
-const PUNCTUATION = new Set(["\\", "`", "*", "_", "{", "}", "[", "]", "(", ")", "#", "+", "-", ".", "!", "~", ":", "="]);
+const PUNCTUATION = new Set(["\\", "`", "*", "_", "{", "}", "[", "]", "(", ")", "#", "+", "-", ".", "!", "~", ":", "=", "$"]);
+
+/** Bidirectional controls and zero-width characters: they reorder or hide text, so an address or label cannot carry them. */
+const INVISIBLE = /[\u200B-\u200D\uFEFF\u202A-\u202E\u2066-\u2069]/g;
+const clean = (text: string) => text.replace(INVISIBLE, "");
 
 /** Untrusted text as inert markdown on one line, cut to `max` characters. */
 function md(text: string, max = 100): string {
-  const chars = [...text.replace(/\s+/g, " ").trim()];
+  const chars = [...clean(text).replace(/\s+/g, " ").trim()];
   const cut = chars.length > max ? [...chars.slice(0, max - 1), "…"] : chars;
   return cut.map((ch) => (ENTITY.has(ch) ? `&#${ch.codePointAt(0)};` : PUNCTUATION.has(ch) ? `\\${ch}` : ch)).join("");
 }
 
 /** Untrusted text as a code span: no backtick can end it, and a mention inside it does not notify. */
 function code(text: string, max = 160): string {
-  const flat = [...text.replace(/\s+/g, " ").trim().replaceAll("`", "'")];
+  const flat = [...clean(text).replace(/\s+/g, " ").trim().replaceAll("`", "'")];
   return `\`${(flat.length > max ? [...flat.slice(0, max - 1), "…"] : flat).join("")}\``;
 }
 
@@ -115,7 +119,8 @@ export function renderPlanSummary(document: BlastDocument, options: PlanSummaryO
   const tag = (c: PlanChange) => (many ? `${code(c.root, 60)}: ` : "");
   const byAddress = (a: PlanChange, b: PlanChange) => compareText(a.root, b.root) || compareText(a.address, b.address);
 
-  const planned = (document.changes ?? []).filter((c) => !c.drift);
+  const planned = (document.changes ?? []).filter((c) => !c.drift && !c.deposed);
+  const deposed = (document.changes ?? []).filter((c) => !c.drift && c.deposed).length;
   const drift = (document.changes ?? []).filter((c) => c.drift).sort(byAddress);
   const live = planned.filter((c) => c.action === "create" || c.action === "update" || c.action === "replace" || c.action === "delete").sort(byAddress);
   const count = (action: string) => live.filter((c) => c.action === action).length;
@@ -219,7 +224,16 @@ export function renderPlanSummary(document: BlastDocument, options: PlanSummaryO
   // 6. Moves and imports.
   const moved = planned.filter((c) => c.previous_address !== undefined).length;
   const imported = planned.filter((c) => c.importing).length;
-  if (moved || imported) bullets.push(`- **Moves and imports:** ${[moved ? `${plural(moved, "resource")} moved` : "", imported ? `${plural(imported, "resource")} imported` : ""].filter(Boolean).join(", ")}. They change no live infrastructure.`);
+  const forgotten = planned.filter((c) => c.action === "forget").length;
+  const read = planned.filter((c) => c.action === "read").length;
+  const parts = [
+    moved ? `${plural(moved, "resource")} moved` : "",
+    imported ? `${plural(imported, "resource")} imported` : "",
+    forgotten ? `${plural(forgotten, "resource")} forgotten` : "",
+    read ? `${plural(read, "data source")} read` : "",
+    deposed ? `${plural(deposed, "deposed object")}` : "",
+  ].filter(Boolean);
+  if (parts.length) bullets.push(`- **Moves, imports and reads:** ${parts.join(", ")}. They change no live infrastructure.`);
 
   return `${[...out, ...(bullets.length ? ["", ...bullets] : []), ...(warning ? ["", warning] : [])].join("\n")}\n`;
 }

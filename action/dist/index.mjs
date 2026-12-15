@@ -20063,6 +20063,7 @@ var REASON_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 var reasonSchema = external_exports.string().regex(REASON_PATTERN, "must be lowercase words joined by _ (at most 64)");
 var INCOMPLETE_REASONS = ["not-complete", "deferred", "errored"];
 var MAX_CHANGES = 1e4;
+var MAX_PLAN_VALUES = 100;
 var planScalar = external_exports.union([external_exports.string().max(256), external_exports.number(), external_exports.boolean(), external_exports.null()]);
 var planValueSchema = external_exports.object({
   path: external_exports.string().min(1).max(256),
@@ -20078,9 +20079,10 @@ var planChangeShape = {
   replace_order: external_exports.enum(REPLACE_ORDERS).optional().describe("Set for a replace."),
   reason: reasonSchema.optional().describe("Terraform's action_reason."),
   importing: external_exports.literal(true).optional().describe("The resource is being imported."),
+  deposed: external_exports.literal(true).optional().describe("A deposed object: an old copy of the resource that shares the live address, left from a failed replacement. It marks nothing else as affected."),
   changed: external_exports.array(external_exports.string().max(128)).max(500).optional().describe("Names of the attributes that change; never their values."),
   forces_replacement: external_exports.array(external_exports.string().max(256)).max(100).optional().describe("Attributes that force the replacement."),
-  values: external_exports.array(planValueSchema).max(100).optional().describe("An allow-list of exposure attributes (CIDR blocks, ports, protocols, public-access and encryption flags).")
+  values: external_exports.array(planValueSchema).max(MAX_PLAN_VALUES).optional().describe("An allow-list of exposure attributes (CIDR blocks, ports, protocols, public-access and encryption flags).")
 };
 var deferredSchema = external_exports.object({
   address: external_exports.string().min(1).max(1024),
@@ -21206,6 +21208,21 @@ var planDigestSchema = external_exports.object({
   changes: external_exports.array(planChangeSchema).max(MAX_CHANGES).describe("Planned changes. A no-op is listed only when it is a move or an import."),
   drift: external_exports.array(planChangeSchema).max(MAX_CHANGES).describe("The plan's resource_drift: changed outside Terraform.")
 });
+var SG_RULE = ["cidr_blocks", "ipv6_cidr_blocks", "from_port", "to_port", "protocol"];
+var NSG_RULE = ["access", "direction", "protocol", "source_address_prefix", "source_address_prefixes", "destination_port_range", "destination_port_ranges"];
+var FIREWALL = ["protocol", "ports"];
+var ENCRYPTED = ["root_block_device.encrypted", "ebs_block_device.encrypted"];
+var FOR_TYPE = {
+  aws_security_group_rule: /* @__PURE__ */ new Set(["type"]),
+  aws_security_group: /* @__PURE__ */ new Set([...SG_RULE.map((a) => `ingress.${a}`), ...SG_RULE.map((a) => `egress.${a}`)]),
+  aws_default_security_group: /* @__PURE__ */ new Set([...SG_RULE.map((a) => `ingress.${a}`), ...SG_RULE.map((a) => `egress.${a}`)]),
+  azurerm_network_security_group: new Set(NSG_RULE.map((a) => `security_rule.${a}`)),
+  google_compute_firewall: /* @__PURE__ */ new Set([...FIREWALL.map((a) => `allow.${a}`), ...FIREWALL.map((a) => `deny.${a}`)]),
+  google_sql_database_instance: /* @__PURE__ */ new Set(["settings.ip_configuration.ipv4_enabled"]),
+  aws_instance: new Set(ENCRYPTED),
+  aws_launch_configuration: new Set(ENCRYPTED),
+  aws_launch_template: /* @__PURE__ */ new Set(["network_interfaces.associate_public_ip_address", "block_device_mappings.ebs.encrypted"])
+};
 function parsePlanDigest(value) {
   const parsed = planDigestSchema.safeParse(value);
   if (!parsed.success) throw new DocumentError("Invalid plan digest", parsed.error.issues.map((i) => `${i.path.join(".") || "digest"}: ${i.message}`));
@@ -21225,9 +21242,11 @@ var PUBLIC_WHEN_TRUE = /* @__PURE__ */ new Set([
   "allow_blob_public_access"
 ]);
 var PUBLIC_WHEN_FALSE = /* @__PURE__ */ new Set(["block_public_acls", "block_public_policy", "ignore_public_acls", "restrict_public_buckets"]);
+var PUBLIC_NETWORK_ACCESS = /* @__PURE__ */ new Set(["enabled"]);
 var PUBLIC_ACLS = /* @__PURE__ */ new Set(["public-read", "public-read-write", "authenticated-read"]);
 var PUBLIC_ACCESS = /* @__PURE__ */ new Set(["blob", "container"]);
 var list = (v) => v === void 0 ? [] : Array.isArray(v) ? v : [v];
+var stripped = (path2) => path2.replace(/\[\d+\]/g, "");
 var leaf = (path2) => path2.slice(path2.lastIndexOf(".") + 1);
 var parent = (path2) => path2.includes(".") ? path2.slice(0, path2.lastIndexOf(".")) : "";
 function portsBeside(values, block, protocol) {
@@ -21245,21 +21264,25 @@ function openings(change) {
   if (change.action !== "create" && change.action !== "update" && change.action !== "replace") return [];
   const values = change.values ?? [];
   const found = [];
+  const everBefore = /* @__PURE__ */ new Map();
+  for (const v of values) everBefore.set(stripped(v.path), [...everBefore.get(stripped(v.path)) ?? [], ...list(v.before)]);
+  const denies = values.some((o) => /^deny\b/.test(o.path) && o.after !== void 0) && !values.some((o) => /^allow\b/.test(o.path) && o.after !== void 0);
   for (const v of values) {
     if (v.unknown || v.after === void 0) continue;
     const name = leaf(v.path);
-    const was = list(v.before);
+    const was = everBefore.get(stripped(v.path)) ?? [];
     const block = parent(v.path);
     const beside = (n) => values.find((o) => parent(o.path) === block && leaf(o.path) === n)?.after;
     if (CIDR_ATTRIBUTES.has(name)) {
-      const outbound = v.path.startsWith("egress") || (change.type ?? "").includes("egress") || list(beside("type")).includes("egress") || list(beside("direction")).some((d) => String(d).toLowerCase() === "outbound") || list(beside("access")).some((a) => String(a).toLowerCase() === "deny");
+      const outbound = v.path.startsWith("egress") || (change.type ?? "").includes("egress") || list(beside("type")).includes("egress") || list(beside("direction")).some((d) => ["outbound", "egress"].includes(String(d).toLowerCase())) || denies || list(beside("access")).some((a) => String(a).toLowerCase() === "deny");
       const opened = list(v.after).filter((c) => typeof c === "string" && ANYONE.has(c) && !was.includes(c));
       if (opened.length && !outbound) {
         const protocol = String(list(beside("protocol") ?? beside("ip_protocol"))[0] ?? "");
         const ports = portsBeside(values, block, protocol || void 0);
         found.push({ kind: "network", cidrs: opened.sort(), ...ports === void 0 ? {} : { ports } });
       }
-    } else if (PUBLIC_WHEN_TRUE.has(name) && v.after === true && v.before !== true) found.push({ kind: "flag", attribute: name, value: "true" });
+    } else if (name === "public_network_access" && typeof v.after === "string" && PUBLIC_NETWORK_ACCESS.has(v.after.toLowerCase()) && String(v.before).toLowerCase() !== v.after.toLowerCase()) found.push({ kind: "flag", attribute: name, value: v.after });
+    else if (PUBLIC_WHEN_TRUE.has(name) && v.after === true && v.before !== true) found.push({ kind: "flag", attribute: name, value: "true" });
     else if (PUBLIC_WHEN_FALSE.has(name) && v.after === false && v.before !== false) found.push({ kind: "flag", attribute: name, value: "false" });
     else if (name === "acl" && typeof v.after === "string" && PUBLIC_ACLS.has(v.after) && v.before !== v.after) found.push({ kind: "flag", attribute: name, value: v.after });
     else if (name === "container_access_type" && typeof v.after === "string" && PUBLIC_ACCESS.has(v.after) && v.before !== v.after) found.push({ kind: "flag", attribute: name, value: v.after });
@@ -21295,9 +21318,10 @@ function bindPlans(inputs, bind, graph) {
     for (const [drift, planned] of [[false, digest.changes], [true, digest.drift]]) {
       for (const c of planned) {
         const component = componentOf(c.address);
-        const hit = !drift && component !== void 0 ? exposure(graph, component) : null;
+        const live = !drift && !c.deposed && component !== void 0;
+        const hit = live ? exposure(graph, component) : null;
         const reaches = hit && openings(c).length ? hit : null;
-        const affected = !drift && component !== void 0 && (c.action === "delete" || c.action === "replace") ? connected(graph, component) : [];
+        const affected = live && (c.action === "delete" || c.action === "replace") ? connected(graph, component) : [];
         changes.push({
           root: label,
           ...c,

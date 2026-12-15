@@ -46,7 +46,7 @@ describe("renderPlanSummary", () => {
         '- Creates API (`module.app["eu"].aws_lambda_function.report["daily"]`).',
         "- **Not on the map:** `aws_iam_policy.ci` (create), `aws_sns_topic.old` (delete).",
         "- **Changed outside Terraform:** `aws_s3_bucket.assets` (changed: `acl`, `tags`).",
-        "- **Moves and imports:** 1 resource moved, 1 resource imported. They change no live infrastructure.",
+        "- **Moves, imports and reads:** 1 resource moved, 1 resource imported. They change no live infrastructure.",
         "",
         "> **Incomplete plan.** Terraform deferred 1 change to a later run and reported the plan as incomplete, so the changes here may not be all of them.",
         "",
@@ -158,5 +158,25 @@ describe("renderPlanSummary", () => {
     assert.equal(text.includes("|"), false);
     assert.match(text, /\(`aws_x\.'evil'@team`\)/);
     assert.match(text, /Connected: line break \\\*\\\*bold\\\*\\\*\./);
+  });
+});
+
+describe("renderPlanSummary: untrusted text", () => {
+  it("strips bidirectional controls and zero-width characters from labels and addresses, and escapes a dollar sign", () => {
+    const d = withChanges([{ address: "aws_x.a\u200B\u202Eb\u2066c\uFEFF", action: "create", component: "api" }], [{ label: "r" }], { api: "A\u202Epi\u200D $1 \u2069" });
+    const text = full(d);
+    assert.equal(/[\u200B-\u200D\uFEFF\u202A-\u202E\u2066-\u2069]/.test(text), false, text);
+    assert.match(text, /Creates Api \\\$1 \(`aws_x\.abc`\)\./);
+  });
+
+  it("counts forgotten resources and data sources read beside moves and imports", () => {
+    const text = full(withChanges([{ address: "aws_x.a", action: "forget" }, { address: "data.aws_y.b", action: "read" }, { address: "data.aws_y.c", action: "read" }]));
+    assert.match(text, /\*\*Moves, imports and reads:\*\* 1 resource forgotten, 2 data sources read\./);
+  });
+
+  it("names a deposed object apart from the live changes", () => {
+    const text = full(withChanges([{ address: "aws_x.a", action: "delete", deposed: true, component: "api" }]));
+    assert.match(text, /0 replaced, 0 updated, 0 created, 0 deleted\./);
+    assert.match(text, /1 deposed object\./);
   });
 });
