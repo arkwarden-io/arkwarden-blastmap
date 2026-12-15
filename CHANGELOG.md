@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.6](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.2.5...v0.2.6) (2026-12-15)
+
+
+### Bug Fixes
+
+* **action:** shorten the description to fit the GitHub Marketplace limit of 125 characters ([#11](https://github.com/arkwarden-io/arkwarden-blastmap/issues/11)) ([022d140](https://github.com/arkwarden-io/arkwarden-blastmap/commit/022d140f4495d539a1d191057f4b183bc12358215c93b12b2e3affdf0a077b5f))
+
 ## [0.2.5](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.2.4...v0.2.5) (2026-12-15)
 
 
