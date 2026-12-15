@@ -42,12 +42,13 @@ function readText(io: Io, path: string): string {
   }
 }
 
-export function readJson(io: Io, path: string): unknown {
+/** With `quiet`, a parse error says only that the file is not JSON: the engine's message quotes the text it stopped at, which a secret may be in. */
+export function readJson(io: Io, path: string, options: { quiet?: boolean } = {}): unknown {
   const text = readText(io, path);
   try {
     return JSON.parse(text);
   } catch (cause) {
-    throw new CommandError(`${path} is not JSON: ${(cause as Error).message}`);
+    throw new CommandError(`${path} is not JSON${options.quiet ? "" : `: ${(cause as Error).message}`}`);
   }
 }
 

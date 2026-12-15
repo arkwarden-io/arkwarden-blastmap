@@ -66,6 +66,17 @@ function referenceProblems(doc: BlastDocument): string[] {
     });
     for (const id of f.impact) if (!ids.has(id)) problems.push(`${at}.impact: unknown component "${id}"`);
   });
+  const roots = new Set<string>();
+  doc.plan?.roots.forEach((r, i) => {
+    if (roots.has(r.label)) problems.push(`plan.roots[${i}]: duplicate label "${r.label}"`);
+    roots.add(r.label);
+  });
+  doc.changes?.forEach((c, i) => {
+    const at = `changes[${i}]`;
+    if (!roots.has(c.root)) problems.push(`${at}: root "${c.root}" is not in plan.roots`);
+    if (c.component != null && !ids.has(c.component)) problems.push(`${at}: unknown component "${c.component}"`);
+    for (const id of [...(c.affected ?? []), ...(c.reaches ? [c.reaches.entry, ...c.reaches.assets] : [])]) if (!ids.has(id)) problems.push(`${at}: unknown component "${id}"`);
+  });
   if (doc.compare) {
     for (const change of ["new", "fixed", "unchanged"] as const satisfies readonly Change[]) {
       const marked = doc.findings.filter((f) => f.change === change).length;

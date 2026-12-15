@@ -17,6 +17,7 @@
 
 import type { Evidence, FindingKind, Path, Severity } from "./format.ts";
 import { EXPOSES, GRANTS, normalizeRuleId } from "./rules.ts";
+import { compareText } from "./text.ts";
 
 const BLAST_HOPS = 2;
 
@@ -91,6 +92,12 @@ function searchFromEntry(graph: Graph, target: string): string[] | null {
     }
   }
   return null;
+}
+
+/** The entry that reaches `origin` directly: one with a connection to it, else the first entry. Undefined for an entry itself, or when the graph has none. */
+function entryFor(graph: Graph, origin: string): string | undefined {
+  if (graph.entries.includes(origin)) return undefined;
+  return graph.entries.find((id) => graph.out.get(id)?.includes(origin)) ?? graph.entries[0];
 }
 
 /** Walks outward from `origin` up to `hops` steps, stopping at assets. One node list per asset reached. */
@@ -173,10 +180,8 @@ export function spread(graph: Graph, finding: SpreadInput): { paths: Path[]; imp
       // Exposure is direct: the internet reaches the resource itself, not by walking
       // through the services in front of it. The viewer draws an arc when no connection
       // joins the two.
-      if (EXPOSES.has(rule) && !graph.entries.includes(origin)) {
-        const entry = graph.entries.find((id) => graph.out.get(id)?.includes(origin)) ?? graph.entries[0];
-        if (entry) paths.push({ evidence: "reachable", nodes: [entry, origin] });
-      }
+      const entry = EXPOSES.has(rule) ? entryFor(graph, origin) : undefined;
+      if (entry) paths.push({ evidence: "reachable", nodes: [entry, origin] });
       if (GRANTS.has(rule)) outward("reachable");
     } else {
       const evidence = finding.kind === "dependency" ? "inferred" : "reachable";
@@ -190,4 +195,25 @@ export function spread(graph: Graph, finding: SpreadInput): { paths: Path[]; imp
   if (graph.assets.has(origin) && (finding.kind === "config" || finding.severity !== "low")) impact.add(origin);
 
   return { paths: mergePaths(paths), impact: [...impact] };
+}
+
+/** The components one hop from `id`, along a connection either way, in id order. What a deleted or replaced component takes with it. */
+export function connected(graph: Graph, id: string): string[] {
+  const near = new Set([...(graph.out.get(id) ?? []), ...(graph.into.get(id) ?? [])]);
+  near.delete(id);
+  return [...near].sort(compareText);
+}
+
+/**
+ * What a change that opens `origin` to anyone who can reach it exposes, worked out as a config
+ * finding on an exposing rule is: the entry reaches the component directly, and from there every
+ * asset within BLAST_HOPS outward (the component itself when it is one). Null when the graph
+ * has no entry, or `origin` is one.
+ */
+export function exposure(graph: Graph, origin: string): { entry: string; assets: string[] } | null {
+  const entry = entryFor(graph, origin);
+  if (!entry) return null;
+  const assets = new Set(pathsToAssets(graph, origin).map((nodes) => nodes.at(-1) as string));
+  if (graph.assets.has(origin)) assets.add(origin);
+  return { entry, assets: [...assets].sort(compareText) };
 }

@@ -21,6 +21,8 @@
     "./html": "./src/html.ts",
     "./import": "./src/import.ts",
     "./merge": "./src/merge.ts",
+    "./plan-digest": "./src/plan-digest.ts",
+    "./plan-summary": "./src/plan-summary.ts",
     "./rules": "./src/rules.ts",
     "./sarif": "./src/sarif.ts",
     "./spread": "./src/spread.ts",

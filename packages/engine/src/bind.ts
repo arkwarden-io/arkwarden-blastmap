@@ -248,13 +248,11 @@ export function manifestBlocks(source: string): Block[] {
 }
 
 /**
- * A Terraform address as the block it names reads in its file: `module.app.aws_s3_bucket.logs[0]`
- * is `aws_s3_bucket.logs`, which is what a scanned checkout's blocks are called and what
- * `match.resources` lists. Indexes are dropped (a quoted key may hold `.` or `]`), then each
- * leading `module.<name>` while a resource is left. Anything else, a Kubernetes `Kind/name`
- * included, comes back as it was. One pass, no regular expression.
+ * The parts of a Terraform address with indexes dropped (a quoted key may hold `.` or `]`):
+ * `module.app["a.b"].aws_s3_bucket.logs[0]` is `module`, `app`, `aws_s3_bucket`, `logs`. One
+ * pass, no regular expression.
  */
-export function blockAddress(address: string): string {
+function addressParts(address: string): string[] {
   const parts: string[] = [];
   let part = "";
   let depth = 0;
@@ -275,9 +273,36 @@ export function blockAddress(address: string): string {
     } else part += ch;
   }
   parts.push(part);
+  return parts;
+}
+
+/** How many leading parts are `module.<name>` calls, while a resource is left. */
+function moduleDepth(parts: readonly string[]): number {
   let start = 0;
   while (parts.length - start > 2 && parts[start] === "module") start += 2;
-  return parts.slice(start).join(".");
+  return start;
+}
+
+/**
+ * A Terraform address as the block it names reads in its file: `module.app.aws_s3_bucket.logs[0]`
+ * is `aws_s3_bucket.logs`, which is what a scanned checkout's blocks are called and what
+ * `match.resources` lists. Indexes are dropped, then each leading `module.<name>` while a
+ * resource is left. Anything else, a Kubernetes `Kind/name` included, comes back as it was.
+ */
+export function blockAddress(address: string): string {
+  const parts = addressParts(address);
+  return parts.slice(moduleDepth(parts)).join(".");
+}
+
+/**
+ * The module calls an address sits in, outermost first and without indexes: `module.a["k"].module.b.aws_x.y`
+ * is `module.a` and `module.a.module.b`, which are the names of `module` blocks in a checkout.
+ */
+export function moduleCalls(address: string): string[] {
+  const parts = addressParts(address);
+  const calls: string[] = [];
+  for (let i = 2; i <= moduleDepth(parts); i += 2) calls.push(parts.slice(0, i).join("."));
+  return calls;
 }
 
 /** Where a finding lands: either may be absent. */

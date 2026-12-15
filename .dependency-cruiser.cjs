@@ -21,6 +21,9 @@
 const ENGINE = "^packages/engine/";
 const ENGINE_ALLOWED_PACKAGES = ["zod"];
 
+/** The npm packages the CLI bundles beside the engine: ArkWarden's own plan redaction, which imports nothing. */
+const CLI_BUNDLED_PACKAGES = ["@arkwarden/core"];
+
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const NPM = ["npm", "npm-dev", "npm-optional", "npm-peer", "npm-bundled", "npm-no-pkg", "npm-unknown"];
@@ -86,10 +89,11 @@ module.exports = {
       comment:
         "packages/cli imports an npm package. Its bundle has no runtime dependencies: the engine " +
         "(which dependency-cruiser sees as a local path, being a workspace) is bundled in, and " +
-        "anything else would have to be bundled too. Take it from the engine or from node:.",
+        "anything else would have to be bundled too. Take it from the engine or from node:, or " +
+        "list it in CLI_BUNDLED_PACKAGES once the bundle test shows it adds no import beyond node:.",
       severity: "error",
       from: { path: "^packages/cli/src/" },
-      to: { dependencyTypes: NPM },
+      to: { dependencyTypes: NPM, pathNot: CLI_BUNDLED_PACKAGES.map((name) => `(^|/)node_modules/${escapeRegex(name)}/`) },
     },
     {
       name: "action-no-npm-imports",

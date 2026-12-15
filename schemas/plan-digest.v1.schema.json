@@ -1,0 +1,462 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/arkwarden-io/arkwarden-blastmap/schemas/plan-digest.v1.schema.json",
+  "title": "Terraform plan digest (blast.plan-digest/v1)",
+  "description": "What `arkwarden-blastmap plan-digest` keeps of a redacted `terraform show -json` plan: each change's address, action, reason and changed attribute names, and the values of a short allow-list of exposure attributes. Never a sensitive value, a variable or provider configuration. What `arkwarden-blastmap import --plan` reads.",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "blast.plan-digest/v1"
+    },
+    "root": {
+      "description": "The Terraform root this plan is of: its directory. Labels the plan when several are imported.",
+      "type": "string",
+      "maxLength": 256
+    },
+    "terraform_version": {
+      "type": "string",
+      "pattern": "^[0-9A-Za-z.+-]{1,64}$"
+    },
+    "incomplete": {
+      "description": "Set when the plan was not complete: a change that is missing is not \"no change\".",
+      "maxItems": 3,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "not-complete",
+          "deferred",
+          "errored"
+        ]
+      }
+    },
+    "deferred": {
+      "description": "Changes Terraform deferred to a later run.",
+      "maxItems": 10000,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "create",
+              "update",
+              "replace",
+              "delete",
+              "read",
+              "no-op",
+              "forget"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          }
+        },
+        "required": [
+          "address"
+        ]
+      }
+    },
+    "unchanged": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Resources the plan leaves as they are, which the digest does not list."
+    },
+    "changes": {
+      "maxItems": 10000,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "The Terraform address, module path and index included."
+          },
+          "previous_address": {
+            "description": "Set when the resource moved from another address.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "type": {
+            "description": "The resource type, such as aws_db_instance.",
+            "type": "string",
+            "maxLength": 128
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "create",
+              "update",
+              "replace",
+              "delete",
+              "read",
+              "no-op",
+              "forget"
+            ]
+          },
+          "replace_order": {
+            "description": "Set for a replace.",
+            "type": "string",
+            "enum": [
+              "delete-first",
+              "create-first"
+            ]
+          },
+          "reason": {
+            "description": "Terraform's action_reason.",
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "importing": {
+            "description": "The resource is being imported.",
+            "type": "boolean",
+            "const": true
+          },
+          "deposed": {
+            "description": "A deposed object: an old copy of the resource that shares the live address, left from a failed replacement. It marks nothing else as affected.",
+            "type": "boolean",
+            "const": true
+          },
+          "changed": {
+            "description": "Names of the attributes that change; never their values.",
+            "maxItems": 500,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          "forces_replacement": {
+            "description": "Attributes that force the replacement.",
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 256
+            }
+          },
+          "values": {
+            "description": "An allow-list of exposure attributes (CIDR blocks, ports, protocols, public-access and encryption flags).",
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "before": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 256
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    {
+                      "maxItems": 64,
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 256
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "after": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 256
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    {
+                      "maxItems": 64,
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 256
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "unknown": {
+                  "description": "The value is known only after apply; `after` is then absent.",
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "path"
+              ]
+            }
+          }
+        },
+        "required": [
+          "address",
+          "action"
+        ]
+      },
+      "description": "Planned changes. A no-op is listed only when it is a move or an import."
+    },
+    "drift": {
+      "maxItems": 10000,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "The Terraform address, module path and index included."
+          },
+          "previous_address": {
+            "description": "Set when the resource moved from another address.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "type": {
+            "description": "The resource type, such as aws_db_instance.",
+            "type": "string",
+            "maxLength": 128
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "create",
+              "update",
+              "replace",
+              "delete",
+              "read",
+              "no-op",
+              "forget"
+            ]
+          },
+          "replace_order": {
+            "description": "Set for a replace.",
+            "type": "string",
+            "enum": [
+              "delete-first",
+              "create-first"
+            ]
+          },
+          "reason": {
+            "description": "Terraform's action_reason.",
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "importing": {
+            "description": "The resource is being imported.",
+            "type": "boolean",
+            "const": true
+          },
+          "deposed": {
+            "description": "A deposed object: an old copy of the resource that shares the live address, left from a failed replacement. It marks nothing else as affected.",
+            "type": "boolean",
+            "const": true
+          },
+          "changed": {
+            "description": "Names of the attributes that change; never their values.",
+            "maxItems": 500,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          "forces_replacement": {
+            "description": "Attributes that force the replacement.",
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 256
+            }
+          },
+          "values": {
+            "description": "An allow-list of exposure attributes (CIDR blocks, ports, protocols, public-access and encryption flags).",
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "before": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 256
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    {
+                      "maxItems": 64,
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 256
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "after": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 256
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    {
+                      "maxItems": 64,
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 256
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "unknown": {
+                  "description": "The value is known only after apply; `after` is then absent.",
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "path"
+              ]
+            }
+          }
+        },
+        "required": [
+          "address",
+          "action"
+        ]
+      },
+      "description": "The plan's resource_drift: changed outside Terraform."
+    }
+  },
+  "required": [
+    "schema",
+    "unchanged",
+    "changes",
+    "drift"
+  ]
+}

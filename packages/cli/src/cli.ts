@@ -8,6 +8,7 @@ import { archFrom } from "./commands/arch-from.ts";
 import { build } from "./commands/build.ts";
 import { diff } from "./commands/diff.ts";
 import { importCommand } from "./commands/import.ts";
+import { planDigest } from "./commands/plan-digest.ts";
 import { CommandError, type Io, processIo, UsageError } from "./io.ts";
 
 const VERSION: string = pkg.version;
@@ -17,10 +18,11 @@ const HELP = `arkwarden-blastmap ${VERSION}: security findings on an architectur
 Usage: arkwarden-blastmap <command> [options]
 
 Commands:
-  import     an architecture file and SARIF logs to a blast document
-  diff       two blast documents (a base and a head) to one with every finding marked new, fixed or unchanged
-  build      a blast document to one standalone HTML map
-  arch-from  a Diagram model or Graph export to a first architecture file
+  import       an architecture file, SARIF logs and Terraform plan digests to a blast document
+  plan-digest  a Terraform plan (terraform show -json) to a digest of what it changes, with no secrets
+  diff         two blast documents (a base and a head) to one with every finding marked new, fixed or unchanged
+  build        a blast document to one standalone HTML map
+  arch-from    a Diagram model or Graph export to a first architecture file
 
 Run \`arkwarden-blastmap <command> --help\` for a command's options.
 Everything here is deterministic and runs offline.
@@ -34,6 +36,7 @@ Exit status: 0 success, 1 the command failed, 2 bad arguments.
 
 const COMMANDS: Record<string, (argv: string[], io: Io) => number> = {
   import: importCommand,
+  "plan-digest": planDigest,
   diff,
   build,
   "arch-from": archFrom,
