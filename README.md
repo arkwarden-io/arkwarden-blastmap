@@ -36,7 +36,7 @@ Or download the bundle from a [release](https://github.com/arkwarden-io/arkwarde
 and check it before you run it:
 
 ```sh
-gh release download <tag> -R arkwarden-io/arkwarden-blastmap -p arkwarden-blastmap.mjs -p SHA256SUMS
+gh release download v0.2.4 -R arkwarden-io/arkwarden-blastmap -p arkwarden-blastmap.mjs -p SHA256SUMS
 sha256sum --check SHA256SUMS
 gh attestation verify arkwarden-blastmap.mjs -R arkwarden-io/arkwarden-blastmap
 node arkwarden-blastmap.mjs --version
@@ -122,7 +122,7 @@ jobs:
         with:
           sarif_file: sarif
 
-      - uses: arkwarden-io/arkwarden-blastmap@5ce98423c86b3a439aadaa56b6029cc8bce3758ce51f5fc9cce630ad7c658e8b # v0.2.3
+      - uses: arkwarden-io/arkwarden-blastmap@13fb19acd240f334c6ab93ac89a4cec9d48335d92d724156fded1f39111c9281 # v0.2.4
         with:
           architecture: blastmap.arch.json
           sarif: sarif/*.sarif
@@ -242,7 +242,7 @@ writes SARIF, so the pull request looks as if it fixed them.
       - name: Checkov
         run: pipx run checkov -d infra --soft-fail -o sarif --output-file-path sarif/
 
-      - uses: arkwarden-io/arkwarden-blastmap@5ce98423c86b3a439aadaa56b6029cc8bce3758ce51f5fc9cce630ad7c658e8b # v0.2.3
+      - uses: arkwarden-io/arkwarden-blastmap@13fb19acd240f334c6ab93ac89a4cec9d48335d92d724156fded1f39111c9281 # v0.2.4
         with:
           architecture: blastmap.arch.json
           sarif: sarif/*.sarif
@@ -349,7 +349,7 @@ digest; the map job has none and downloads it.
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download <tag> -R arkwarden-io/arkwarden-blastmap -p arkwarden-blastmap.mjs -p SHA256SUMS --dir "$RUNNER_TEMP/bm"
+          gh release download v0.2.4 -R arkwarden-io/arkwarden-blastmap -p arkwarden-blastmap.mjs -p SHA256SUMS --dir "$RUNNER_TEMP/bm"
           (cd "$RUNNER_TEMP/bm" && sha256sum --check SHA256SUMS)
           mkdir -p digest && node "$RUNNER_TEMP/bm/arkwarden-blastmap.mjs" plan-digest "$RUNNER_TEMP/plan.json" -o digest/plan.digest.json --root envs/prod
       # Only the digest leaves this job: addresses, actions, attribute names and a short allow-list of values.
@@ -367,14 +367,14 @@ digest; the map job has none and downloads it.
         with:
           name: plan-digest
           path: plans/prod
-      - uses: arkwarden-io/arkwarden-blastmap@5ce98423c86b3a439aadaa56b6029cc8bce3758ce51f5fc9cce630ad7c658e8b # v0.2.3
+      - uses: arkwarden-io/arkwarden-blastmap@13fb19acd240f334c6ab93ac89a4cec9d48335d92d724156fded1f39111c9281 # v0.2.4
         with:
           architecture: blastmap.arch.json
           sarif: sarif/*.sarif
           plan: plans/*/plan.digest.json
 ```
 
-`plan-digest` is in releases after v0.2.3: use the tag of one that has it, and pin the Action to the same
+`plan-digest` arrived in v0.2.4: keep the CLI download and the Action pin on the same
 release. For several Terraform roots, run the plan job once per root (a matrix), upload each digest under its
 own artifact name with a distinct `--root`, and download them with `pattern: plan-digest-*`.
 
