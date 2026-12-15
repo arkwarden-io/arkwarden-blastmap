@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 name: ArkWarden Blastmap
-description: Put a pull request's SARIF findings on an architecture map, compare them with the base branch, and report what the change introduces and fixes.
+description: Map a pull request's SARIF findings onto your architecture and report what the change introduces and fixes.
 author: arkwarden-io
 
 branding:
