@@ -182,6 +182,9 @@ see "Other scanners".
 | `source` | the file's `source` | The scanned checkout, to find the Terraform or Kubernetes block a result falls in. |
 | `base` | `artifact` | `artifact`, `none`, or the path of a base blast document. |
 | `comment` | `auto` | `full`, `summary`, `off`; `auto` is `full` on private and internal repositories, `summary` on public ones. |
+| `plan` | (empty) | Terraform plan digests written by `arkwarden-blastmap plan-digest`, one path or glob per line, one digest per Terraform root. What each plan changes is added to the job summary and the comment: see [Terraform plans in the Action](#terraform-plans-in-the-action). A pattern that matches nothing, or a digest that is not valid, fails the step. Empty turns it off. |
+| `plan-summary` | `comment` | `comment` puts the plan's changes in the sticky comment and the job summary; `off` keeps them to the job summary. The Action never edits the pull request's description. |
+| `plan-detail` | `auto` | `full` lists each change, what it affects and what it opens; `counts` says how many were replaced, updated, created and deleted. `auto` is `full` on private and internal repositories and `counts` on public ones. |
 | `document-artifact` | `auto` | What the `blastmap-document` base artifact holds: `full` (every finding in full) or `redacted` (fingerprints and severities only). `auto` is `full` on private and internal repositories and `redacted` on public ones. |
 | `publish-map` | `auto` | `true`, `false`; `auto` uploads the HTML map as the `blastmap-map` artifact on private and internal repositories only. |
 | `cloud-upload` | `auto` | `true`, `false`; `auto` sends the blast document to ArkWarden Cloud when the job has `id-token: write`, and only warns when Cloud refuses it. `true` fails the step when Cloud does not keep it. See [ArkWarden Cloud](#arkwarden-cloud). |
@@ -260,6 +263,7 @@ default the Action publishes counts only there:
   findings gate's verdict, which holds no count and names no finding; nothing
   else;
 - the job summary carries the counts table only, unless you set `comment: full`;
+- a Terraform plan's changes are shown as counts (how many replaced, updated, created and deleted), unless you set `plan-detail: full`: a plan shows live-state facts the `.tf` diff does not;
 - the HTML map is not uploaded, unless you set `publish-map: true`;
 - the `blastmap-document` artifact, the base later pull requests compare with,
   is saved from pushes to the default branch as a **redacted baseline**: for
@@ -311,6 +315,68 @@ access (a CIDR of `0.0.0.0/0`, a public flag, a public-access block turned off) 
 entry then reaches. The document stays `blast.document/v2`; the new fields are optional
 ([`changes[]` and `plan`](docs/FORMAT.md#changes-and-plan)). The engine's `renderPlanSummary` writes
 them as a plain-language summary, ordered by risk, with no model.
+
+### Terraform plans in the Action
+
+Pass the digests as `plan`, and the Action binds each change to your architecture the way `import --plan`
+does, then adds a **Terraform plan** section to the job summary (always) and to the Blastmap comment (unless
+`plan-summary: off`). It never edits the pull request's description. Each digest is one Terraform root,
+labelled with its own `root` (set it with `plan-digest --root`), else the directory it sits in. On a public
+repository the section is counts only, unless `plan-detail: full`. A pattern that matches nothing, or a digest
+that is not valid, fails the step with an error that names the path and quotes nothing from the file, so a
+plan job that did not upload never reads as "no changes".
+
+The plan carries secrets, so use two jobs: the plan job has the cloud credentials and uploads only the
+digest; the map job has none and downloads it.
+
+```yaml
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # your cloud credentials, however you get them
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Your usual Terraform and cloud-credential setup goes here.
+      - working-directory: envs/prod
+        run: |
+          terraform init -input=false
+          terraform plan -input=false -out tfplan
+          terraform show -json tfplan > "$RUNNER_TEMP/plan.json"
+      # The plan-digest command ships in the same one-file bundle as the rest of the CLI (see "Try it").
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download <tag> -R arkwarden-io/arkwarden-blastmap -p arkwarden-blastmap.mjs -p SHA256SUMS --dir "$RUNNER_TEMP/bm"
+          (cd "$RUNNER_TEMP/bm" && sha256sum --check SHA256SUMS)
+          mkdir -p digest && node "$RUNNER_TEMP/bm/arkwarden-blastmap.mjs" plan-digest "$RUNNER_TEMP/plan.json" -o digest/plan.digest.json --root envs/prod
+      # Only the digest leaves this job: addresses, actions, attribute names and a short allow-list of values.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plan-digest
+          path: digest/plan.digest.json
+          retention-days: 1
+
+  map:
+    needs: [scan, plan]   # the scan job of the recipe above
+    # ... the permissions and steps of the map job above, plus:
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plan-digest
+          path: plans/prod
+      - uses: arkwarden-io/arkwarden-blastmap@5ce98423c86b3a439aadaa56b6029cc8bce3758ce51f5fc9cce630ad7c658e8b # v0.2.3
+        with:
+          architecture: blastmap.arch.json
+          sarif: sarif/*.sarif
+          plan: plans/*/plan.digest.json
+```
+
+`plan-digest` is in releases after v0.2.3: use the tag of one that has it, and pin the Action to the same
+release. For several Terraform roots, run the plan job once per root (a matrix), upload each digest under its
+own artifact name with a distinct `--root`, and download them with `pattern: plan-digest-*`.
 
 ## In the viewer
 

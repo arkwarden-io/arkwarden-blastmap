@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { type BlastDocument, type Finding, SEVERITIES, type Severity } from "@arkwarden/blastmap-engine/format";
-import { compareText } from "@arkwarden/blastmap-engine/text";
+import { compareText, md } from "@arkwarden/blastmap-engine/text";
 
 import type { FailOn, Gate, OnMissingBase } from "./inputs.ts";
 
@@ -126,21 +126,7 @@ export function failOnLine(failOn: FailOn, onMissingBase: OnMissingBase, verdict
   return `${head}: ${verdict.failed ? "fail" : "pass"}.** There is no base to compare with, so every open finding counts as new (${mode}): ${verdict.count} at or above ${floor}.`;
 }
 
-const ENTITY = new Set(["&", "<", ">", '"', "'", "|", "@"]);
-const PUNCTUATION = new Set(["\\", "`", "*", "_", "{", "}", "[", "]", "(", ")", "#", "+", "-", ".", "!", "~", ":", "="]);
-
-/**
- * Untrusted text as inert markdown for one table cell or line: whitespace runs (newlines
- * included) become one space, the text is cut to `max` characters, characters that open
- * HTML, a mention or a table cell become entities, and markdown punctuation is
- * backslash-escaped. One pass, so an escape is never escaped again.
- */
-export function md(text: string, max = 160): string {
-  const flat = text.replace(/\s+/g, " ").trim();
-  const chars = [...flat];
-  const cut = chars.length > max ? [...chars.slice(0, max - 1), "…"] : chars;
-  return cut.map((ch) => (ENTITY.has(ch) ? `&#${ch.codePointAt(0)};` : PUNCTUATION.has(ch) ? `\\${ch}` : ch)).join("");
-}
+export { md };
 
 const RANK = Object.fromEntries(SEVERITIES.map((s, i) => [s, i])) as Record<Severity, number>;
 
@@ -180,12 +166,15 @@ const GATE_LINE: Record<Gate, string> = {
     "**Findings gate (ArkWarden Scan): inconclusive.** The scan could not reach a verdict (a scanner did not run, a root could not be validated or initialised, or the scan crashed). This is not a pass.",
 };
 
+/** The Terraform plan's section (`renderPlanSummary`, already escaped), as lines; none when the document has no plan. */
+const planBlock = (plan: string): string[] => (plan.trim() === "" ? [] : ["### Terraform plan", "", plan.trim(), ""]);
+
 const WITHHELD =
   "_Finding details are withheld: this repository is public, and anyone can read a public run's job summary. " +
   "Set the Action's `comment` input to `full` to publish them._";
 
-/** The job summary. With `details` false it carries counts only. A `gate` adds its verdict under the heading. */
-export function renderSummary(doc: BlastDocument, counts: Counts, base: BaseState, details: boolean, gate?: Gate, failOnText = ""): string {
+/** The job summary. With `details` false it carries counts only. A `gate` adds its verdict under the heading; a `plan` section follows the counts. */
+export function renderSummary(doc: BlastDocument, counts: Counts, base: BaseState, details: boolean, gate?: Gate, failOnText = "", plan = ""): string {
   const out = ["## ArkWarden Blastmap", "", ...(gate ? [GATE_LINE[gate], ""] : []), ...(failOnText ? [failOnText, ""] : []), md(base.detail, 400), "", ...noteLines(base)];
   out.push(counts.compared ? "| Severity | Findings | New | Fixed |" : "| Severity | Findings |");
   out.push(counts.compared ? "| --- | ---: | ---: | ---: |" : "| --- | ---: |");
@@ -194,7 +183,7 @@ export function renderSummary(doc: BlastDocument, counts: Counts, base: BaseStat
   }
   out.push(counts.compared ? `| **total** | ${counts.findings} | ${counts.new} | ${counts.fixed} |` : `| **total** | ${counts.findings} |`);
   if (counts.accepted > 0) out.push("", `${counts.accepted} accepted risk(s) are not counted.`);
-  out.push("");
+  out.push("", ...planBlock(plan));
   if (!details) {
     out.push(WITHHELD);
   } else if (counts.compared) {
@@ -211,7 +200,7 @@ export function renderSummary(doc: BlastDocument, counts: Counts, base: BaseStat
 
 /**
  * The pull-request comment: `marker` first, then the findings (`full`) or counts only
- * (`summary`). A `gate` adds its verdict near the top, in either mode.
+ * (`summary`). A `gate` adds its verdict near the top, in either mode, and a `plan` section follows the counts in both.
  */
 export function renderComment(
   doc: BlastDocument,
@@ -222,6 +211,7 @@ export function renderComment(
   marker: string,
   gate?: Gate,
   failOnText = "",
+  plan = "",
 ): string {
   const tally = counts.compared ? `${counts.new} new, ${counts.fixed} fixed` : `${counts.findings} finding(s), with no base to compare against`;
   if (mode === "summary") {
@@ -229,9 +219,9 @@ export function renderComment(
       ? "details are in the job summary for people with access."
       : "details are withheld because this repository is public (see the Action's `comment` input).";
     const notes = noteLines(base).join("\n");
-    return `${marker}\n**ArkWarden Blastmap ran:** ${tally}. Finding ${pointer}\n${gate ? `\n${GATE_LINE[gate]}\n` : ""}${failOnText ? `\n${failOnText}\n` : ""}${notes ? `\n${notes}` : ""}`;
+    return `${marker}\n**ArkWarden Blastmap ran:** ${tally}. Finding ${pointer}\n${gate ? `\n${GATE_LINE[gate]}\n` : ""}${failOnText ? `\n${failOnText}\n` : ""}${notes ? `\n${notes}` : ""}${plan.trim() ? `\n${planBlock(plan).join("\n")}` : ""}`;
   }
-  const out = [marker, "## ArkWarden Blastmap", "", ...(gate ? [GATE_LINE[gate], ""] : []), ...(failOnText ? [failOnText, ""] : []), md(base.detail, 400), "", ...noteLines(base), `**${tally}.**`, ""];
+  const out = [marker, "## ArkWarden Blastmap", "", ...(gate ? [GATE_LINE[gate], ""] : []), ...(failOnText ? [failOnText, ""] : []), md(base.detail, 400), "", ...noteLines(base), `**${tally}.**`, "", ...planBlock(plan)];
   if (counts.compared) {
     const added = listed(doc, "new");
     out.push("### New findings", "", ...(added.length ? findingTable(doc, added, 20) : ["None."]));

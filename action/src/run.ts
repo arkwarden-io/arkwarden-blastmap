@@ -9,6 +9,7 @@ import { diffDocuments } from "@arkwarden/blastmap-engine/diff";
 import { type BlastDocument, DocumentError, LimitError } from "@arkwarden/blastmap-engine/format";
 import { renderHtml } from "@arkwarden/blastmap-engine/html";
 import { importSarif } from "@arkwarden/blastmap-engine/import";
+import { renderPlanSummary } from "@arkwarden/blastmap-engine/plan-summary";
 
 import { DOCUMENT_ARTIFACT, findBaseDocument, workflowFileOf } from "./base-artifact.ts";
 import { compareWithBaseline, isBaseline, redactDocument } from "./baseline.ts";
@@ -17,6 +18,7 @@ import { stickyMarker, upsertStickyComment } from "./comment.ts";
 import { isDefaultBranchPush, isForkPullRequest, pullRequestOf, readPayload, visibilityOf } from "./event.ts";
 import { type GitHub, GitHubApiError, REPOSITORY } from "./github.ts";
 import { type Inputs, readInputs, resolveInside } from "./inputs.ts";
+import { loadPlans } from "./plan.ts";
 import { fetchBasePolicy, judgeWithBasePolicy } from "./policy.ts";
 import { resolvePrivacy } from "./privacy.ts";
 import { type BaseState, countFindings, evaluateFailOn, failOnLine, renderComment, renderSummary } from "./report.ts";
@@ -113,6 +115,9 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
     return parseJson(text, file);
   });
 
+  // Read before anything is imported, so a missing or invalid digest fails the run with its own error.
+  const plans = loadPlans(root, inputs.plan);
+
   // The checkout the scanners read, to find the resource block a result falls in: the
   // input, else the architecture file's own `source`, relative to that file.
   const declared = typeof arch === "object" && arch !== null && "source" in arch && typeof arch.source === "string" ? arch.source : undefined;
@@ -126,6 +131,7 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
     head = importSarif(arch, logs, {
       ...(readSource ? { readSource } : {}),
       onWarning: (warning) => workflow.log(`warning: ${warning}`),
+      ...(plans.length ? { plans } : {}),
       // A component-scoped `accept` binds findings by the base's `match` rules, not a pull request's widened ones.
       ...(acceptLayout === undefined
         ? {}
@@ -147,7 +153,7 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   workflow.log(`imported ${sarifFiles.length} SARIF file(s): ${head.findings.length} finding(s)`);
 
   const visibility = visibilityOf(payload);
-  const privacy = resolvePrivacy(visibility, inputs.comment, inputs.publishMap, inputs.documentArtifact);
+  const privacy = resolvePrivacy(visibility, inputs.comment, inputs.publishMap, inputs.documentArtifact, inputs.planDetail);
 
   // The base to compare against.
   let base: BaseState = { compared: false, detail: "Not a pull request: the findings of this commit, with nothing to compare against." };
@@ -204,7 +210,9 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   const onMissingBase = pr ? inputs.onMissingBase : "warn";
   const verdict = evaluateFailOn(counts, inputs.failOn, onMissingBase);
   const gateStatus = pr ? failOnLine(inputs.failOn, onMissingBase, verdict) : "";
-  workflow.summary(renderSummary(doc, counts, base, privacy.details, inputs.gate, gateStatus));
+  // The plan's changes, as much as the repository's visibility allows: always in the job summary, in the comment unless `plan-summary: off`.
+  const planText = renderPlanSummary(doc, { detail: privacy.planDetail });
+  workflow.summary(renderSummary(doc, counts, base, privacy.details, inputs.gate, gateStatus, planText));
 
   const outDir = join(host.env.RUNNER_TEMP || tmpdir(), OUTPUT_DIR);
   rmSync(outDir, { recursive: true, force: true });
@@ -259,7 +267,7 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
 
   if (pr && privacy.comment !== "off") {
     const marker = stickyMarker(toPosix(relative(root, archPath)));
-    await postComment(workflow, github, pr.number, renderComment(doc, counts, base, privacy.comment, privacy.details, marker, inputs.gate, gateStatus), marker);
+    await postComment(workflow, github, pr.number, renderComment(doc, counts, base, privacy.comment, privacy.details, marker, inputs.gate, gateStatus, inputs.planSummary === "comment" ? planText : ""), marker);
   }
 
   // After the comment and before fail-on, so a change that trips the gate is still on the map in Cloud.

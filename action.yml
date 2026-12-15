@@ -93,6 +93,29 @@ inputs:
       step. Empty shows nothing.
     required: false
     default: ""
+  plan:
+    description: >-
+      Terraform plan digests (written by `arkwarden-blastmap plan-digest` in the job that ran `terraform plan`;
+      never the plan itself), relative to the workspace (or an absolute path inside it): one path or glob per
+      line, one digest per Terraform root. Each change is bound to the architecture's components and what it
+      changes is added to the job summary and the comment. A pattern that matches nothing, or a digest that is
+      not valid, fails the step. Empty turns it off.
+    required: false
+    default: ""
+  plan-summary:
+    description: >-
+      Where the plan's changes go. `comment`: the sticky pull-request comment, and the job summary. `off`: the job
+      summary only. The Action never edits the pull request's description.
+    required: false
+    default: comment
+  plan-detail:
+    description: >-
+      How much of the plan the job summary and the comment show. `full` lists each change, what it affects and
+      what it opens; `counts` says how many were replaced, updated, created and deleted. `auto` is `full` on a
+      private or internal repository and `counts` on a public one, since a plan shows live-state facts the
+      Terraform diff does not.
+    required: false
+    default: auto
   cloud-upload:
     description: >-
       Send the blast document (the head's findings, as the `blastmap-document` artifact holds them) to
@@ -169,6 +192,9 @@ runs:
         INPUT_SOURCE: ${{ inputs.source }}
         INPUT_BASE: ${{ inputs.base }}
         INPUT_COMMENT: ${{ inputs.comment }}
+        INPUT_PLAN: ${{ inputs.plan }}
+        INPUT_PLAN_SUMMARY: ${{ inputs.plan-summary }}
+        INPUT_PLAN_DETAIL: ${{ inputs.plan-detail }}
         INPUT_PUBLISH_MAP: ${{ inputs.publish-map }}
         INPUT_DOCUMENT_ARTIFACT: ${{ inputs.document-artifact }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}

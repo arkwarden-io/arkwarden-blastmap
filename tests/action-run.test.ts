@@ -4,11 +4,13 @@
 import assert from "node:assert/strict";
 import { closeSync, cpSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { redactPlan } from "@arkwarden/core/planRedact";
 import type { BlastDocument } from "@arkwarden/blastmap-engine/format";
+import { digestPlan } from "@arkwarden/blastmap-engine/plan-digest";
 
 import { stickyMarker, upsertStickyComment } from "../action/src/comment.ts";
 import { redactDocument } from "../action/src/baseline.ts";
@@ -18,7 +20,7 @@ import { fetchBasePolicy, judgeWithBasePolicy } from "../action/src/policy.ts";
 import { run } from "../action/src/run.ts";
 import { readRegularFile, safeSourceReader } from "../action/src/safe-fs.ts";
 import { createWorkflow, type Host } from "../action/src/workflow.ts";
-import { readExample } from "./helpers.ts";
+import { planFixture, readExample } from "./helpers.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "blastmap-action-run-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -340,7 +342,10 @@ async function runExample(options: {
   cpSync(join(examples, "checkout-platform.arch.json"), join(workspace, "checkout-platform.arch.json"));
   cpSync(join(examples, "checkout-platform"), join(workspace, "checkout-platform"), { recursive: true });
   cpSync(join(examples, "checkout-platform.base.blast.json"), join(workspace, "base.blast.json"));
-  for (const [file, text] of Object.entries(options.files ?? {})) writeFileSync(join(workspace, file), text);
+  for (const [file, text] of Object.entries(options.files ?? {})) {
+    mkdirSync(dirname(join(workspace, file)), { recursive: true });
+    writeFileSync(join(workspace, file), text);
+  }
   const temp = freshDir();
   const event = join(temp, "event.json");
   writeFileSync(event, JSON.stringify(options.payload));
@@ -808,5 +813,98 @@ describe("reading the base's policy (policy.ts)", () => {
 
   it("leaves a head that is not an object for the importer to refuse", () => {
     assert.deepEqual(judgeWithBasePolicy([1], { found: true, layout: {}, accept: [], severity: [] }), { arch: [1], notes: [] });
+  });
+});
+
+describe("the Action's run, with Terraform plan digests", () => {
+  const EMPTY_SARIF = JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "Semgrep" } }, results: [] }] });
+  const digest = (root?: string) => `${JSON.stringify(digestPlan(redactPlan(planFixture("orders.plan.json")), root === undefined ? {} : { root }))}\n`;
+  const ARCH = readFileSync(fileURLToPath(new URL("fixtures/plan/orders.arch.json", import.meta.url)), "utf8");
+  const exec = (event: string, visibility: string, extra: Record<string, string> = {}, more: Record<string, string> = {}) =>
+    runExample({
+      event,
+      payload: event === "push" ? {} : PR(visibility),
+      inputs: { INPUT_ARCHITECTURE: "orders.arch.json", INPUT_SARIF: "empty.sarif", INPUT_PLAN: "envs/*/plan.digest.json", INPUT_BASE: "none", ...extra },
+      files: { "orders.arch.json": ARCH, "empty.sarif": EMPTY_SARIF, "envs/prod/plan.digest.json": digest(), ...more },
+    });
+  const pr = (visibility: string, extra?: Record<string, string>, more?: Record<string, string>) => exec("pull_request", visibility, extra, more);
+
+  it("on a private repository, lists each change in the job summary and the comment, labelled by its root", async () => {
+    const r = await pr("private", { INPUT_PLAN: "envs/*/plan.digest.json" }, { "envs/dev/plan.digest.json": digest("envs/dev") });
+    assert.equal(r.code, 0, r.log);
+    for (const text of [r.summary, r.posted[0] ?? ""]) {
+      assert.match(text, /### Terraform plan/);
+      assert.match(text, /\*\*What this plan changes\*\*: \d+ replaced/);
+      assert.ok(text.includes("`aws_db_instance.orders`"), text);
+      assert.ok(text.includes("`envs/dev`") && text.includes("`envs/prod`"), text);
+    }
+    assert.equal(r.posted.length, 1);
+    const doc = JSON.parse(readFileSync(/document-path<<\S+\n(.+)\n/.exec(r.output)?.[1] ?? "", "utf8")) as BlastDocument;
+    assert.deepEqual(doc.plan?.roots.map((root) => root.label), ["envs/dev", "envs/prod"]);
+  });
+
+  it("on a public repository, carries the counts only, in the job summary and the comment, unless plan-detail is full", async () => {
+    const r = await pr("public");
+    assert.equal(r.code, 0, r.log);
+    for (const text of [r.summary, r.posted[0] ?? ""]) {
+      assert.match(text, /\*\*What this plan changes\*\*: \d+ replaced, \d+ updated, \d+ created, \d+ deleted\./);
+      assert.doesNotMatch(text, /aws_db_instance|orders|Opens|Replaces/);
+    }
+    const full = await pr("public", { INPUT_PLAN_DETAIL: "full" });
+    assert.match(full.summary, /Replaces\*\* Orders database/);
+    assert.match(full.posted[0] ?? "", /Replaces\*\* Orders database/);
+    const counts = await pr("private", { INPUT_PLAN_DETAIL: "counts" });
+    assert.doesNotMatch(counts.posted[0] ?? "", /aws_db_instance/);
+  });
+
+  it("with plan-summary: off keeps the plan out of the comment and in the job summary", async () => {
+    const r = await pr("private", { INPUT_PLAN_SUMMARY: "off" });
+    assert.equal(r.code, 0, r.log);
+    assert.equal(r.posted.length, 1);
+    assert.doesNotMatch(r.posted[0] ?? "", /Terraform plan|What this plan changes/);
+    assert.match(r.summary, /### Terraform plan/);
+  });
+
+  it("without a plan input adds nothing, and writes the job summary on a push too", async () => {
+    const none = await pr("private", { INPUT_PLAN: "" });
+    assert.doesNotMatch(none.summary + (none.posted[0] ?? ""), /Terraform plan/);
+    const push = await exec("push", "private");
+    assert.equal(push.code, 0, push.log);
+    assert.match(push.summary, /### Terraform plan/);
+    assert.equal(push.posted.length, 0);
+  });
+
+  it("fails closed on a pattern that matches nothing, naming the pattern", async () => {
+    const r = await pr("private", { INPUT_PLAN: "nowhere/*.json" });
+    assert.equal(r.code, 1);
+    assert.match(r.log, /::error::no plan digest matches "nowhere\/\*\.json"/);
+    assert.equal(r.posted.length, 0);
+  });
+
+  it("fails closed on a digest that is not JSON, or not a plan digest, naming the path and quoting nothing", async () => {
+    const canary = "hunter2-canary-secret";
+    const notJson = await pr("private", {}, { "envs/prod/plan.digest.json": `{"password": "${canary}" nope` });
+    assert.equal(notJson.code, 1);
+    assert.match(notJson.log, /::error::plan envs\/prod\/plan\.digest\.json is not JSON/);
+    const raw = await pr("private", {}, { "envs/prod/plan.digest.json": JSON.stringify({ format_version: "1.2", variables: { db: { value: canary } }, [canary]: canary }) });
+    assert.equal(raw.code, 1);
+    assert.match(raw.log, /::error::plan envs\/prod\/plan\.digest\.json is not a valid plan digest/);
+    assert.match(raw.log, /plan-digest/);
+    for (const r of [notJson, raw]) {
+      assert.doesNotMatch(r.log, new RegExp(canary));
+      assert.equal(r.posted.length, 0);
+    }
+  });
+
+  it("fails closed when two digests carry one root label", async () => {
+    const r = await pr("private", {}, { "envs/other/plan.digest.json": digest() , "envs/prod/plan.digest.json": digest("same"), "envs/third/plan.digest.json": digest("same") });
+    assert.equal(r.code, 1);
+    assert.match(r.log, /::error::plan envs\/third\/plan\.digest\.json and plan envs\/prod\/plan\.digest\.json carry the same root label/);
+  });
+
+  it("refuses a digest path outside the workspace", async () => {
+    const r = await pr("private", { INPUT_PLAN: "../outside.json" });
+    assert.equal(r.code, 1);
+    assert.match(r.log, /::error::plan pattern "\.\.\/outside\.json" must be relative to the workspace/);
   });
 });
