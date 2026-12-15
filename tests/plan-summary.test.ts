@@ -131,6 +131,15 @@ describe("renderPlanSummary", () => {
     assert.match(text, /^- `envs\/dev`: Creates API \(`aws_x\.a`\)\.$/m);
   });
 
+  it("says when the digest cut a change's values, in both detail levels, and never claims nothing is exposed", () => {
+    const d = withChanges([{ address: "aws_security_group.web", type: "aws_security_group", action: "create", component: "web", truncated: true }]);
+    const text = full(d);
+    assert.match(text, /> \*\*Plan detail cut\.\*\* .*aws_security_group\.web/);
+    assert.match(text, /not a check that nothing new is exposed/);
+    assert.match(renderPlanSummary(d, { detail: "counts" }), /Plan detail cut/);
+    assert.doesNotMatch(full(withChanges([{ address: "aws_security_group.web", type: "aws_security_group", action: "create", component: "web" }])), /Plan detail cut/);
+  });
+
   it("warns for each way a plan can be incomplete", () => {
     const warn = (incomplete: string[], deferred?: unknown[]) => full(withChanges([], [{ label: "r", incomplete, ...(deferred ? { deferred } : {}) }])).split("\n").find((l) => l.startsWith(">"));
     assert.equal(warn(["errored"]), "> **Incomplete plan.** Terraform stopped with an error, so the changes here may not be all of them.");

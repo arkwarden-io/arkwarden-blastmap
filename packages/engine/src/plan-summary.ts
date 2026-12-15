@@ -13,7 +13,8 @@
  * 3. other replacements and deletions, then updates, then creations, collapsed past a limit;
  * 4. "not on the map": addresses no component matches, so nothing is hidden;
  * 5. "changed outside Terraform": the plan's own drift;
- * 6. moves and imports in one line, and a warning when the plan was incomplete.
+ * 6. moves and imports in one line, and a warning when the plan was incomplete or the digest cut
+ *    a change's values (a rule it did not keep may open access, so nothing here says "no exposure").
  *
  * `detail: "counts"` is the headline and the incomplete warning only, for a repository whose plan
  * is not for public eyes. Everything from a document is untrusted text: labels and addresses go
@@ -128,10 +129,17 @@ export function renderPlanSummary(document: BlastDocument, options: PlanSummaryO
   const out: string[] = [`**What this plan changes**: ${count("replace")} replaced, ${count("update")} updated, ${count("create")} created, ${count("delete")} deleted.`];
   const incomplete = [...new Set(document.plan.roots.flatMap((r) => r.incomplete ?? []))].sort(compareText) as IncompleteReason[];
   const deferred = document.plan.roots.reduce((n, r) => n + (r.deferred?.length ?? 0), 0);
-  const warning = incomplete.length
-    ? `> **Incomplete plan.** Terraform ${incomplete.map((r) => (r === "deferred" && deferred ? `deferred ${plural(deferred, "change")} to a later run` : INCOMPLETE_TEXT[r])).join(" and ")}, so the changes here may not be all of them.`
-    : undefined;
-  if (options.detail === "counts") return `${[...out, ...(warning ? ["", warning] : [])].join("\n")}\n`;
+  const cut = (document.changes ?? []).filter((c) => c.truncated && !c.deposed).sort(byAddress);
+  const warnings = [
+    ...(incomplete.length
+      ? [`> **Incomplete plan.** Terraform ${incomplete.map((r) => (r === "deferred" && deferred ? `deferred ${plural(deferred, "change")} to a later run` : INCOMPLETE_TEXT[r])).join(" and ")}, so the changes here may not be all of them.`]
+      : []),
+    ...(cut.length
+      ? [`> **Plan detail cut.** The digest kept only part of the exposure values of ${plural(cut.length, "change")}: ${cut.slice(0, NAMED).map((c) => code(c.address)).join(", ")}${cut.length > NAMED ? `, and ${cut.length - NAMED} more` : ""}. A rule that is not listed here may open access, so this is not a check that nothing new is exposed.`]
+      : []),
+  ];
+  const tail = warnings.flatMap((w) => ["", w]);
+  if (options.detail === "counts") return `${[...out, ...tail].join("\n")}\n`;
 
   const bullets: string[] = [];
   const capped = (lines: string[]) => {
@@ -235,5 +243,5 @@ export function renderPlanSummary(document: BlastDocument, options: PlanSummaryO
   ].filter(Boolean);
   if (parts.length) bullets.push(`- **Moves, imports and reads:** ${parts.join(", ")}. They change no live infrastructure.`);
 
-  return `${[...out, ...(bullets.length ? ["", ...bullets] : []), ...(warning ? ["", warning] : [])].join("\n")}\n`;
+  return `${[...out, ...(bullets.length ? ["", ...bullets] : []), ...tail].join("\n")}\n`;
 }

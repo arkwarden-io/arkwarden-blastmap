@@ -86,6 +86,9 @@ const RULE = new Set([
   "from_port", "to_port", "port", "ports", "protocol", "ip_protocol", "access", "direction", "type",
 ]);
 
+/** The attributes that name who a rule is for. */
+const CIDR_LEAVES = new Set(["cidr_blocks", "ipv6_cidr_blocks", "cidr_ipv4", "cidr_ipv6", "source_ranges", "source_address_prefix", "source_address_prefixes"]);
+
 const SG_RULE = ["cidr_blocks", "ipv6_cidr_blocks", "from_port", "to_port", "protocol"];
 const NSG_RULE = ["access", "direction", "protocol", "source_address_prefix", "source_address_prefixes", "destination_port_range", "destination_port_ranges"];
 const FIREWALL = ["protocol", "ports"];
@@ -106,6 +109,9 @@ const FOR_TYPE: Readonly<Record<string, ReadonlySet<string>>> = {
 
 /** Attribute names that hold free-form, user-keyed maps: never entered, whatever their keys are called. */
 const FREE_FORM = /^(tags|tags_all|labels|effective_labels|terraform_labels|environment|variables|metadata|data|triggers|parameters|annotations|[a-z_]*_settings)$/;
+
+/** A value that opens a network rule to anyone. */
+export const ANYONE = new Set(["0.0.0.0/0", "::/0", "0.0.0.0", "*", "Internet", "Any", "any"]);
 
 const MARK = "(sensitive value";
 
@@ -178,8 +184,8 @@ function keep(value: unknown): PlanValue["before"] {
   return Array.isArray(value) && value.length <= 64 && value.every(one) ? (value as Scalar[]) : undefined;
 }
 
-function exposureValues(type: string, action: PlanAction, c: Obj): PlanValue[] {
-  if (action !== "create" && action !== "update" && action !== "replace") return [];
+function exposureValues(type: string, action: PlanAction, c: Obj): { values: PlanValue[]; truncated: boolean } {
+  if (action !== "create" && action !== "update" && action !== "replace") return { values: [], truncated: false };
   const paths = new Map<string, Seg[]>();
   for (const tree of [c.before, c.after, c.after_unknown]) collect(tree, type, [], paths);
   const out: PlanValue[] = [];
@@ -193,15 +199,20 @@ function exposureValues(type: string, action: PlanAction, c: Obj): PlanValue[] {
     out.push({ path: text.slice(0, 256), ...(before === undefined ? {} : { before }), ...(after === undefined ? {} : { after }), ...(unknown ? { unknown: true as const } : {}) });
   }
   const changed = (v: PlanValue) => v.unknown === true || !same(v.before, v.after);
+  const list = (x: PlanValue["after"]) => (x === undefined ? [] : Array.isArray(x) ? x : [x]);
   const leaf = (path: string) => path.slice(path.lastIndexOf(".") + 1).replace(/\[\d+\]$/, "");
   const block = (path: string) => (path.includes(".") ? path.slice(0, path.lastIndexOf(".")) : "");
   // An update lists what it changes, and the rest of a network rule it changes; a create or a replace shows the whole setting.
   const ruleBlocks = new Set(out.filter((v) => changed(v) && RULE.has(leaf(v.path))).map((v) => block(v.path)));
-  // A firewall's allow and deny blocks are kept whole: whether its source ranges open anything depends on them.
-  const verdict = (v: PlanValue) => type === "google_compute_firewall" && /^(allow|deny)\b/.test(v.path);
+  // A firewall's allow and deny blocks are kept whole, with its source ranges and direction: whether it opens anything depends on all of them, so a change to its ports alone still shows who it is open to.
+  const verdict = (v: PlanValue) => type === "google_compute_firewall" && (/^(allow|deny)\b/.test(v.path) || v.path === "source_ranges" || v.path === "direction");
   const kept = action === "update" ? out.filter((v) => changed(v) || verdict(v) || (RULE.has(leaf(v.path)) && ruleBlocks.has(block(v.path)))) : out;
-  // What changes comes first, so a long list is cut from what stays the same.
-  return kept.sort((a, b) => Number(!changed(a)) - Number(!changed(b)) || compareText(a.path, b.path)).slice(0, MAX_PLAN_VALUES);
+  // A rule that lets anyone in comes first, whole (its ports, protocol, access and direction too), then what else changes, then the rest: a long list is cut from what matters least.
+  const worldBlocks = new Set(kept.filter((v) => CIDR_LEAVES.has(leaf(v.path)) && list(v.after).some((x) => typeof x === "string" && ANYONE.has(x))).map((v) => block(v.path)));
+  const firewallOpen = type === "google_compute_firewall" && worldBlocks.size > 0;
+  const rank = (v: PlanValue) => (worldBlocks.has(block(v.path)) && (CIDR_LEAVES.has(leaf(v.path)) || RULE.has(leaf(v.path))) ? 0 : firewallOpen && /^(allow|deny)\b/.test(v.path) ? 0 : changed(v) ? 1 : 2);
+  const sorted = kept.sort((a, b) => rank(a) - rank(b) || compareText(a.path, b.path));
+  return { values: sorted.slice(0, MAX_PLAN_VALUES), truncated: sorted.length > MAX_PLAN_VALUES };
 }
 
 /** The names of the top-level attributes that differ between before and after, or are unknown until apply. */
@@ -243,7 +254,7 @@ function digestChange(rc: unknown, where: string, problems: string[]): Kept {
   const reason = reasonOf(rc.action_reason);
   const changed = kind.action === "update" || kind.action === "replace" ? changedNames(c) : [];
   const forces = kind.action === "replace" ? forcesReplacement(c) : [];
-  const values = exposureValues(type, kind.action, c);
+  const { values, truncated } = exposureValues(type, kind.action, c);
   return {
     change: {
       address: rc.address,
@@ -257,6 +268,7 @@ function digestChange(rc: unknown, where: string, problems: string[]): Kept {
       ...(changed.length ? { changed } : {}),
       ...(forces.length ? { forces_replacement: forces } : {}),
       ...(values.length ? { values } : {}),
+      ...(truncated ? { truncated: true as const } : {}),
     },
   };
 }

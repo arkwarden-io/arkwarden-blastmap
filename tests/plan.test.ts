@@ -217,6 +217,45 @@ describe("import --plan: openings", () => {
     assert.ok(run("aws_security_group", { ingress: [rule("10.0.0.0/8", 80), rule("10.1.0.0/16", 81)] }, { ingress: [rule("10.0.0.0/8", 80), rule("0.0.0.0/0", 81)] })?.reaches);
   });
 
+  it("judges a rule by its whole tuple: a CIDR open on one port is new on another, and on a wider range", () => {
+    const sg = (cidr: string, from: number, to: number, protocol = "tcp") => ({ cidr_blocks: [cidr], from_port: from, to_port: to, protocol });
+    const open443 = sg("0.0.0.0/0", 443, 443);
+    // 0.0.0.0/0 was open on 443; opening it on 22 as well is a new opening
+    const added = run("aws_security_group", { ingress: [open443] }, { ingress: [open443, sg("0.0.0.0/0", 22, 22)] });
+    assert.ok(added?.reaches);
+    // the same two rules in the other order open nothing new
+    assert.equal(run("aws_security_group", { ingress: [open443, sg("0.0.0.0/0", 22, 22)] }, { ingress: [sg("0.0.0.0/0", 22, 22), open443] })?.reaches, undefined);
+    // 443 widened to every port is a wider opening
+    assert.ok(run("aws_security_group", { ingress: [open443] }, { ingress: [sg("0.0.0.0/0", 0, 65535)] })?.reaches);
+    // narrowing, or moving inside what was open, is not
+    assert.equal(run("aws_security_group", { ingress: [sg("0.0.0.0/0", 0, 65535)] }, { ingress: [open443] })?.reaches, undefined);
+    // all protocols covers tcp; tcp does not cover all protocols
+    assert.equal(run("aws_security_group", { ingress: [sg("0.0.0.0/0", 0, 0, "-1")] }, { ingress: [open443] })?.reaches, undefined);
+    assert.ok(run("aws_security_group", { ingress: [open443] }, { ingress: [sg("0.0.0.0/0", 0, 0, "-1")] })?.reaches);
+    // a rule that was outbound does not count as having been open inbound
+    assert.ok(run("aws_security_group", { egress: [open443] }, { ingress: [open443] })?.reaches);
+  });
+
+  it("judges an NSG rule and a google firewall by their ports too", () => {
+    const nsg = (port: string, access = "Allow") => ({ source_address_prefix: "*", access, direction: "Inbound", protocol: "Tcp", destination_port_range: port });
+    assert.ok(run("azurerm_network_security_rule", nsg("443"), nsg("22"))?.reaches);
+    assert.equal(run("azurerm_network_security_rule", nsg("*"), nsg("22"))?.reaches, undefined);
+    assert.ok(run("azurerm_network_security_rule", nsg("22", "Deny"), nsg("22"))?.reaches);
+    const fw = (port: string) => ({ source_ranges: ["0.0.0.0/0"], direction: "INGRESS", allow: [{ protocol: "tcp", ports: [port] }] });
+    assert.ok(run("google_compute_firewall", fw("443"), fw("22"))?.reaches);
+    assert.equal(run("google_compute_firewall", fw("0-65535"), fw("22"))?.reaches, undefined);
+  });
+
+  it("an SG with 30 private ingress blocks and one open to the world still reports the opening", () => {
+    const blk = (i: number, cidr: string, port: number) => ({ cidr_blocks: [cidr], from_port: port, to_port: port, protocol: "tcp", description: String(i) });
+    const after = { ingress: [...Array.from({ length: 30 }, (_, i) => blk(i, "10.0.0.0/8", 1000 + i)), blk(30, "0.0.0.0/0", 22)] };
+    const plan = { format_version: "1", resource_changes: [{ address: "aws_security_group.web", type: "aws_security_group", change: { actions: ["create"], before: null, after, after_unknown: {}, before_sensitive: {}, after_sensitive: {} } }] };
+    const d = importSarif(arch(), [], { plans: [{ digest: digestPlan(redactPlan(plan)), label: "x" }] });
+    const c = d.changes?.[0];
+    assert.equal(c?.truncated, true);
+    assert.ok(c?.reaches);
+  });
+
   it("does not count a google_compute_firewall that denies", () => {
     const fw = (block: string) => ({ source_ranges: ["0.0.0.0/0"], direction: "INGRESS", [block]: [{ protocol: "tcp", ports: ["22"] }] });
     assert.equal(run("google_compute_firewall", { source_ranges: ["10.0.0.0/8"], direction: "INGRESS", deny: [{ protocol: "tcp", ports: ["22"] }] }, fw("deny"))?.reaches, undefined);

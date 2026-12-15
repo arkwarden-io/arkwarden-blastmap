@@ -278,12 +278,27 @@ describe("plan-digest: bounds", () => {
   it("keeps what changed first when it cuts", () => {
     const p = sg(40, "update");
     const rules = p.resource_changes[0]!.change.after.ingress;
+    for (const r of rules) r.cidr_blocks = ["172.16.0.0/12"];
     // 39 CIDRs change; their unchanged ports and protocols fill the rest, and are what a cut drops
-    p.resource_changes[0]!.change.before!.ingress[39] = { ...rules[39]!, cidr_blocks: ["0.0.0.0/0"] };
-    const values = digestPlan(p).changes[0]!.values!;
+    p.resource_changes[0]!.change.before!.ingress[39] = { ...rules[39]! };
+    const change = digestPlan(p).changes[0]!;
+    const values = change.values!;
     assert.equal(values.length, 100);
+    assert.equal(change.truncated, true);
     assert.equal(values.filter((v) => JSON.stringify(v.before) !== JSON.stringify(v.after)).length, 39);
     assert.deepEqual(values.slice(0, 39).map((v) => v.path.endsWith(".cidr_blocks")), Array(39).fill(true));
+  });
+
+  it("keeps a rule that opens to anyone, whole, ahead of everything else, and says when it cut", () => {
+    const rule = (i: number, cidr: string) => ({ cidr_blocks: [cidr], from_port: i, to_port: i, protocol: "tcp" });
+    const ingress = [...Array.from({ length: 30 }, (_, i) => rule(i + 100, "10.0.0.0/8")), rule(22, "0.0.0.0/0")];
+    const p = { format_version: "1.2", arkwarden_redacted: true, resource_changes: [{ address: "aws_security_group.web", type: "aws_security_group", change: { actions: ["create"], before: null, after: { ingress }, after_unknown: {}, before_sensitive: {}, after_sensitive: {} } }] };
+    const change = digestPlan(p).changes[0]!;
+    assert.equal(change.values?.length, 100);
+    assert.equal(change.truncated, true);
+    assert.deepEqual(change.values?.slice(0, 4).map((v) => v.path), ["ingress[30].cidr_blocks", "ingress[30].from_port", "ingress[30].protocol", "ingress[30].to_port"]);
+    // a change that fits is not marked
+    assert.equal(digestPlan(sg(10)).changes[0]!.truncated, undefined);
   });
 
   it("clips a long attribute name instead of failing the digest", () => {

@@ -252,6 +252,11 @@
                 "path"
               ]
             }
+          },
+          "truncated": {
+            "description": "Set when the change had more exposure values than the digest keeps: a rule that is not listed is not \"no exposure\".",
+            "type": "boolean",
+            "const": true
           }
         },
         "required": [
@@ -443,6 +448,11 @@
                 "path"
               ]
             }
+          },
+          "truncated": {
+            "description": "Set when the change had more exposure values than the digest keeps: a rule that is not listed is not \"no exposure\".",
+            "type": "boolean",
+            "const": true
           }
         },
         "required": [

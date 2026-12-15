@@ -593,6 +593,11 @@
               ]
             }
           },
+          "truncated": {
+            "description": "Set when the change had more exposure values than the digest keeps: a rule that is not listed is not \"no exposure\".",
+            "type": "boolean",
+            "const": true
+          },
           "drift": {
             "description": "Changed outside Terraform: the plan's resource_drift.",
             "type": "boolean",
