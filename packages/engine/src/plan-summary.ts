@@ -23,7 +23,7 @@
 
 import type { BlastDocument, IncompleteReason, PlanChange } from "./format.ts";
 import { type Opening, openings } from "./plan.ts";
-import { compareText } from "./text.ts";
+import { compareText, md } from "./text.ts";
 
 export type PlanSummaryOptions = {
   /** `full` lists the changes; `counts` only says how many. */
@@ -37,19 +37,9 @@ const NAMED = 8;
 /** How many connected components a line names. */
 const CONNECTED = 6;
 
-const ENTITY = new Set(["&", "<", ">", '"', "'", "|", "@"]);
-const PUNCTUATION = new Set(["\\", "`", "*", "_", "{", "}", "[", "]", "(", ")", "#", "+", "-", ".", "!", "~", ":", "=", "$"]);
-
 /** Bidirectional controls and zero-width characters: they reorder or hide text, so an address or label cannot carry them. */
 const INVISIBLE = /[\u200B-\u200D\uFEFF\u202A-\u202E\u2066-\u2069]/g;
 const clean = (text: string) => text.replace(INVISIBLE, "");
-
-/** Untrusted text as inert markdown on one line, cut to `max` characters. */
-function md(text: string, max = 100): string {
-  const chars = [...clean(text).replace(/\s+/g, " ").trim()];
-  const cut = chars.length > max ? [...chars.slice(0, max - 1), "…"] : chars;
-  return cut.map((ch) => (ENTITY.has(ch) ? `&#${ch.codePointAt(0)};` : PUNCTUATION.has(ch) ? `\\${ch}` : ch)).join("");
-}
 
 /** Untrusted text as a code span: no backtick can end it, and a mention inside it does not notify. */
 function code(text: string, max = 160): string {

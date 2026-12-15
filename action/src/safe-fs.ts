@@ -87,7 +87,7 @@ const GLOB_CHARS = /[*?]/;
  * Past that the run fails: a search that stopped early could miss a SARIF file, import
  * fewer findings and let the `fail-on` gate pass when it should not.
  */
-export function findFiles(root: string, patterns: readonly string[], maxEntries: number = MAX_ENTRIES): string[] {
+export function findFiles(root: string, patterns: readonly string[], maxEntries: number = MAX_ENTRIES, what = "sarif"): string[] {
   const found = new Set<string>();
   let seen = 0;
   for (const raw of patterns) {
@@ -96,19 +96,19 @@ export function findFiles(root: string, patterns: readonly string[], maxEntries:
     const inside = isAbsolute(raw) && isInside(resolve(root), resolve(raw)) ? relative(resolve(root), resolve(raw)) : raw;
     const pattern = inside.replaceAll("\\", "/").replace(/^\.\//, "");
     if (pattern.startsWith("/") || /^[A-Za-z]:/.test(pattern) || pattern.split("/").includes("..")) {
-      throw new ActionError(`sarif pattern "${raw}" must be relative to the workspace and stay inside it`);
+      throw new ActionError(`${what} pattern "${raw}" must be relative to the workspace and stay inside it`);
     }
     const segments = pattern.split("/");
     const firstGlob = segments.findIndex((s) => GLOB_CHARS.test(s));
     if (firstGlob === -1) {
       const target = resolve(root, pattern);
-      assertNoSymlinks(root, target, `sarif "${raw}"`);
+      assertNoSymlinks(root, target, `${what} "${raw}"`);
       if (existsSync(target) && lstatSync(target).isFile()) found.add(pattern);
       continue;
     }
     const prefix = segments.slice(0, firstGlob).join("/");
     const start = resolve(root, prefix);
-    assertNoSymlinks(root, start, `sarif "${raw}"`);
+    assertNoSymlinks(root, start, `${what} "${raw}"`);
     const glob = compileGlob(pattern);
     // Iterative, so a deep tree cannot overflow the stack.
     const pending: [string, string][] = [[start, prefix]];
@@ -123,7 +123,7 @@ export function findFiles(root: string, patterns: readonly string[], maxEntries:
       for (const entry of entries) {
         if (++seen > maxEntries) {
           throw new ActionError(
-            `the sarif patterns reach more than ${maxEntries} files and folders, so the search stopped before finding every SARIF file. List the SARIF paths more narrowly, or write the SARIF files to a dedicated folder and point the patterns at it`,
+            `the ${what} patterns reach more than ${maxEntries} files and folders, so the search stopped before finding every file. List the paths more narrowly, or write the files to a dedicated folder and point the patterns at it`,
           );
         }
         const path = rel ? `${rel}/${entry.name}` : entry.name;

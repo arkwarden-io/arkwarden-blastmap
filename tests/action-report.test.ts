@@ -9,6 +9,7 @@ import type { BlastDocument, Finding } from "@arkwarden/blastmap-engine/format";
 
 import { stickyMarker } from "../action/src/comment.ts";
 import { countFindings, evaluateFailOn, failOnLine, md, renderComment, renderSummary } from "../action/src/report.ts";
+import { md as engineMd } from "@arkwarden/blastmap-engine/text";
 import { readExample } from "./helpers.ts";
 
 const head = readExample("checkout-platform.blast.json") as BlastDocument;
@@ -197,5 +198,30 @@ describe("the Action's comment and job summary", () => {
   it("gives each architecture file its own marker", () => {
     assert.notEqual(stickyMarker("a.arch.json"), stickyMarker("b.arch.json"));
     assert.match(stickyMarker("a.arch.json"), /^<!-- blastmap-action:sticky:[0-9a-f]{12} -->$/);
+  });
+});
+
+describe("the plan section", () => {
+  const marker = stickyMarker("blastmap.arch.json");
+  const plan = "**What this plan changes**: 1 replaced, 0 updated, 0 created, 0 deleted.\n";
+  const counts = countFindings(diff);
+
+  it("follows the counts in the job summary and in both comment modes, and is absent without a plan", () => {
+    for (const text of [renderSummary(diff, counts, compared, true, undefined, "", plan), renderComment(diff, counts, compared, "full", true, marker, undefined, "", plan), renderComment(diff, counts, compared, "summary", true, marker, undefined, "", plan)]) {
+      assert.match(text, /\n### Terraform plan\n\n\*\*What this plan changes\*\*: 1 replaced/);
+    }
+    const full = renderComment(diff, counts, compared, "full", true, marker, undefined, "", plan);
+    assert.ok(full.indexOf("### Terraform plan") < full.indexOf("### New findings"));
+    for (const text of [renderSummary(diff, counts, compared, true), renderComment(diff, counts, compared, "full", true, marker), renderComment(diff, counts, compared, "summary", true, marker)]) {
+      assert.doesNotMatch(text, /Terraform plan/);
+    }
+  });
+
+  it("is shown beside counts-only findings on a public repository", () => {
+    assert.match(renderSummary(diff, counts, compared, false, undefined, "", plan), /### Terraform plan[\s\S]*Finding details are withheld/);
+  });
+
+  it("escapes with the engine's own escaper", () => {
+    assert.equal(md, engineMd);
   });
 });

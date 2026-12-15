@@ -10,7 +10,7 @@ var __export = (target, all) => {
 // src/run.ts
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative as relative2, sep as sep2 } from "node:path";
+import { dirname as dirname2, join, relative as relative3, sep as sep2 } from "node:path";
 
 // ../packages/engine/src/bind.ts
 function compileGlob(glob) {
@@ -72,7 +72,7 @@ function compileGlob(glob) {
 var TERRAFORM_HEADER = /^\s*(?:(resource|data)\s+"([^"]+)"\s+"([^"]+)"|module\s+"([^"]+)")/;
 var HEREDOC = /<<-?([A-Za-z_][\w-]*)[ \t]*$/y;
 function terraformBlocks(source) {
-  const lines = source.split(/\r?\n/);
+  const lines2 = source.split(/\r?\n/);
   const blocks = [];
   let open2;
   let heredoc;
@@ -82,8 +82,8 @@ function terraformBlocks(source) {
     blocks.push({ address: open2.address, start: open2.start, end: open2.opened ? end : open2.start });
     open2 = void 0;
   };
-  for (let i = 0; i < lines.length; i++) {
-    const line2 = lines[i] ?? "";
+  for (let i = 0; i < lines2.length; i++) {
+    const line2 = lines2[i] ?? "";
     if (heredoc !== void 0) {
       if (line2.trim() === heredoc) heredoc = void 0;
       continue;
@@ -144,7 +144,7 @@ function terraformBlocks(source) {
       }
     }
   }
-  finish(lines.length);
+  finish(lines2.length);
   return blocks;
 }
 function isSeparator(line2) {
@@ -153,7 +153,7 @@ function isSeparator(line2) {
   return rest.trim() === "" || /^\s/.test(rest) && rest.trimStart().startsWith("#");
 }
 function manifestBlocks(source) {
-  const lines = source.split(/\r?\n/);
+  const lines2 = source.split(/\r?\n/);
   const blocks = [];
   const value = (line2) => line2.replace(/^\s*\w+:\s*/, "").replace(/["']/g, "").trim();
   const close = (start2, end) => {
@@ -162,7 +162,7 @@ function manifestBlocks(source) {
     let inMetadata = false;
     let childIndent;
     for (let i = start2; i < end; i++) {
-      const line2 = lines[i] ?? "";
+      const line2 = lines2[i] ?? "";
       if (/^kind:/.test(line2)) kind = value(line2);
       else if (/^metadata:\s*$/.test(line2)) {
         inMetadata = true;
@@ -177,13 +177,13 @@ function manifestBlocks(source) {
     if (kind && name) blocks.push({ address: `${kind}/${name}`, start: start2 + 1, end });
   };
   let start = 0;
-  for (let i = 0; i < lines.length; i++) {
-    if (isSeparator(lines[i] ?? "")) {
+  for (let i = 0; i < lines2.length; i++) {
+    if (isSeparator(lines2[i] ?? "")) {
       close(start, i);
       start = i + 1;
     }
   }
-  close(start, lines.length);
+  close(start, lines2.length);
   return blocks;
 }
 function addressParts(address) {
@@ -2000,14 +2000,14 @@ function toDotPath(_path) {
   return segs.join("");
 }
 function prettifyError(error62) {
-  const lines = [];
+  const lines2 = [];
   const issues = [...error62.issues].sort((a, b) => (a.path ?? []).length - (b.path ?? []).length);
   for (const issue2 of issues) {
-    lines.push(`\u2716 ${issue2.message}`);
+    lines2.push(`\u2716 ${issue2.message}`);
     if (issue2.path?.length)
-      lines.push(`  \u2192 at ${toDotPath(issue2.path)}`);
+      lines2.push(`  \u2192 at ${toDotPath(issue2.path)}`);
   }
-  return lines.join("\n");
+  return lines2.join("\n");
 }
 
 // ../node_modules/zod/v4/core/parse.js
@@ -2842,9 +2842,9 @@ var Doc = class {
       return;
     }
     const content = arg;
-    const lines = content.split("\n").filter((x) => x);
-    const minIndent = Math.min(...lines.map((x) => x.length - x.trimStart().length));
-    const dedented = lines.map((x) => x.slice(minIndent)).map((x) => " ".repeat(this.indent * 2) + x);
+    const lines2 = content.split("\n").filter((x) => x);
+    const minIndent = Math.min(...lines2.map((x) => x.length - x.trimStart().length));
+    const dedented = lines2.map((x) => x.slice(minIndent)).map((x) => " ".repeat(this.indent * 2) + x);
     for (const line2 of dedented) {
       this.content.push(line2);
     }
@@ -3361,12 +3361,12 @@ function isIso7064Mod97(iban3) {
   let remainder = 0;
   const len = iban3.length;
   for (let i = 4; i < len; i++) {
-    const code = iban3.charCodeAt(i);
-    remainder = (code >= 65 ? remainder * 100 + (code - 55) : remainder * 10 + (code - 48)) % 97;
+    const code2 = iban3.charCodeAt(i);
+    remainder = (code2 >= 65 ? remainder * 100 + (code2 - 55) : remainder * 10 + (code2 - 48)) % 97;
   }
   for (let i = 0; i < 4; i++) {
-    const code = iban3.charCodeAt(i);
-    remainder = (code >= 65 ? remainder * 100 + (code - 55) : remainder * 10 + (code - 48)) % 97;
+    const code2 = iban3.charCodeAt(i);
+    remainder = (code2 >= 65 ? remainder * 100 + (code2 - 55) : remainder * 10 + (code2 - 48)) % 97;
   }
   return remainder === 1;
 }
@@ -10971,8 +10971,8 @@ var error43 = () => {
       case "not_multiple_of":
         return `N\xFAmero inv\xE1lido: deve ser m\xFAltiplo de ${issue2.divisor}`;
       case "unrecognized_keys": {
-        const plural2 = issue2.keys.length > 1 ? "s" : "";
-        return `Chave${plural2} inv\xE1lida${plural2}: ${joinValues(issue2.keys, ", ")}`;
+        const plural3 = issue2.keys.length > 1 ? "s" : "";
+        return `Chave${plural3} inv\xE1lida${plural3}: ${joinValues(issue2.keys, ", ")}`;
       }
       case "invalid_key":
         return `Entrada inv\xE1lida n${translateOriginWithArticle(issue2.origin, "definite")}`;
@@ -11116,8 +11116,8 @@ var error44 = () => {
       case "not_multiple_of":
         return `N\xFAmero inv\xE1lido: deve ser m\xFAltiplo de ${issue2.divisor}`;
       case "unrecognized_keys": {
-        const plural2 = issue2.keys.length > 1 ? "s" : "";
-        return `Chave${plural2} inv\xE1lida${plural2}: ${joinValues(issue2.keys, ", ")}`;
+        const plural3 = issue2.keys.length > 1 ? "s" : "";
+        return `Chave${plural3} inv\xE1lida${plural3}: ${joinValues(issue2.keys, ", ")}`;
       }
       case "invalid_key":
         return `Entrada inv\xE1lida n${translateOriginWithArticle(issue2.origin, "definite")}`;
@@ -13312,12 +13312,12 @@ function compileFn(schema, options) {
   doc.write(outputAccessor === null ? `return true;` : `return ${outputAccessor};`);
   const constantNames = ["INVALID", ...ctx.constants.keys()];
   const constantValues = [INVALID, ...ctx.constants.values()];
-  const code = doc.content.join("\n");
+  const code2 = doc.content.join("\n");
   const fullCode = options?.debug ? constantNames.length > 0 ? `// Constants: ${constantNames.join(", ")}
-${code}` : code : "";
+${code2}` : code2 : "";
   const F = Function;
   const factoryCode = `return (input) => {
-${code}
+${code2}
 }`;
   let fn;
   try {
@@ -20358,6 +20358,15 @@ function compareText(a, b) {
 function escapeRegExp(text2) {
   return text2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+var ENTITY = /* @__PURE__ */ new Set(["&", "<", ">", '"', "'", "|", "@"]);
+var PUNCTUATION = /* @__PURE__ */ new Set(["\\", "`", "*", "_", "{", "}", "[", "]", "(", ")", "#", "+", "-", ".", "!", "~", ":", "=", "$"]);
+var INVISIBLE = /[\u200B-\u200D\uFEFF\u202A-\u202E\u2066-\u2069]/g;
+function md(text2, max = 160) {
+  const flat = text2.replace(INVISIBLE, "").replace(/\s+/g, " ").trim();
+  const chars = [...flat];
+  const cut = chars.length > max ? [...chars.slice(0, max - 1), "\u2026"] : chars;
+  return cut.map((ch) => ENTITY.has(ch) ? `&#${ch.codePointAt(0)};` : PUNCTUATION.has(ch) ? `\\${ch}` : ch).join("");
+}
 
 // ../packages/engine/src/spread.ts
 var BLAST_HOPS = 2;
@@ -21510,8 +21519,8 @@ function attributionOf(run2) {
 function suppressionOf(result) {
   const list2 = result.suppressions ?? [];
   if (list2.length === 0 || !list2.every((s) => s.status === void 0 || s.status === "accepted")) return void 0;
-  const why = list2.map((s) => oneLine(s.justification ?? "")).find((j) => j !== "");
-  return clip(why ?? "Suppressed in the scanner's SARIF, with no justification given.", PROSE);
+  const why2 = list2.map((s) => oneLine(s.justification ?? "")).find((j) => j !== "");
+  return clip(why2 ?? "Suppressed in the scanner's SARIF, with no justification given.", PROSE);
 }
 function resourceOf(result, table) {
   for (const own2 of [...result.locations?.[0]?.logicalLocations ?? [], ...result.logicalLocations ?? []]) {
@@ -21775,6 +21784,167 @@ function importSarif(architectureFile, logs, options = {}) {
     findings: fingerprinted.map(({ partialFingerprints: _partial, identity: _identity, acceptComponent: _accept, ...f }, i) => ({ id: `F${String(i + 1).padStart(width, "0")}`, ...f })),
     ...planned ? { changes: planned.changes, plan: planned.plan } : {}
   }, "The importer wrote an invalid blast document");
+}
+
+// ../packages/engine/src/plan-summary.ts
+var LIMIT = 5;
+var NAMED = 8;
+var CONNECTED = 6;
+var INVISIBLE2 = /[\u200B-\u200D\uFEFF\u202A-\u202E\u2066-\u2069]/g;
+var clean = (text2) => text2.replace(INVISIBLE2, "");
+function code(text2, max = 160) {
+  const flat = [...clean(text2).replace(/\s+/g, " ").trim().replaceAll("`", "'")];
+  return `\`${(flat.length > max ? [...flat.slice(0, max - 1), "\u2026"] : flat).join("")}\``;
+}
+var plural2 = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+var nameList = (names) => names.map((n) => code(n, 60)).join(", ");
+function why(change) {
+  const forces = change.forces_replacement ?? [];
+  switch (change.reason) {
+    case "replace_because_cannot_update":
+      return forces.length ? `${nameList(forces)} cannot be updated in place` : "an attribute cannot be updated in place";
+    case "replace_because_tainted":
+      return "it is tainted";
+    case "replace_by_request":
+      return "it was asked to be replaced";
+    case "replace_by_triggers":
+      return "a replace trigger fired";
+    case "delete_because_no_resource_config":
+      return "it is no longer in the configuration";
+    case "delete_because_no_module":
+      return "its module is no longer in the configuration";
+    case "delete_because_wrong_repetition":
+      return "its count or for_each changed";
+    case "delete_because_count_index":
+    case "delete_because_each_key":
+      return "its index is no longer in range";
+    default:
+      return forces.length ? `${nameList(forces)} forces it` : void 0;
+  }
+}
+var ORDER_NOTE = {
+  "delete-first": " The old one is deleted before the new one is created, so expect downtime.",
+  "create-first": " The new one is created before the old one is deleted."
+};
+function openingText(found) {
+  const network = found.filter((o) => o.kind === "network");
+  const flags = found.filter((o) => o.kind === "flag");
+  const parts = [
+    ...network.map((o) => `to ${o.cidrs.map((c) => code(c, 60)).join(", ")}${o.ports ? ` on ${md(o.ports, 40)}` : ""}`),
+    ...flags.map((o) => `${code(o.attribute, 60)} is now ${code(o.value, 40)}`)
+  ];
+  return { verb: network.length ? "Opens" : "Makes public", text: [...new Set(parts)].join("; ") };
+}
+var INCOMPLETE_TEXT = {
+  "not-complete": "reported the plan as incomplete",
+  deferred: "deferred some changes to a later run",
+  errored: "stopped with an error"
+};
+function renderPlanSummary(document, options) {
+  if (!document.plan) return "";
+  const labels = new Map(document.architecture.components.map((c) => [c.id, c.label]));
+  const assets = new Set(document.architecture.components.filter((c) => c.asset).map((c) => c.id));
+  const name = (id2) => md(labels.get(id2) ?? id2, 60);
+  const many = document.plan.roots.length > 1;
+  const tag = (c) => many ? `${code(c.root, 60)}: ` : "";
+  const byAddress = (a, b) => compareText(a.root, b.root) || compareText(a.address, b.address);
+  const planned = (document.changes ?? []).filter((c) => !c.drift && !c.deposed);
+  const deposed = (document.changes ?? []).filter((c) => !c.drift && c.deposed).length;
+  const drift = (document.changes ?? []).filter((c) => c.drift).sort(byAddress);
+  const live = planned.filter((c) => c.action === "create" || c.action === "update" || c.action === "replace" || c.action === "delete").sort(byAddress);
+  const count = (action) => live.filter((c) => c.action === action).length;
+  const out = [`**What this plan changes**: ${count("replace")} replaced, ${count("update")} updated, ${count("create")} created, ${count("delete")} deleted.`];
+  const incomplete = [...new Set(document.plan.roots.flatMap((r) => r.incomplete ?? []))].sort(compareText);
+  const deferred = document.plan.roots.reduce((n, r) => n + (r.deferred?.length ?? 0), 0);
+  const cut = (document.changes ?? []).filter((c) => c.truncated && !c.deposed).sort(byAddress);
+  const warnings = [
+    ...incomplete.length ? [`> **Incomplete plan.** Terraform ${incomplete.map((r) => r === "deferred" && deferred ? `deferred ${plural2(deferred, "change")} to a later run` : INCOMPLETE_TEXT[r]).join(" and ")}, so the changes here may not be all of them.`] : [],
+    ...cut.length ? [`> **Plan detail cut.** The digest kept only part of the exposure values of ${plural2(cut.length, "change")}: ${cut.slice(0, NAMED).map((c) => code(c.address)).join(", ")}${cut.length > NAMED ? `, and ${cut.length - NAMED} more` : ""}. A rule that is not listed here may open access, so this is not a check that nothing new is exposed.`] : []
+  ];
+  const tail = warnings.flatMap((w) => ["", w]);
+  if (options.detail === "counts") return `${[...out, ...tail].join("\n")}
+`;
+  const bullets = [];
+  const capped = (lines2) => {
+    bullets.push(...lines2.slice(0, LIMIT * 2));
+    if (lines2.length > LIMIT * 2) bullets.push(`- And ${lines2.length - LIMIT * 2} more.`);
+  };
+  const bound = (c) => c.component != null;
+  const onMap = live.filter(bound);
+  const connectedNote = (c) => {
+    const near = c.affected ?? [];
+    return near.length ? ` Connected: ${near.slice(0, CONNECTED).map(name).join(", ")}${near.length > CONNECTED ? `, and ${near.length - CONNECTED} more` : ""}.` : "";
+  };
+  const where3 = (c) => `${md(labels.get(c.component) ?? c.component ?? "", 60)} (${code(c.address)})`;
+  capped(
+    onMap.filter((c) => (c.action === "replace" || c.action === "delete") && assets.has(c.component)).map((c) => {
+      const reason = why(c);
+      const order = c.replace_order ? ORDER_NOTE[c.replace_order] : "";
+      return `- ${tag(c)}**${c.action === "replace" ? "Replaces" : "Deletes"}** ${where3(c)}${reason ? `: ${reason}` : ""}.${order}${connectedNote(c)}`;
+    })
+  );
+  capped(
+    onMap.map((c) => ({ c, found: openings(c) })).filter(({ found }) => found.length).map(({ c, found }) => {
+      const { verb, text: text2 } = openingText(found);
+      const entry = c.reaches ? ` ${name(c.reaches.entry)} reaches it.` : "";
+      const onward = (c.reaches?.assets ?? []).filter((a) => a !== c.component);
+      const leads = onward.length ? ` It leads to ${onward.slice(0, CONNECTED).map(name).join(", ")}.` : "";
+      return `- ${tag(c)}**${verb}** ${where3(c)}${verb === "Opens" ? " " : ": "}${text2}.${entry}${leads}`;
+    })
+  );
+  const others = onMap.filter((c) => (c.action === "replace" || c.action === "delete") && !assets.has(c.component));
+  capped(
+    others.map((c) => {
+      const reason = why(c);
+      return `- ${tag(c)}${c.action === "replace" ? "Replaces" : "Deletes"} ${where3(c)}${reason ? `: ${reason}` : ""}.${c.replace_order ? ORDER_NOTE[c.replace_order] : ""}${connectedNote(c)}`;
+    })
+  );
+  const quiet = onMap.filter((c) => c.action === "update" || c.action === "create");
+  if (quiet.length <= LIMIT) {
+    for (const c of quiet) {
+      const names = c.changed ?? [];
+      const detail = c.action === "update" ? names.length > 3 ? `${names.length} attributes` : names.length ? nameList(names) : "in place" : "";
+      bullets.push(`- ${tag(c)}${c.action === "update" ? "Updates" : "Creates"} ${where3(c)}${detail ? `: ${detail}` : ""}.`);
+    }
+  } else {
+    const groups = /* @__PURE__ */ new Map();
+    for (const c of quiet) {
+      const key = `${many ? `${c.root}\0` : ""}${c.component}`;
+      const g = groups.get(key) ?? { updates: 0, creates: 0 };
+      if (c.action === "update") g.updates++;
+      else g.creates++;
+      groups.set(key, g);
+    }
+    const lines2 = [...groups.entries()].map(([key, g]) => ({ key, g, label: name(key.slice(key.lastIndexOf("\0") + 1)), root: many ? key.slice(0, key.indexOf("\0")) : "" })).sort((a, b) => compareText(a.root, b.root) || compareText(a.label, b.label)).map(({ g, label, root }) => {
+      const parts2 = [g.updates ? `updates ${g.updates}` : "", g.creates ? `creates ${g.creates}` : ""].filter(Boolean).join(" and ");
+      return `- ${root ? `${code(root, 60)}: ` : ""}${parts2.charAt(0).toUpperCase()}${parts2.slice(1)} on ${label}.`;
+    });
+    bullets.push(...lines2.slice(0, LIMIT));
+    if (lines2.length > LIMIT) bullets.push(`- And ${plural2(lines2.length - LIMIT, "more component")} with updates or creations.`);
+  }
+  const off = live.filter((c) => !bound(c));
+  if (off.length) {
+    const named2 = off.slice(0, NAMED).map((c) => `${code(c.address)} (${c.action}${openings(c).length ? ", opens access" : ""})`);
+    bullets.push(`- **Not on the map:** ${named2.join(", ")}${off.length > NAMED ? `, and ${off.length - NAMED} more` : ""}.`);
+  }
+  if (drift.length) {
+    const named2 = drift.slice(0, NAMED).map((c) => `${code(c.address)} (${c.action === "delete" ? "deleted" : "changed"}${c.changed?.length ? `: ${nameList(c.changed.slice(0, 3))}` : ""})`);
+    bullets.push(`- **Changed outside Terraform:** ${named2.join(", ")}${drift.length > NAMED ? `, and ${drift.length - NAMED} more` : ""}.`);
+  }
+  const moved = planned.filter((c) => c.previous_address !== void 0).length;
+  const imported = planned.filter((c) => c.importing).length;
+  const forgotten = planned.filter((c) => c.action === "forget").length;
+  const read = planned.filter((c) => c.action === "read").length;
+  const parts = [
+    moved ? `${plural2(moved, "resource")} moved` : "",
+    imported ? `${plural2(imported, "resource")} imported` : "",
+    forgotten ? `${plural2(forgotten, "resource")} forgotten` : "",
+    read ? `${plural2(read, "data source")} read` : "",
+    deposed ? `${plural2(deposed, "deposed object")}` : ""
+  ].filter(Boolean);
+  if (parts.length) bullets.push(`- **Moves, imports and reads:** ${parts.join(", ")}. They change no live infrastructure.`);
+  return `${[...out, ...bullets.length ? ["", ...bullets] : [], ...tail].join("\n")}
+`;
 }
 
 // src/github.ts
@@ -22388,10 +22558,10 @@ function createWorkflow(host) {
     host.stdout(`::${name}::${escapeData(message)}
 `);
   };
-  const untrusted = (lines) => {
-    if (lines.length === 0) return;
+  const untrusted = (lines2) => {
+    if (lines2.length === 0) return;
     const token = randomUUID().replaceAll("-", "");
-    const text2 = lines.join("\n").replace(/\r\n|\r|\u2028|\u2029|\u0085/g, "\n");
+    const text2 = lines2.join("\n").replace(/\r\n|\r|\u2028|\u2029|\u0085/g, "\n");
     host.stdout(`::stop-commands::${token}
 ${text2}
 ::${token}::
@@ -22452,10 +22622,11 @@ function oneOf(name, value, allowed) {
   }
   return value;
 }
+var lines = (text2) => (text2 ?? "").split(/\r?\n/).map((line2) => line2.trim()).filter((line2) => line2 !== "");
 function readInputs(env) {
   const architecture = input2(env, "architecture");
   if (!architecture) throw new ActionError("input architecture is required: the path to the architecture file");
-  const sarif = (input2(env, "sarif") ?? "").split(/\r?\n/).map((line2) => line2.trim()).filter((line2) => line2 !== "");
+  const sarif = lines(input2(env, "sarif"));
   if (sarif.length === 0) throw new ActionError("input sarif is required: one or more globs of SARIF files, one per line");
   const baseText = input2(env, "base") ?? "artifact";
   const base = baseText === "artifact" || baseText === "none" ? { from: baseText } : { from: "file", path: baseText };
@@ -22468,6 +22639,9 @@ function readInputs(env) {
     comment: oneOf("comment", input2(env, "comment") ?? "auto", ["auto", "full", "summary", "off"]),
     publishMap: oneOf("publish-map", input2(env, "publish-map") ?? "auto", ["auto", "true", "false"]),
     documentArtifact: oneOf("document-artifact", input2(env, "document-artifact") ?? "auto", ["auto", "full", "redacted"]),
+    plan: lines(input2(env, "plan")),
+    planSummary: oneOf("plan-summary", input2(env, "plan-summary") ?? "comment", ["comment", "off"]),
+    planDetail: oneOf("plan-detail", input2(env, "plan-detail") ?? "auto", ["auto", "full", "counts"]),
     githubToken: input2(env, "github-token"),
     cloudUpload: oneOf("cloud-upload", input2(env, "cloud-upload") ?? "auto", ["auto", "true", "false"]),
     cloudUrl: input2(env, "cloud-url") ?? DEFAULT_CLOUD_URL,
@@ -22482,6 +22656,145 @@ function resolveInside(root, path2, what) {
     throw new ActionError(`${what} "${path2}" is outside the workspace`);
   }
   return target;
+}
+
+// src/plan.ts
+import { dirname, relative as relative2 } from "node:path";
+
+// src/safe-fs.ts
+import { existsSync, lstatSync, readdirSync } from "node:fs";
+import { isAbsolute, relative, resolve as resolve2, sep } from "node:path";
+function assertNoSymlinks(root, target, label) {
+  const base = resolve2(root);
+  const full = resolve2(target);
+  if (!isInside(base, full)) throw new ActionError(`${label} is outside the workspace`);
+  const parts = relative(base, full).split(sep).filter((p) => p !== "");
+  let current = base;
+  for (const part of parts) {
+    current = resolve2(current, part);
+    let stat;
+    try {
+      stat = lstatSync(current);
+    } catch {
+      return;
+    }
+    if (stat.isSymbolicLink()) throw new ActionError(`${label}: refusing to follow the symlink ${relative(base, current)}`);
+  }
+}
+function readRegularFile(root, target, label) {
+  assertNoSymlinks(root, target, label);
+  const shown = relative(resolve2(root), target);
+  if (!existsSync(target)) throw new ActionError(`${label}: ${shown} does not exist`);
+  if (!lstatSync(target).isFile()) throw new ActionError(`${label}: ${shown} is not a regular file`);
+  try {
+    return readTextCapped(target, { noFollow: true });
+  } catch (error62) {
+    if (error62 instanceof FileTooLargeError) throw new ActionError(`${label}: ${shown} is ${error62.message}`);
+    throw new ActionError(`${label}: ${shown} cannot be read (${error62.code ?? "error"})`);
+  }
+}
+function safeSourceReader(root, sourceRoot) {
+  return (file2) => {
+    const path2 = containedPath(sourceRoot, file2);
+    if (path2 === void 0 || path2 === resolve2(sourceRoot)) return void 0;
+    try {
+      return readRegularFile(root, path2, "source file");
+    } catch {
+      return void 0;
+    }
+  };
+}
+var MAX_ENTRIES = 2e5;
+var GLOB_CHARS = /[*?]/;
+function findFiles(root, patterns, maxEntries = MAX_ENTRIES, what = "sarif") {
+  const found = /* @__PURE__ */ new Set();
+  let seen = 0;
+  for (const raw of patterns) {
+    const inside = isAbsolute(raw) && isInside(resolve2(root), resolve2(raw)) ? relative(resolve2(root), resolve2(raw)) : raw;
+    const pattern = inside.replaceAll("\\", "/").replace(/^\.\//, "");
+    if (pattern.startsWith("/") || /^[A-Za-z]:/.test(pattern) || pattern.split("/").includes("..")) {
+      throw new ActionError(`${what} pattern "${raw}" must be relative to the workspace and stay inside it`);
+    }
+    const segments = pattern.split("/");
+    const firstGlob = segments.findIndex((s) => GLOB_CHARS.test(s));
+    if (firstGlob === -1) {
+      const target = resolve2(root, pattern);
+      assertNoSymlinks(root, target, `${what} "${raw}"`);
+      if (existsSync(target) && lstatSync(target).isFile()) found.add(pattern);
+      continue;
+    }
+    const prefix = segments.slice(0, firstGlob).join("/");
+    const start = resolve2(root, prefix);
+    assertNoSymlinks(root, start, `${what} "${raw}"`);
+    const glob = compileGlob(pattern);
+    const pending = [[start, prefix]];
+    while (pending.length > 0) {
+      const [dir, rel] = pending.pop();
+      let entries;
+      try {
+        entries = readdirSync(dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (++seen > maxEntries) {
+          throw new ActionError(
+            `the ${what} patterns reach more than ${maxEntries} files and folders, so the search stopped before finding every file. List the paths more narrowly, or write the files to a dedicated folder and point the patterns at it`
+          );
+        }
+        const path2 = rel ? `${rel}/${entry.name}` : entry.name;
+        if (entry.isSymbolicLink()) continue;
+        if (entry.isDirectory()) {
+          if (entry.name !== ".git" && glob.couldMatchBelow(`${path2}/`)) pending.push([resolve2(dir, entry.name), path2]);
+        } else if (entry.isFile() && glob.matches(path2)) found.add(path2);
+      }
+    }
+  }
+  return [...found].sort(compareText);
+}
+
+// src/plan.ts
+var MAX_PLAN_FILES = 50;
+var MAX_PLAN_BYTES = 64 * 1024 * 1024;
+var MAX_PLACES = 5;
+var PLACE = /^[A-Za-z0-9_]+(?:[.[\]][A-Za-z0-9_]*)*$/;
+var HINT = "Write it with `arkwarden-blastmap plan-digest` in the job that ran terraform plan, and pass that file here, never the plan itself.";
+function loadPlans(root, patterns) {
+  if (patterns.length === 0) return [];
+  const files = findFiles(root, patterns, void 0, "plan");
+  const shown = patterns.map((p) => JSON.stringify(p)).join(", ");
+  if (files.length === 0) throw new ActionError(`no plan digest matches ${shown}. Did the plan job upload it, and the download step put it there?`);
+  if (files.length > MAX_PLAN_FILES) throw new ActionError(`${files.length} plan digests match ${shown}, and at most ${MAX_PLAN_FILES} are read: narrow the glob`);
+  let bytes = 0;
+  const labels = /* @__PURE__ */ new Map();
+  return files.map((file2) => {
+    const text2 = readRegularFile(root, resolveInside(root, file2, "plan"), file2);
+    bytes += Buffer.byteLength(text2);
+    if (bytes > MAX_PLAN_BYTES) throw new ActionError(`the plan digests are over ${MAX_PLAN_BYTES / (1024 * 1024)} MiB together (at ${file2})`);
+    let digest;
+    try {
+      digest = JSON.parse(text2);
+    } catch {
+      throw new ActionError(`plan ${file2} is not JSON. ${HINT}`);
+    }
+    let parsed;
+    try {
+      parsed = parsePlanDigest(digest);
+    } catch (error62) {
+      if (!(error62 instanceof DocumentError)) throw error62;
+      const places = [...new Set(error62.problems.map((p) => p.slice(0, Math.max(p.indexOf(":"), 0))))].filter((p) => PLACE.test(p));
+      const at = places.length ? ` (problems at ${places.slice(0, MAX_PLACES).join(", ")}${places.length > MAX_PLACES ? ", and more" : ""})` : "";
+      throw new ActionError(`plan ${file2} is not a valid plan digest${at}. ${HINT}`);
+    }
+    const dir = relative2(root, dirname(resolveInside(root, file2, "plan"))).split("\\").join("/");
+    const label = parsed.root || (dir === "" ? "plan" : dir);
+    const earlier = labels.get(label);
+    if (earlier !== void 0) {
+      throw new ActionError(`plan ${file2} and plan ${earlier} carry the same root label: write each digest with a distinct --root so the comment can tell the roots apart`);
+    }
+    labels.set(label, file2);
+    return { digest, label };
+  });
 }
 
 // src/policy.ts
@@ -22560,7 +22873,7 @@ function judgeWithBasePolicy(head, base) {
 
 // src/privacy.ts
 var PUBLIC_DOCUMENT_RETENTION_DAYS = 7;
-function resolvePrivacy(visibility, comment, publishMap, documentArtifact = "auto") {
+function resolvePrivacy(visibility, comment, publishMap, documentArtifact = "auto", planDetail = "auto") {
   const exposed = visibility === "public";
   const document = documentArtifact === "auto" ? exposed ? "redacted" : "full" : documentArtifact;
   return {
@@ -22568,6 +22881,7 @@ function resolvePrivacy(visibility, comment, publishMap, documentArtifact = "aut
     details: !exposed || comment === "full",
     publishMap: publishMap === "auto" ? !exposed : publishMap === "true",
     document,
+    planDetail: planDetail === "auto" ? exposed ? "counts" : "full" : planDetail,
     // Only the full document is kept short: the redacted one names nothing, so it may live as long as the repository's default.
     documentRetentionDays: exposed && document === "full" ? PUBLIC_DOCUMENT_RETENTION_DAYS : null
   };
@@ -22637,14 +22951,6 @@ function failOnLine(failOn, onMissingBase, verdict) {
   }
   return `${head}: ${verdict.failed ? "fail" : "pass"}.** There is no base to compare with, so every open finding counts as new (${mode}): ${verdict.count} at or above ${floor}.`;
 }
-var ENTITY = /* @__PURE__ */ new Set(["&", "<", ">", '"', "'", "|", "@"]);
-var PUNCTUATION = /* @__PURE__ */ new Set(["\\", "`", "*", "_", "{", "}", "[", "]", "(", ")", "#", "+", "-", ".", "!", "~", ":", "="]);
-function md(text2, max = 160) {
-  const flat = text2.replace(/\s+/g, " ").trim();
-  const chars = [...flat];
-  const cut = chars.length > max ? [...chars.slice(0, max - 1), "\u2026"] : chars;
-  return cut.map((ch) => ENTITY.has(ch) ? `&#${ch.codePointAt(0)};` : PUNCTUATION.has(ch) ? `\\${ch}` : ch).join("");
-}
 var RANK4 = Object.fromEntries(SEVERITIES.map((s, i) => [s, i]));
 function worstFirst(findings) {
   return [...findings].sort((a, b) => RANK4[a.severity] - RANK4[b.severity] || compareText(a.title, b.title) || compareText(a.id, b.id));
@@ -22656,14 +22962,14 @@ function where2(f) {
 function findingTable(doc, findings, limit) {
   const labels = new Map(doc.architecture.components.map((c) => [c.id, c.label || c.id]));
   const shown = worstFirst(findings).slice(0, limit);
-  const lines = ["| Severity | Finding | Rule | Where | Component |", "| --- | --- | --- | --- | --- |"];
+  const lines2 = ["| Severity | Finding | Rule | Where | Component |", "| --- | --- | --- | --- | --- |"];
   for (const f of shown) {
     const rule = f.rule ? `${md(f.rule, 80)} (${md(f.tool, 40)})` : md(f.tool, 40);
     const component = f.component ? md(labels.get(f.component) ?? f.component, 80) : "not on the map";
-    lines.push(`| ${f.severity} | ${md(f.title)} | ${rule} | ${where2(f)} | ${component} |`);
+    lines2.push(`| ${f.severity} | ${md(f.title)} | ${rule} | ${where2(f)} | ${component} |`);
   }
-  if (findings.length > shown.length) lines.push("", `\u2026and ${findings.length - shown.length} more.`);
-  return lines;
+  if (findings.length > shown.length) lines2.push("", `\u2026and ${findings.length - shown.length} more.`);
+  return lines2;
 }
 var listed = (doc, change) => doc.findings.filter((f) => f.accepted === void 0 && (change === "open" ? f.change !== "fixed" : f.change === change));
 var GATE_LINE = {
@@ -22671,8 +22977,9 @@ var GATE_LINE = {
   fail: "**Findings gate (ArkWarden Scan): fail.** A new finding is high or critical, or an open finding maps to a required control.",
   inconclusive: "**Findings gate (ArkWarden Scan): inconclusive.** The scan could not reach a verdict (a scanner did not run, a root could not be validated or initialised, or the scan crashed). This is not a pass."
 };
+var planBlock = (plan) => plan.trim() === "" ? [] : ["### Terraform plan", "", plan.trim(), ""];
 var WITHHELD = "_Finding details are withheld: this repository is public, and anyone can read a public run's job summary. Set the Action's `comment` input to `full` to publish them._";
-function renderSummary(doc, counts, base, details, gate, failOnText = "") {
+function renderSummary(doc, counts, base, details, gate, failOnText = "", plan = "") {
   const out = ["## ArkWarden Blastmap", "", ...gate ? [GATE_LINE[gate], ""] : [], ...failOnText ? [failOnText, ""] : [], md(base.detail, 400), "", ...noteLines(base)];
   out.push(counts.compared ? "| Severity | Findings | New | Fixed |" : "| Severity | Findings |");
   out.push(counts.compared ? "| --- | ---: | ---: | ---: |" : "| --- | ---: |");
@@ -22681,7 +22988,7 @@ function renderSummary(doc, counts, base, details, gate, failOnText = "") {
   }
   out.push(counts.compared ? `| **total** | ${counts.findings} | ${counts.new} | ${counts.fixed} |` : `| **total** | ${counts.findings} |`);
   if (counts.accepted > 0) out.push("", `${counts.accepted} accepted risk(s) are not counted.`);
-  out.push("");
+  out.push("", ...planBlock(plan));
   if (!details) {
     out.push(WITHHELD);
   } else if (counts.compared) {
@@ -22695,7 +23002,7 @@ function renderSummary(doc, counts, base, details, gate, failOnText = "") {
   }
   return out.join("\n");
 }
-function renderComment(doc, counts, base, mode, details, marker, gate, failOnText = "") {
+function renderComment(doc, counts, base, mode, details, marker, gate, failOnText = "", plan = "") {
   const tally = counts.compared ? `${counts.new} new, ${counts.fixed} fixed` : `${counts.findings} finding(s), with no base to compare against`;
   if (mode === "summary") {
     const pointer = details ? "details are in the job summary for people with access." : "details are withheld because this repository is public (see the Action's `comment` input).";
@@ -22707,9 +23014,10 @@ ${GATE_LINE[gate]}
 ` : ""}${failOnText ? `
 ${failOnText}
 ` : ""}${notes ? `
-${notes}` : ""}`;
+${notes}` : ""}${plan.trim() ? `
+${planBlock(plan).join("\n")}` : ""}`;
   }
-  const out = [marker, "## ArkWarden Blastmap", "", ...gate ? [GATE_LINE[gate], ""] : [], ...failOnText ? [failOnText, ""] : [], md(base.detail, 400), "", ...noteLines(base), `**${tally}.**`, ""];
+  const out = [marker, "## ArkWarden Blastmap", "", ...gate ? [GATE_LINE[gate], ""] : [], ...failOnText ? [failOnText, ""] : [], md(base.detail, 400), "", ...noteLines(base), `**${tally}.**`, "", ...planBlock(plan)];
   if (counts.compared) {
     const added = listed(doc, "new");
     out.push("### New findings", "", ...added.length ? findingTable(doc, added, 20) : ["None."]);
@@ -22721,98 +23029,6 @@ ${notes}` : ""}`;
   }
   return `${out.join("\n")}
 `;
-}
-
-// src/safe-fs.ts
-import { existsSync, lstatSync, readdirSync } from "node:fs";
-import { isAbsolute, relative, resolve as resolve2, sep } from "node:path";
-function assertNoSymlinks(root, target, label) {
-  const base = resolve2(root);
-  const full = resolve2(target);
-  if (!isInside(base, full)) throw new ActionError(`${label} is outside the workspace`);
-  const parts = relative(base, full).split(sep).filter((p) => p !== "");
-  let current = base;
-  for (const part of parts) {
-    current = resolve2(current, part);
-    let stat;
-    try {
-      stat = lstatSync(current);
-    } catch {
-      return;
-    }
-    if (stat.isSymbolicLink()) throw new ActionError(`${label}: refusing to follow the symlink ${relative(base, current)}`);
-  }
-}
-function readRegularFile(root, target, label) {
-  assertNoSymlinks(root, target, label);
-  const shown = relative(resolve2(root), target);
-  if (!existsSync(target)) throw new ActionError(`${label}: ${shown} does not exist`);
-  if (!lstatSync(target).isFile()) throw new ActionError(`${label}: ${shown} is not a regular file`);
-  try {
-    return readTextCapped(target, { noFollow: true });
-  } catch (error62) {
-    if (error62 instanceof FileTooLargeError) throw new ActionError(`${label}: ${shown} is ${error62.message}`);
-    throw new ActionError(`${label}: ${shown} cannot be read (${error62.code ?? "error"})`);
-  }
-}
-function safeSourceReader(root, sourceRoot) {
-  return (file2) => {
-    const path2 = containedPath(sourceRoot, file2);
-    if (path2 === void 0 || path2 === resolve2(sourceRoot)) return void 0;
-    try {
-      return readRegularFile(root, path2, "source file");
-    } catch {
-      return void 0;
-    }
-  };
-}
-var MAX_ENTRIES = 2e5;
-var GLOB_CHARS = /[*?]/;
-function findFiles(root, patterns, maxEntries = MAX_ENTRIES) {
-  const found = /* @__PURE__ */ new Set();
-  let seen = 0;
-  for (const raw of patterns) {
-    const inside = isAbsolute(raw) && isInside(resolve2(root), resolve2(raw)) ? relative(resolve2(root), resolve2(raw)) : raw;
-    const pattern = inside.replaceAll("\\", "/").replace(/^\.\//, "");
-    if (pattern.startsWith("/") || /^[A-Za-z]:/.test(pattern) || pattern.split("/").includes("..")) {
-      throw new ActionError(`sarif pattern "${raw}" must be relative to the workspace and stay inside it`);
-    }
-    const segments = pattern.split("/");
-    const firstGlob = segments.findIndex((s) => GLOB_CHARS.test(s));
-    if (firstGlob === -1) {
-      const target = resolve2(root, pattern);
-      assertNoSymlinks(root, target, `sarif "${raw}"`);
-      if (existsSync(target) && lstatSync(target).isFile()) found.add(pattern);
-      continue;
-    }
-    const prefix = segments.slice(0, firstGlob).join("/");
-    const start = resolve2(root, prefix);
-    assertNoSymlinks(root, start, `sarif "${raw}"`);
-    const glob = compileGlob(pattern);
-    const pending = [[start, prefix]];
-    while (pending.length > 0) {
-      const [dir, rel] = pending.pop();
-      let entries;
-      try {
-        entries = readdirSync(dir, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      for (const entry of entries) {
-        if (++seen > maxEntries) {
-          throw new ActionError(
-            `the sarif patterns reach more than ${maxEntries} files and folders, so the search stopped before finding every SARIF file. List the SARIF paths more narrowly, or write the SARIF files to a dedicated folder and point the patterns at it`
-          );
-        }
-        const path2 = rel ? `${rel}/${entry.name}` : entry.name;
-        if (entry.isSymbolicLink()) continue;
-        if (entry.isDirectory()) {
-          if (entry.name !== ".git" && glob.couldMatchBelow(`${path2}/`)) pending.push([resolve2(dir, entry.name), path2]);
-        } else if (entry.isFile() && glob.matches(path2)) found.add(path2);
-      }
-    }
-  }
-  return [...found].sort(compareText);
 }
 
 // src/run.ts
@@ -22860,7 +23076,7 @@ async function execute(host, workflow) {
   let acceptLayout;
   const policyNotes = [];
   if (pr) {
-    const basePolicy = github ? await fetchBasePolicy(github, toPosix(relative2(root, archPath)), pr.baseSha ?? pr.baseRef) : { found: false, missing: false, reason: "there is no github-token, or GITHUB_REPOSITORY is not set, to read the base's architecture file" };
+    const basePolicy = github ? await fetchBasePolicy(github, toPosix(relative3(root, archPath)), pr.baseSha ?? pr.baseRef) : { found: false, missing: false, reason: "there is no github-token, or GITHUB_REPOSITORY is not set, to read the base's architecture file" };
     const judged = judgeWithBasePolicy(headArch, basePolicy);
     arch = judged.arch;
     if (basePolicy.found) acceptLayout = basePolicy.layout;
@@ -22881,14 +23097,16 @@ async function execute(host, workflow) {
     if (sarifBytes > MAX_SARIF_BYTES) throw new ActionError(`the SARIF files are over ${MAX_SARIF_BYTES / (1024 * 1024)} MiB together (at ${file2}): scan less at once`);
     return parseJson(text2, file2);
   });
+  const plans = loadPlans(root, inputs.plan);
   const declared = typeof arch === "object" && arch !== null && "source" in arch && typeof arch.source === "string" ? arch.source : void 0;
-  const sourceText = inputs.source ?? (declared === void 0 ? void 0 : join(relative2(root, dirname(archPath)), declared));
+  const sourceText = inputs.source ?? (declared === void 0 ? void 0 : join(relative3(root, dirname2(archPath)), declared));
   const readSource = sourceText === void 0 ? void 0 : safeSourceReader(root, resolveInside(root, sourceText, "source"));
   let head;
   try {
     head = importSarif(arch, logs, {
       ...readSource ? { readSource } : {},
       onWarning: (warning) => workflow.log(`warning: ${warning}`),
+      ...plans.length ? { plans } : {},
       // A component-scoped `accept` binds findings by the base's `match` rules, not a pull request's widened ones.
       ...acceptLayout === void 0 ? {} : {
         acceptLayout,
@@ -22907,7 +23125,7 @@ async function execute(host, workflow) {
   }
   workflow.log(`imported ${sarifFiles.length} SARIF file(s): ${head.findings.length} finding(s)`);
   const visibility = visibilityOf(payload);
-  const privacy = resolvePrivacy(visibility, inputs.comment, inputs.publishMap, inputs.documentArtifact);
+  const privacy = resolvePrivacy(visibility, inputs.comment, inputs.publishMap, inputs.documentArtifact, inputs.planDetail);
   let base = { compared: false, detail: "Not a pull request: the findings of this commit, with nothing to compare against." };
   let baseDocument;
   let baseLabel = "base";
@@ -22950,7 +23168,8 @@ async function execute(host, workflow) {
   const onMissingBase = pr ? inputs.onMissingBase : "warn";
   const verdict = evaluateFailOn(counts, inputs.failOn, onMissingBase);
   const gateStatus = pr ? failOnLine(inputs.failOn, onMissingBase, verdict) : "";
-  workflow.summary(renderSummary(doc, counts, base, privacy.details, inputs.gate, gateStatus));
+  const planText = renderPlanSummary(doc, { detail: privacy.planDetail });
+  workflow.summary(renderSummary(doc, counts, base, privacy.details, inputs.gate, gateStatus, planText));
   const outDir = join(host.env.RUNNER_TEMP || tmpdir(), OUTPUT_DIR);
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
@@ -22995,8 +23214,8 @@ async function execute(host, workflow) {
     );
   }
   if (pr && privacy.comment !== "off") {
-    const marker = stickyMarker(toPosix(relative2(root, archPath)));
-    await postComment(workflow, github, pr.number, renderComment(doc, counts, base, privacy.comment, privacy.details, marker, inputs.gate, gateStatus), marker);
+    const marker = stickyMarker(toPosix(relative3(root, archPath)));
+    await postComment(workflow, github, pr.number, renderComment(doc, counts, base, privacy.comment, privacy.details, marker, inputs.gate, gateStatus, inputs.planSummary === "comment" ? planText : ""), marker);
   }
   const cloud = await sendToCloud(host, workflow, inputs.cloudUpload, inputs.cloudUrl, isForkPullRequest(eventName, payload), headText);
   if (verdict.missingBase) {

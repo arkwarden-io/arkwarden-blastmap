@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { isInside } from "@arkwarden/blastmap/contain";
 
 import { type CloudMode, DEFAULT_CLOUD_URL } from "./cloud.ts";
-import type { CommentInput, DocumentArtifactInput, PublishMapInput } from "./privacy.ts";
+import type { CommentInput, DocumentArtifactInput, PlanDetailInput, PublishMapInput } from "./privacy.ts";
 import { ActionError } from "./workflow.ts";
 
 export type FailOn = "none" | "new-critical" | "new-high";
@@ -40,6 +40,11 @@ export type Inputs = {
   comment: CommentInput;
   publishMap: PublishMapInput;
   documentArtifact: DocumentArtifactInput;
+  /** Globs over workspace-relative paths (or absolute paths inside the workspace) of plan digests, one per line; empty is off. */
+  plan: string[];
+  /** Whether the plan's changes go in the pull-request comment; the job summary always has them. */
+  planSummary: "comment" | "off";
+  planDetail: PlanDetailInput;
   githubToken: string | undefined;
   failOn: FailOn;
   onMissingBase: OnMissingBase;
@@ -66,13 +71,17 @@ function oneOf<T extends string>(name: string, value: string, allowed: readonly 
   return value as T;
 }
 
-export function readInputs(env: Readonly<Record<string, string | undefined>>): Inputs {
-  const architecture = input(env, "architecture");
-  if (!architecture) throw new ActionError("input architecture is required: the path to the architecture file");
-  const sarif = (input(env, "sarif") ?? "")
+/** A multi-line input as its non-empty, trimmed lines. */
+const lines = (text: string | undefined): string[] =>
+  (text ?? "")
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line !== "");
+
+export function readInputs(env: Readonly<Record<string, string | undefined>>): Inputs {
+  const architecture = input(env, "architecture");
+  if (!architecture) throw new ActionError("input architecture is required: the path to the architecture file");
+  const sarif = lines(input(env, "sarif"));
   if (sarif.length === 0) throw new ActionError("input sarif is required: one or more globs of SARIF files, one per line");
   const baseText = input(env, "base") ?? "artifact";
   const base: BaseInput = baseText === "artifact" || baseText === "none" ? { from: baseText } : { from: "file", path: baseText };
@@ -85,6 +94,9 @@ export function readInputs(env: Readonly<Record<string, string | undefined>>): I
     comment: oneOf("comment", input(env, "comment") ?? "auto", ["auto", "full", "summary", "off"] as const),
     publishMap: oneOf("publish-map", input(env, "publish-map") ?? "auto", ["auto", "true", "false"] as const),
     documentArtifact: oneOf("document-artifact", input(env, "document-artifact") ?? "auto", ["auto", "full", "redacted"] as const),
+    plan: lines(input(env, "plan")),
+    planSummary: oneOf("plan-summary", input(env, "plan-summary") ?? "comment", ["comment", "off"] as const),
+    planDetail: oneOf("plan-detail", input(env, "plan-detail") ?? "auto", ["auto", "full", "counts"] as const),
     githubToken: input(env, "github-token"),
     cloudUpload: oneOf("cloud-upload", input(env, "cloud-upload") ?? "auto", ["auto", "true", "false"] as const),
     cloudUrl: input(env, "cloud-url") ?? DEFAULT_CLOUD_URL,

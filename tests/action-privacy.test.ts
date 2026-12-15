@@ -15,6 +15,7 @@ describe("the Action's privacy defaults", () => {
       details: false,
       publishMap: false,
       document: "redacted",
+      planDetail: "counts",
       documentRetentionDays: null,
     });
   });
@@ -25,6 +26,7 @@ describe("the Action's privacy defaults", () => {
       details: false,
       publishMap: false,
       document: "full",
+      planDetail: "counts",
       documentRetentionDays: PUBLIC_DOCUMENT_RETENTION_DAYS,
     });
     assert.equal(resolvePrivacy("public", "auto", "auto", "auto").document, "redacted");
@@ -39,7 +41,7 @@ describe("the Action's privacy defaults", () => {
 
   it("publishes everything on a private or internal repository", () => {
     for (const visibility of ["private", "internal"] as const) {
-      assert.deepEqual(resolvePrivacy(visibility, "auto", "auto"), { comment: "full", details: true, publishMap: true, document: "full", documentRetentionDays: null });
+      assert.deepEqual(resolvePrivacy(visibility, "auto", "auto"), { comment: "full", details: true, publishMap: true, document: "full", planDetail: "full", documentRetentionDays: null });
     }
   });
 
@@ -50,6 +52,17 @@ describe("the Action's privacy defaults", () => {
     assert.equal(resolvePrivacy("public", "off", "auto").details, false);
     // A private repository keeps its detailed job summary whatever the comment says.
     assert.equal(resolvePrivacy("private", "off", "auto").details, true);
+  });
+
+  it("shows a plan's counts only on a public repository, as comment: auto does, unless plan-detail is explicit", () => {
+    assert.equal(resolvePrivacy("public", "auto", "auto").planDetail, "counts");
+    assert.equal(resolvePrivacy(visibilityOf(null), "auto", "auto").planDetail, "counts");
+    assert.equal(resolvePrivacy("private", "auto", "auto").planDetail, "full");
+    assert.equal(resolvePrivacy("internal", "auto", "auto").planDetail, "full");
+    // Independent of the comment input: `comment: full` names findings, not planned changes.
+    assert.equal(resolvePrivacy("public", "full", "auto", "auto", "auto").planDetail, "counts");
+    assert.equal(resolvePrivacy("public", "auto", "auto", "auto", "full").planDetail, "full");
+    assert.equal(resolvePrivacy("private", "auto", "auto", "auto", "counts").planDetail, "counts");
   });
 
   it("follows an explicit publish-map either way", () => {
@@ -98,6 +111,17 @@ describe("the Action's inputs", () => {
     assert.equal(inputs.onMissingBase, "fail");
     assert.equal(inputs.documentArtifact, "auto");
     assert.equal(inputs.gate, undefined);
+  });
+
+  it("reads the plan digests by line, and defaults plan-summary to comment and plan-detail to auto", () => {
+    const off = readInputs(env({}));
+    assert.deepEqual([off.plan, off.planSummary, off.planDetail], [[], "comment", "auto"]);
+    const on = readInputs(env({ INPUT_PLAN: "plans/*.json\n\n  envs/prod/plan.digest.json \n", INPUT_PLAN_SUMMARY: "off", INPUT_PLAN_DETAIL: "counts" }));
+    assert.deepEqual([on.plan, on.planSummary, on.planDetail], [["plans/*.json", "envs/prod/plan.digest.json"], "off", "counts"]);
+    assert.deepEqual(readInputs(env({ INPUT_PLAN: "  \n " })).plan, []);
+    for (const mode of ["auto", "full", "counts"] as const) assert.equal(readInputs(env({ INPUT_PLAN_DETAIL: mode })).planDetail, mode);
+    assert.throws(() => readInputs(env({ INPUT_PLAN_SUMMARY: "body" })), /input plan-summary must be "comment", "off"/);
+    assert.throws(() => readInputs(env({ INPUT_PLAN_DETAIL: "summary" })), /input plan-detail must be "auto", "full", "counts"/);
   });
 
   it("takes on-missing-base as warn, fail or treat-all-as-new, and refuses anything else", () => {
