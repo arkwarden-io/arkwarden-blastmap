@@ -23,3 +23,9 @@ export function readerFor(root: string): (file: string) => string | undefined {
 
 /** examples/checkout-platform/, the scanned checkout of the example. */
 export const exampleRoot = fileURLToPath(new URL("../examples/checkout-platform/", import.meta.url));
+
+/** A file under tests/fixtures/plan/, parsed: a hand-written Terraform plan or architecture. */
+// biome-ignore lint/suspicious/noExplicitAny: hand-written JSON the tests reshape freely
+export function planFixture(name: string): any {
+  return JSON.parse(readFileSync(new URL(`fixtures/plan/${name}`, import.meta.url), "utf8"));
+}

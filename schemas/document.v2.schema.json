@@ -403,6 +403,328 @@
         "fixed",
         "unchanged"
       ]
+    },
+    "changes": {
+      "description": "The changes of a Terraform plan, bound to components. Absent when no plan was imported.",
+      "maxItems": 10000,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "root": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "The Terraform root (its directory) the change is from; one of plan.roots."
+          },
+          "address": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "The Terraform address, module path and index included."
+          },
+          "previous_address": {
+            "description": "Set when the resource moved from another address.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "type": {
+            "description": "The resource type, such as aws_db_instance.",
+            "type": "string",
+            "maxLength": 128
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "create",
+              "update",
+              "replace",
+              "delete",
+              "read",
+              "no-op",
+              "forget"
+            ]
+          },
+          "replace_order": {
+            "description": "Set for a replace.",
+            "type": "string",
+            "enum": [
+              "delete-first",
+              "create-first"
+            ]
+          },
+          "reason": {
+            "description": "Terraform's action_reason.",
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "importing": {
+            "description": "The resource is being imported.",
+            "type": "boolean",
+            "const": true
+          },
+          "changed": {
+            "description": "Names of the attributes that change; never their values.",
+            "maxItems": 500,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          "forces_replacement": {
+            "description": "Attributes that force the replacement.",
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 256
+            }
+          },
+          "values": {
+            "description": "An allow-list of exposure attributes (CIDR blocks, ports, protocols, public-access and encryption flags).",
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "before": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 256
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    {
+                      "maxItems": 64,
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 256
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "after": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 256
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    {
+                      "maxItems": 64,
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 256
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "unknown": {
+                  "description": "The value is known only after apply; `after` is then absent.",
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "path"
+              ]
+            }
+          },
+          "drift": {
+            "description": "Changed outside Terraform: the plan's resource_drift.",
+            "type": "boolean",
+            "const": true
+          },
+          "component": {
+            "description": "The component the address binds to; null or absent when it binds to none (listed, not drawn).",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,127}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "affected": {
+            "description": "For a delete or replace, the components connected to the component, one hop.",
+            "maxItems": 5000,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,127}$"
+            }
+          },
+          "reaches": {
+            "description": "For a change that opens access, the entry that reaches the component and the assets it leads to.",
+            "type": "object",
+            "properties": {
+              "entry": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,127}$"
+              },
+              "assets": {
+                "maxItems": 5000,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,127}$"
+                }
+              }
+            },
+            "required": [
+              "entry",
+              "assets"
+            ]
+          }
+        },
+        "required": [
+          "root",
+          "address",
+          "action"
+        ]
+      }
+    },
+    "plan": {
+      "description": "Which Terraform roots the changes come from, and whether each plan was complete.",
+      "type": "object",
+      "properties": {
+        "roots": {
+          "minItems": 1,
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "maxLength": 4096
+              },
+              "terraform_version": {
+                "type": "string",
+                "maxLength": 4096
+              },
+              "incomplete": {
+                "description": "Set when the plan was not complete: what is missing is not \"no change\".",
+                "maxItems": 3,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "not-complete",
+                    "deferred",
+                    "errored"
+                  ]
+                }
+              },
+              "deferred": {
+                "maxItems": 10000,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "address": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1024
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": [
+                        "create",
+                        "update",
+                        "replace",
+                        "delete",
+                        "read",
+                        "no-op",
+                        "forget"
+                      ]
+                    },
+                    "reason": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                    }
+                  },
+                  "required": [
+                    "address"
+                  ]
+                }
+              },
+              "unchanged": {
+                "description": "Resources the plan leaves as they are.",
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "label"
+            ]
+          },
+          "description": "One entry per Terraform root planned."
+        }
+      },
+      "required": [
+        "roots"
+      ]
     }
   },
   "required": [

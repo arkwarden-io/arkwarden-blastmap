@@ -280,6 +280,38 @@ the committed bundle `action/dist/index.mjs` on the runner's `node` (22 or
 later; GitHub-hosted runners have it), and the artifacts are uploaded with
 `actions/upload-artifact`.
 
+## Terraform plans
+
+`arkwarden-blastmap plan-digest` and `import --plan` put what a Terraform plan changes on the same
+map. A plan carries secrets, so the job that holds the cloud credentials digests it, and only the
+digest travels on:
+
+```sh
+terraform plan -out tfplan
+terraform show -json tfplan > plan.json
+arkwarden-blastmap plan-digest plan.json -o plan.digest.json --root envs/prod   # fails closed, writes nothing on error
+```
+
+`plan-digest` redacts the plan and keeps only addresses, actions, Terraform's reasons, the names of
+the attributes that change, and the values of a short allow-list of exposure settings (CIDR blocks,
+ports, protocols, public-access and encryption flags). A value Terraform marks sensitive is dropped
+even when its attribute is on the list, and a plan Terraform reports as incomplete is flagged. It
+needs only Node: it is part of the same one-file bundle.
+
+Then, in a job with no credentials, bind the changes to your architecture. `--plan` is repeatable, one
+digest per Terraform root, each labelled with its `--root` (else its directory):
+
+```sh
+arkwarden-blastmap import app.arch.json scan.sarif --plan envs/prod/plan.digest.json --plan envs/dev/plan.digest.json -o app.blast.json
+```
+
+Each change binds to a component through `components[].match.resources`, as a finding does. A deleted
+or replaced component marks the components connected to it as affected, and a change that opens
+access (a CIDR of `0.0.0.0/0`, a public flag, a public-access block turned off) records what the
+entry then reaches. The document stays `blast.document/v2`; the new fields are optional
+([`changes[]` and `plan`](docs/FORMAT.md#changes-and-plan)). The engine's `renderPlanSummary` writes
+them as a plain-language summary, ordered by risk, with no model.
+
 ## In the viewer
 
 - Filter by severity, scanner and path evidence (proven, reachable or inferred).
@@ -313,7 +345,7 @@ GCP and Kubernetes, and lives in `packages/engine/src/rules.ts`.
 | `packages/viewer` | The browser code and styles of the map, bundled into the engine by `npm run viewer:gen`. |
 | `packages/cli` | `@arkwarden/blastmap`: the `arkwarden-blastmap` command, bundled to one file by esbuild. |
 | `action.yml`, `action/` | The GitHub Action: `action.yml` at the root (the Marketplace needs it there), and in `action/` its source and the committed bundle `dist/index.mjs`. |
-| `schemas/` | JSON Schemas for the blast document and the architecture file, generated from the engine's zod schemas (Apache-2.0). |
+| `schemas/` | JSON Schemas for the blast document, the architecture file and the plan digest, generated from the engine's zod schemas (Apache-2.0). |
 | `examples/` | A small, deliberately vulnerable app, real scanner output for it, and the maps built from it. |
 
 ## The example

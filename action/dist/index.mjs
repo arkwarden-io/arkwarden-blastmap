@@ -186,7 +186,7 @@ function manifestBlocks(source) {
   close(start, lines.length);
   return blocks;
 }
-function blockAddress(address) {
+function addressParts(address) {
   const parts = [];
   let part = "";
   let depth = 0;
@@ -207,9 +207,22 @@ function blockAddress(address) {
     } else part += ch;
   }
   parts.push(part);
+  return parts;
+}
+function moduleDepth(parts) {
   let start = 0;
   while (parts.length - start > 2 && parts[start] === "module") start += 2;
-  return parts.slice(start).join(".");
+  return start;
+}
+function blockAddress(address) {
+  const parts = addressParts(address);
+  return parts.slice(moduleDepth(parts)).join(".");
+}
+function moduleCalls(address) {
+  const parts = addressParts(address);
+  const calls = [];
+  for (let i = 2; i <= moduleDepth(parts); i += 2) calls.push(parts.slice(0, i).join("."));
+  return calls;
 }
 function createBinder(components, readSource) {
   const globs = components.flatMap((c) => (c.match?.paths ?? []).map((g) => ({ id: c.id, glob: compileGlob(g), weight: g.length })));
@@ -15938,12 +15951,12 @@ function processSchema(schema, ctx, _params = { path: [], schemaPath: [] }) {
       }
       processor(schema, ctx, _json, params);
     }
-    const parent = schema._zod.parent;
-    if (parent) {
+    const parent2 = schema._zod.parent;
+    if (parent2) {
       if (!result.ref)
-        result.ref = parent;
-      processSchema(parent, ctx, params);
-      ctx.seen.get(parent).isParent = true;
+        result.ref = parent2;
+      processSchema(parent2, ctx, params);
+      ctx.seen.get(parent2).isParent = true;
     }
   }
   const meta3 = ctx.metadataRegistry.get(schema);
@@ -16206,10 +16219,10 @@ function finalize(ctx, schema) {
         }
       }
     }
-    const parent = zodSchema._zod.parent;
-    if (parent && parent !== ref) {
-      flattenRef(parent);
-      const parentSeen = ctx.seen.get(parent);
+    const parent2 = zodSchema._zod.parent;
+    if (parent2 && parent2 !== ref) {
+      flattenRef(parent2);
+      const parentSeen = ctx.seen.get(parent2);
       if (parentSeen?.schema.$ref) {
         schema2.$ref = parentSeen.schema.$ref;
         if (parentSeen.def) {
@@ -16452,8 +16465,8 @@ var contributors = {
 function aggregateChecks(schema) {
   const agg = {};
   const def = schema._zod.def;
-  const list = schema._zod.traits.has("$ZodCheck") ? [schema, ...def.checks ?? []] : def.checks ?? [];
-  for (const ch of list)
+  const list2 = schema._zod.traits.has("$ZodCheck") ? [schema, ...def.checks ?? []] : def.checks ?? [];
+  for (const ch of list2)
     contributors[ch._zod.def.check]?.(agg, ch._zod.def);
   const bag = schema._zod.bag;
   if (bag.minimum !== void 0)
@@ -20044,6 +20057,54 @@ var findingSchema = external_exports.object({
   accepted: prose().optional().describe("Why the risk is accepted; accepted findings are hidden by default."),
   change: external_exports.enum(CHANGES).optional().describe("Set in a comparison of two scans.")
 });
+var PLAN_ACTIONS = ["create", "update", "replace", "delete", "read", "no-op", "forget"];
+var REPLACE_ORDERS = ["delete-first", "create-first"];
+var REASON_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
+var reasonSchema = external_exports.string().regex(REASON_PATTERN, "must be lowercase words joined by _ (at most 64)");
+var INCOMPLETE_REASONS = ["not-complete", "deferred", "errored"];
+var MAX_CHANGES = 1e4;
+var planScalar = external_exports.union([external_exports.string().max(256), external_exports.number(), external_exports.boolean(), external_exports.null()]);
+var planValueSchema = external_exports.object({
+  path: external_exports.string().min(1).max(256),
+  before: external_exports.union([planScalar, external_exports.array(planScalar).max(64)]).optional(),
+  after: external_exports.union([planScalar, external_exports.array(planScalar).max(64)]).optional(),
+  unknown: external_exports.literal(true).optional().describe("The value is known only after apply; `after` is then absent.")
+});
+var planChangeShape = {
+  address: external_exports.string().min(1).max(1024).describe("The Terraform address, module path and index included."),
+  previous_address: external_exports.string().min(1).max(1024).optional().describe("Set when the resource moved from another address."),
+  type: external_exports.string().max(128).optional().describe("The resource type, such as aws_db_instance."),
+  action: external_exports.enum(PLAN_ACTIONS),
+  replace_order: external_exports.enum(REPLACE_ORDERS).optional().describe("Set for a replace."),
+  reason: reasonSchema.optional().describe("Terraform's action_reason."),
+  importing: external_exports.literal(true).optional().describe("The resource is being imported."),
+  changed: external_exports.array(external_exports.string().max(128)).max(500).optional().describe("Names of the attributes that change; never their values."),
+  forces_replacement: external_exports.array(external_exports.string().max(256)).max(100).optional().describe("Attributes that force the replacement."),
+  values: external_exports.array(planValueSchema).max(100).optional().describe("An allow-list of exposure attributes (CIDR blocks, ports, protocols, public-access and encryption flags).")
+};
+var deferredSchema = external_exports.object({
+  address: external_exports.string().min(1).max(1024),
+  action: external_exports.enum(PLAN_ACTIONS).optional(),
+  reason: reasonSchema.optional()
+});
+var changeSchema = external_exports.object({
+  root: line().describe("The Terraform root (its directory) the change is from; one of plan.roots."),
+  ...planChangeShape,
+  drift: external_exports.literal(true).optional().describe("Changed outside Terraform: the plan's resource_drift."),
+  component: id.nullable().optional().describe("The component the address binds to; null or absent when it binds to none (listed, not drawn)."),
+  affected: external_exports.array(id).max(MAX_COMPONENTS).optional().describe("For a delete or replace, the components connected to the component, one hop."),
+  reaches: external_exports.object({ entry: id, assets: external_exports.array(id).max(MAX_COMPONENTS) }).optional().describe("For a change that opens access, the entry that reaches the component and the assets it leads to.")
+});
+var planRootSchema = external_exports.object({
+  label: line(),
+  terraform_version: line().optional(),
+  incomplete: external_exports.array(external_exports.enum(INCOMPLETE_REASONS)).max(3).optional().describe('Set when the plan was not complete: what is missing is not "no change".'),
+  deferred: external_exports.array(deferredSchema).max(MAX_CHANGES).optional(),
+  unchanged: external_exports.number().int().min(0).optional().describe("Resources the plan leaves as they are.")
+});
+var planSchema = external_exports.object({
+  roots: external_exports.array(planRootSchema).min(1).max(100).describe("One entry per Terraform root planned.")
+});
 var compareSchema = external_exports.object({
   base: line(),
   head: line(),
@@ -20058,7 +20119,9 @@ var blastDocumentSchema = external_exports.object({
   subtitle: line().optional(),
   architecture: architectureSchema,
   findings: external_exports.array(findingSchema).max(MAX_FINDINGS),
-  compare: compareSchema.optional().describe("Set by a comparison: each count equals the findings marked so.")
+  compare: compareSchema.optional().describe("Set by a comparison: each count equals the findings marked so."),
+  changes: external_exports.array(changeSchema).max(MAX_CHANGES).optional().describe("The changes of a Terraform plan, bound to components. Absent when no plan was imported."),
+  plan: planSchema.optional().describe("Which Terraform roots the changes come from, and whether each plan was complete.")
 });
 var matchSchema = external_exports.object({
   paths: external_exports.array(line()).max(1e3).optional().describe("Globs over repository-relative paths; ** spans folders. The longest matching glob wins."),
@@ -20284,6 +20347,15 @@ var EQUIVALENT_RULES = [
   // docker socket mounted
 ];
 
+// ../packages/engine/src/text.ts
+function compareText(a, b) {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
+}
+function escapeRegExp(text2) {
+  return text2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 // ../packages/engine/src/spread.ts
 var BLAST_HOPS = 2;
 var RANK = { proven: 0, reachable: 1, inferred: 2 };
@@ -20335,6 +20407,10 @@ function searchFromEntry(graph, target) {
     }
   }
   return null;
+}
+function entryFor(graph, origin) {
+  if (graph.entries.includes(origin)) return void 0;
+  return graph.entries.find((id2) => graph.out.get(id2)?.includes(origin)) ?? graph.entries[0];
 }
 function pathsToAssets(graph, origin, hops = BLAST_HOPS) {
   const cache = walksOf(graph).out;
@@ -20396,10 +20472,8 @@ function spread(graph, finding) {
   if (finding.severity !== "low") {
     if (finding.kind === "config") {
       const rule = normalizeRuleId(finding.rule ?? "");
-      if (EXPOSES.has(rule) && !graph.entries.includes(origin)) {
-        const entry = graph.entries.find((id2) => graph.out.get(id2)?.includes(origin)) ?? graph.entries[0];
-        if (entry) paths.push({ evidence: "reachable", nodes: [entry, origin] });
-      }
+      const entry = EXPOSES.has(rule) ? entryFor(graph, origin) : void 0;
+      if (entry) paths.push({ evidence: "reachable", nodes: [entry, origin] });
       if (GRANTS.has(rule)) outward("reachable");
     } else {
       const evidence = finding.kind === "dependency" ? "inferred" : "reachable";
@@ -20411,14 +20485,17 @@ function spread(graph, finding) {
   if (graph.assets.has(origin) && (finding.kind === "config" || finding.severity !== "low")) impact.add(origin);
   return { paths: mergePaths(paths), impact: [...impact] };
 }
-
-// ../packages/engine/src/text.ts
-function compareText(a, b) {
-  if (a < b) return -1;
-  return a > b ? 1 : 0;
+function connected(graph, id2) {
+  const near = /* @__PURE__ */ new Set([...graph.out.get(id2) ?? [], ...graph.into.get(id2) ?? []]);
+  near.delete(id2);
+  return [...near].sort(compareText);
 }
-function escapeRegExp(text2) {
-  return text2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function exposure(graph, origin) {
+  const entry = entryFor(graph, origin);
+  if (!entry) return null;
+  const assets = new Set(pathsToAssets(graph, origin).map((nodes) => nodes.at(-1)));
+  if (graph.assets.has(origin)) assets.add(origin);
+  return { entry, assets: [...assets].sort(compareText) };
 }
 
 // ../packages/engine/src/merge.ts
@@ -20643,6 +20720,17 @@ function referenceProblems(doc) {
       for (const id2 of p.nodes) if (!ids.has(id2)) problems.push(`${at}.paths[${j}]: unknown component "${id2}"`);
     });
     for (const id2 of f.impact) if (!ids.has(id2)) problems.push(`${at}.impact: unknown component "${id2}"`);
+  });
+  const roots = /* @__PURE__ */ new Set();
+  doc.plan?.roots.forEach((r, i) => {
+    if (roots.has(r.label)) problems.push(`plan.roots[${i}]: duplicate label "${r.label}"`);
+    roots.add(r.label);
+  });
+  doc.changes?.forEach((c, i) => {
+    const at = `changes[${i}]`;
+    if (!roots.has(c.root)) problems.push(`${at}: root "${c.root}" is not in plan.roots`);
+    if (c.component != null && !ids.has(c.component)) problems.push(`${at}: unknown component "${c.component}"`);
+    for (const id2 of [...c.affected ?? [], ...c.reaches ? [c.reaches.entry, ...c.reaches.assets] : []]) if (!ids.has(id2)) problems.push(`${at}: unknown component "${id2}"`);
   });
   if (doc.compare) {
     for (const change of ["new", "fixed", "unchanged"]) {
@@ -21105,6 +21193,125 @@ function renderHtml(document) {
   return VIEWER_TEMPLATE.replace(/__TITLE__|\/\*__STYLES__\*\/|\/\*__APP__\*\/|__DATA__/g, (marker) => parts[marker] ?? marker);
 }
 
+// ../packages/engine/src/plan-digest.ts
+var PLAN_DIGEST_SCHEMA = "blast.plan-digest/v1";
+var planChangeSchema = external_exports.object(planChangeShape);
+var planDigestSchema = external_exports.object({
+  schema: external_exports.literal(PLAN_DIGEST_SCHEMA),
+  root: external_exports.string().max(256).optional().describe("The Terraform root this plan is of: its directory. Labels the plan when several are imported."),
+  terraform_version: external_exports.string().regex(/^[0-9A-Za-z.+-]{1,64}$/).optional(),
+  incomplete: external_exports.array(external_exports.enum(INCOMPLETE_REASONS)).max(3).optional().describe('Set when the plan was not complete: a change that is missing is not "no change".'),
+  deferred: external_exports.array(deferredSchema).max(MAX_CHANGES).optional().describe("Changes Terraform deferred to a later run."),
+  unchanged: external_exports.number().int().min(0).describe("Resources the plan leaves as they are, which the digest does not list."),
+  changes: external_exports.array(planChangeSchema).max(MAX_CHANGES).describe("Planned changes. A no-op is listed only when it is a move or an import."),
+  drift: external_exports.array(planChangeSchema).max(MAX_CHANGES).describe("The plan's resource_drift: changed outside Terraform.")
+});
+function parsePlanDigest(value) {
+  const parsed = planDigestSchema.safeParse(value);
+  if (!parsed.success) throw new DocumentError("Invalid plan digest", parsed.error.issues.map((i) => `${i.path.join(".") || "digest"}: ${i.message}`));
+  return parsed.data;
+}
+
+// ../packages/engine/src/plan.ts
+var ANYONE = /* @__PURE__ */ new Set(["0.0.0.0/0", "::/0", "0.0.0.0", "*", "Internet", "Any", "any"]);
+var CIDR_ATTRIBUTES = /* @__PURE__ */ new Set(["cidr_blocks", "ipv6_cidr_blocks", "cidr_ipv4", "cidr_ipv6", "source_ranges", "source_address_prefix", "source_address_prefixes"]);
+var PUBLIC_WHEN_TRUE = /* @__PURE__ */ new Set([
+  "publicly_accessible",
+  "associate_public_ip_address",
+  "map_public_ip_on_launch",
+  "ipv4_enabled",
+  "public_network_access_enabled",
+  "allow_nested_items_to_be_public",
+  "allow_blob_public_access"
+]);
+var PUBLIC_WHEN_FALSE = /* @__PURE__ */ new Set(["block_public_acls", "block_public_policy", "ignore_public_acls", "restrict_public_buckets"]);
+var PUBLIC_ACLS = /* @__PURE__ */ new Set(["public-read", "public-read-write", "authenticated-read"]);
+var PUBLIC_ACCESS = /* @__PURE__ */ new Set(["blob", "container"]);
+var list = (v) => v === void 0 ? [] : Array.isArray(v) ? v : [v];
+var leaf = (path2) => path2.slice(path2.lastIndexOf(".") + 1);
+var parent = (path2) => path2.includes(".") ? path2.slice(0, path2.lastIndexOf(".")) : "";
+function portsBeside(values, block, protocol) {
+  const sibling = (name) => values.find((v) => parent(v.path) === block && leaf(v.path) === name)?.after;
+  const one = (v) => v === void 0 ? void 0 : list(v).map(String).join(",");
+  if (protocol === "-1" || protocol === "all" || protocol === "*") return "all ports";
+  const from = one(sibling("from_port"));
+  const to = one(sibling("to_port"));
+  if (from !== void 0 && to !== void 0) return from === to ? `port ${from}` : from === "0" && to === "65535" ? "all ports" : `ports ${from}-${to}`;
+  const named2 = one(sibling("destination_port_range")) ?? one(sibling("destination_port_ranges")) ?? one(sibling("ports")) ?? one(sibling("port"));
+  if (named2 === void 0) return void 0;
+  return named2 === "*" ? "all ports" : `${named2.includes(",") || named2.includes("-") ? "ports" : "port"} ${named2}`;
+}
+function openings(change) {
+  if (change.action !== "create" && change.action !== "update" && change.action !== "replace") return [];
+  const values = change.values ?? [];
+  const found = [];
+  for (const v of values) {
+    if (v.unknown || v.after === void 0) continue;
+    const name = leaf(v.path);
+    const was = list(v.before);
+    const block = parent(v.path);
+    const beside = (n) => values.find((o) => parent(o.path) === block && leaf(o.path) === n)?.after;
+    if (CIDR_ATTRIBUTES.has(name)) {
+      const outbound = v.path.startsWith("egress") || (change.type ?? "").includes("egress") || list(beside("type")).includes("egress") || list(beside("direction")).some((d) => String(d).toLowerCase() === "outbound") || list(beside("access")).some((a) => String(a).toLowerCase() === "deny");
+      const opened = list(v.after).filter((c) => typeof c === "string" && ANYONE.has(c) && !was.includes(c));
+      if (opened.length && !outbound) {
+        const protocol = String(list(beside("protocol") ?? beside("ip_protocol"))[0] ?? "");
+        const ports = portsBeside(values, block, protocol || void 0);
+        found.push({ kind: "network", cidrs: opened.sort(), ...ports === void 0 ? {} : { ports } });
+      }
+    } else if (PUBLIC_WHEN_TRUE.has(name) && v.after === true && v.before !== true) found.push({ kind: "flag", attribute: name, value: "true" });
+    else if (PUBLIC_WHEN_FALSE.has(name) && v.after === false && v.before !== false) found.push({ kind: "flag", attribute: name, value: "false" });
+    else if (name === "acl" && typeof v.after === "string" && PUBLIC_ACLS.has(v.after) && v.before !== v.after) found.push({ kind: "flag", attribute: name, value: v.after });
+    else if (name === "container_access_type" && typeof v.after === "string" && PUBLIC_ACCESS.has(v.after) && v.before !== v.after) found.push({ kind: "flag", attribute: name, value: v.after });
+  }
+  return found;
+}
+function bindPlans(inputs, bind, graph) {
+  const labels = /* @__PURE__ */ new Set();
+  const roots = [];
+  const changes = [];
+  const componentOf = (address) => {
+    const direct = bind(address);
+    if (direct !== void 0) return direct;
+    for (const call2 of moduleCalls(address).toReversed()) {
+      const id2 = bind(call2);
+      if (id2 !== void 0) return id2;
+    }
+    return void 0;
+  };
+  for (const [i, input3] of inputs.entries()) {
+    const digest = parsePlanDigest(input3.digest);
+    const label = input3.label;
+    if (labels.has(label)) throw new DocumentError("Two plans share a root label", [`plan[${i}]: the label is already used; set a distinct --root when writing each digest`]);
+    labels.add(label);
+    const deferred = digest.deferred ?? [];
+    roots.push({
+      label,
+      ...digest.terraform_version ? { terraform_version: digest.terraform_version } : {},
+      ...digest.incomplete?.length ? { incomplete: digest.incomplete } : {},
+      ...deferred.length ? { deferred } : {},
+      unchanged: digest.unchanged
+    });
+    for (const [drift, planned] of [[false, digest.changes], [true, digest.drift]]) {
+      for (const c of planned) {
+        const component = componentOf(c.address);
+        const hit = !drift && component !== void 0 ? exposure(graph, component) : null;
+        const reaches = hit && openings(c).length ? hit : null;
+        const affected = !drift && component !== void 0 && (c.action === "delete" || c.action === "replace") ? connected(graph, component) : [];
+        changes.push({
+          root: label,
+          ...c,
+          ...drift ? { drift: true } : {},
+          component: component ?? null,
+          ...affected.length ? { affected } : {},
+          ...reaches ? { reaches } : {}
+        });
+      }
+    }
+  }
+  return { changes, plan: { roots } };
+}
+
 // ../packages/engine/src/sarif.ts
 var LEVEL_SEVERITY = /* @__PURE__ */ new Map([
   ["error", "high"],
@@ -21223,9 +21430,9 @@ function attributionOf(run2) {
   return name === "MegaLinter" && linters ? megalinter(linters) : void 0;
 }
 function suppressionOf(result) {
-  const list = result.suppressions ?? [];
-  if (list.length === 0 || !list.every((s) => s.status === void 0 || s.status === "accepted")) return void 0;
-  const why = list.map((s) => oneLine(s.justification ?? "")).find((j) => j !== "");
+  const list2 = result.suppressions ?? [];
+  if (list2.length === 0 || !list2.every((s) => s.status === void 0 || s.status === "accepted")) return void 0;
+  const why = list2.map((s) => oneLine(s.justification ?? "")).find((j) => j !== "");
   return clip(why ?? "Suppressed in the scanner's SARIF, with no justification given.", PROSE);
 }
 function resourceOf(result, table) {
@@ -21477,6 +21684,7 @@ function importSarif(architectureFile, logs, options = {}) {
     (f) => f.partialFingerprints,
     (f) => f.identity
   );
+  const planned = options.plans?.length ? bindPlans(options.plans, (address) => bind(void 0, address).component, graph) : void 0;
   return parseDocument({
     schema: DOCUMENT_SCHEMA,
     ...arch.title ? { title: arch.title } : {},
@@ -21486,7 +21694,8 @@ function importSarif(architectureFile, logs, options = {}) {
       boundaries: arch.architecture.boundaries,
       connections: arch.architecture.connections
     },
-    findings: fingerprinted.map(({ partialFingerprints: _partial, identity: _identity, acceptComponent: _accept, ...f }, i) => ({ id: `F${String(i + 1).padStart(width, "0")}`, ...f }))
+    findings: fingerprinted.map(({ partialFingerprints: _partial, identity: _identity, acceptComponent: _accept, ...f }, i) => ({ id: `F${String(i + 1).padStart(width, "0")}`, ...f })),
+    ...planned ? { changes: planned.changes, plan: planned.plan } : {}
   }, "The importer wrote an invalid blast document");
 }
 
@@ -21673,15 +21882,15 @@ async function readCapped(response, max) {
   return Buffer.concat(chunks, total);
 }
 async function findBaseDocument(github, workflowFile, baseRef, baseSha) {
-  const list = async (extra) => {
+  const list2 = async (extra) => {
     const query = new URLSearchParams({ branch: baseRef, event: "push", status: "success", exclude_pull_requests: "true", per_page: "20", ...extra });
     const answer = await call(github, "GET", `/repos/${github.repository}/actions/workflows/${encodeURIComponent(workflowFile)}/runs?${query}`);
     return answer.workflow_runs ?? [];
   };
   let runs;
   try {
-    const atBase = baseSha === void 0 ? [] : await list({ head_sha: baseSha });
-    runs = pickRuns([...atBase, ...await list({})], baseRef, github.repository, baseSha);
+    const atBase = baseSha === void 0 ? [] : await list2({ head_sha: baseSha });
+    runs = pickRuns([...atBase, ...await list2({})], baseRef, github.repository, baseSha);
   } catch (error62) {
     return { found: false, reason: `the runs of ${workflowFile} could not be listed: ${hint(error62)}` };
   }
@@ -22051,9 +22260,9 @@ function containedPath(root, file2) {
       const real = realpathSync(existing);
       return isInside(realRoot, real) ? target : void 0;
     } catch {
-      const parent = path.dirname(existing);
-      if (parent === existing || !isInside(base, parent)) return void 0;
-      existing = parent;
+      const parent2 = path.dirname(existing);
+      if (parent2 === existing || !isInside(base, parent2)) return void 0;
+      existing = parent2;
     }
   }
 }

@@ -1,12 +1,13 @@
 // Copyright 2026 Gabriel Ignat
 // SPDX-License-Identifier: AGPL-3.0-only
 
-/** Turns an architecture file plus SARIF logs into a blast document. */
+/** Turns an architecture file plus SARIF logs, and optionally Terraform plan digests, into a blast document. */
 
 import { compileGlob, createBinder, type SourceReader } from "./bind.ts";
 import { withFingerprints } from "./fingerprint.ts";
 import { type BlastDocument, DOCUMENT_SCHEMA, LINE, LimitError, MAX_FINDINGS, SEVERITIES, type Severity } from "./format.ts";
 import { applyAccepted, type DraftFinding, mergeEquivalent, occurrenceKey } from "./merge.ts";
+import { bindPlans, type PlanInput } from "./plan.ts";
 import { readSarif } from "./sarif.ts";
 import { createGraph, spread } from "./spread.ts";
 import { compareText } from "./text.ts";
@@ -28,6 +29,12 @@ export type ImportOptions = {
   acceptLayout?: unknown;
   /** Told how many findings the imported file's `accept` entries would accept but `acceptLayout` does not, when it is given. */
   onAcceptWithheld?: (count: number) => void;
+  /**
+   * Terraform plan digests (`digestPlan`), one per root, each labelled with its directory. Their changes
+   * are bound to components and written as the document's `changes` and `plan`; the document stays
+   * `blast.document/v2`, which a reader that does not know them drops.
+   */
+  plans?: readonly PlanInput[];
 };
 
 /** The most SARIF results, before duplicates are dropped, one import reads: several scanners may report the same finding, so more than a document holds. */
@@ -38,7 +45,7 @@ type Draft = DraftFinding & { partialFingerprints?: string; identity?: string; a
 
 /**
  * `architectureFile` is an architecture file (docs/FORMAT.md, "Importing SARIF") and `logs`
- * are parsed SARIF documents. Throws a DocumentError for an invalid architecture file, an
+ * are parsed SARIF documents. Throws a DocumentError for an invalid architecture file or plan digest, an
  * Error for a log that is not SARIF, and a LimitError when the findings, once merged, are more
  * than one document holds. The result is read back through `parseDocument`, so a document the
  * engine cannot read again is never returned.
@@ -129,6 +136,8 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
     (f) => f.identity,
   );
 
+  const planned = options.plans?.length ? bindPlans(options.plans, (address) => bind(undefined, address).component, graph) : undefined;
+
   return parseDocument({
     schema: DOCUMENT_SCHEMA,
     ...(arch.title ? { title: arch.title } : {}),
@@ -139,5 +148,6 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
       connections: arch.architecture.connections,
     },
     findings: fingerprinted.map(({ partialFingerprints: _partial, identity: _identity, acceptComponent: _accept, ...f }, i) => ({ id: `F${String(i + 1).padStart(width, "0")}`, ...f })),
+    ...(planned ? { changes: planned.changes, plan: planned.plan } : {}),
   }, "The importer wrote an invalid blast document");
 }

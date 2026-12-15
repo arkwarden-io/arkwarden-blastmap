@@ -19,6 +19,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { ARCHITECTURE_SCHEMA, architectureFileSchema, blastDocumentSchema, DOCUMENT_SCHEMA } from "@arkwarden/blastmap-engine/format";
+import { PLAN_DIGEST_SCHEMA, planDigestSchema } from "@arkwarden/blastmap-engine/plan-digest";
 import { z } from "zod";
 
 /** Where the published schemas live, until they have a home of their own. */
@@ -40,6 +41,13 @@ const SCHEMAS: SchemaSpec[] = [
     description:
       "A system's architecture as a person writes it once: components, boundaries and connections, plus how scanner results bind to the components, severity overrides and accepted risks. What `arkwarden-blastmap import` reads beside the SARIF logs.",
     schema: architectureFileSchema,
+  },
+  {
+    file: "plan-digest.v1.schema.json",
+    title: `Terraform plan digest (${PLAN_DIGEST_SCHEMA})`,
+    description:
+      "What `arkwarden-blastmap plan-digest` keeps of a redacted `terraform show -json` plan: each change's address, action, reason and changed attribute names, and the values of a short allow-list of exposure attributes. Never a sensitive value, a variable or provider configuration. What `arkwarden-blastmap import --plan` reads.",
+    schema: planDigestSchema,
   },
 ];
 

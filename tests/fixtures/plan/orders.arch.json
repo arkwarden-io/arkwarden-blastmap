@@ -1,0 +1,21 @@
+{
+  "schema": "blast.architecture/v2",
+  "title": "orders",
+  "architecture": {
+    "components": [
+      { "id": "internet", "type": "external", "label": "Internet", "entry": true, "pos": [0, 0], "size": [120, 60] },
+      { "id": "web", "type": "cloud", "label": "Web tier", "pos": [200, 0], "size": [120, 60], "match": { "resources": ["aws_security_group.web", "aws_security_group_rule.ssh"] } },
+      { "id": "api", "type": "backend", "label": "API", "pos": [400, 0], "size": [120, 60], "match": { "resources": ["aws_lambda_function.export", "module.app"] } },
+      { "id": "worker", "type": "backend", "label": "Worker", "pos": [400, 120], "size": [120, 60], "match": { "resources": ["aws_instance.worker"] } },
+      { "id": "orders-db", "type": "database", "label": "Orders database", "asset": true, "pos": [600, 60], "size": [120, 60], "match": { "resources": ["aws_db_instance.orders"] } },
+      { "id": "logs", "type": "cloud", "label": "Log bucket", "asset": true, "pos": [600, 180], "size": [120, 60], "match": { "resources": ["aws_s3_bucket.logs", "aws_s3_bucket_public_access_block.logs"] } }
+    ],
+    "connections": [
+      { "from": "internet", "to": "web" },
+      { "from": "web", "to": "api" },
+      { "from": "api", "to": "orders-db" },
+      { "from": "worker", "to": "orders-db" },
+      { "from": "api", "to": "logs" }
+    ]
+  }
+}

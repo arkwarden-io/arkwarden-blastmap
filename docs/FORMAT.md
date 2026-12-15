@@ -9,7 +9,9 @@ One JSON file holds everything the viewer draws. Write it by hand, or let
   "title": "checkout-platform",
   "subtitle": "optional line under the title",
   "architecture": { /* components, boundaries, connections */ },
-  "findings": [ /* see below */ ]
+  "findings": [ /* see below */ ],
+  "changes": [ /* optional: the changes of a Terraform plan, see below */ ],
+  "plan": { /* optional: which Terraform roots they come from */ }
 }
 ```
 
@@ -195,6 +197,46 @@ added under an advisory, it is that package that reads as `new`, not its
 neighbour. A side without it (a document
 written before the field existed, or by hand) is not held to it, so upgrading
 the engine does not turn every such finding `new` against an older base.
+
+## `changes[]` and `plan`
+
+Optional: what a Terraform plan changes, on the same map. `arkwarden-blastmap import --plan`
+writes them; a document without them is as valid as before, and a reader that does not know
+them drops them, so the document stays `blast.document/v2`.
+
+| Field | Meaning |
+| --- | --- |
+| `plan.roots[]` | One per Terraform root planned: `label` (its directory), `terraform_version?`, `unchanged?` (resources the plan leaves alone), `incomplete?` (`not-complete`, `deferred`, `errored`: what is missing is not "no change") and `deferred?` (`{ address, action?, reason? }`). |
+| `changes[].root` | The `label` of the root it is from. |
+| `changes[].address` | The Terraform address, module path and `count` or `for_each` key included. `previous_address` is set when the resource moved. |
+| `changes[].action` | `create`, `update`, `replace`, `delete`, `read`, `no-op` or `forget`. A `no-op` is listed only for a move or an import. |
+| `changes[].replace_order` | For a `replace`: `delete-first` (downtime) or `create-first` (`create_before_destroy`). |
+| `changes[].reason` | Terraform's `action_reason`, such as `replace_because_cannot_update`. `forces_replacement` lists the attributes that force it. |
+| `changes[].changed` | The names of the attributes that change, never their values. |
+| `changes[].values[]` | `{ path, before?, after?, unknown? }` for a short allow-list of exposure attributes: CIDR blocks, ports, protocols, public-access and encryption flags. `unknown: true` is a value known only after apply. A value Terraform marks sensitive is never here. |
+| `changes[].drift` | `true` for a change outside Terraform: the plan's `resource_drift`. |
+| `changes[].component` | The component the address binds to, through `components[].match.resources` (module paths and keys fold to the configured address; a resource no component lists falls back to its module call, `module.app`). `null` lists it as not on the map. |
+| `changes[].affected` | For a `delete` or `replace`: the components connected to the component, one hop either way. |
+| `changes[].reaches` | For a change that opens access (a CIDR of `0.0.0.0/0`, a public flag turned on, a public-access block turned off): `{ entry, assets }`, the entry that now reaches the component and the assets it leads to, worked out as for a finding on an exposing rule. |
+
+`renderPlanSummary(document, { detail })` (`@arkwarden/blastmap-engine/plan-summary`) turns these into
+the markdown section for a pull request: headline counts; asset deletions and replacements
+with the components connected to them; new exposures; other replacements, updates and creations,
+collapsed past a limit; what is not on the map; what changed outside Terraform; moves and imports;
+and a warning when the plan was incomplete. It is a template, with no model, and gives the same text
+for the same document. `detail: "counts"` writes the headline (and the warning) only.
+
+### The plan digest
+
+A plan carries secrets, so Blastmap never reads one. `arkwarden-blastmap plan-digest <plan.json>`
+takes `terraform show -json` output, redacts it (`redactPlan` from `@arkwarden/core`), and keeps
+only what the table above lists: addresses, actions, reasons, changed attribute names and the
+allow-listed values. The allow-list is CIDR and port attributes of network rules, `protocol`,
+`publicly_accessible`, the public-IP and public-network flags, the four S3 public-access-block flags,
+`acl`, `container_access_type` and the encryption and HTTPS flags. It fails closed: on any error it
+writes nothing and exits 1, and its message names where the fault is, never a value. The digest is
+`blast.plan-digest/v1` ([`schemas/plan-digest.v1.schema.json`](../schemas/plan-digest.v1.schema.json));
+it adds `root` (the Terraform directory, set with `--root`), `unchanged` and `drift`.
 
 ## Importing SARIF
 

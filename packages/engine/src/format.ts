@@ -5,7 +5,7 @@
  * The two documents blastmap reads and writes, as zod schemas, and their types.
  *
  * - The **blast document** (`blast.document/v2`): an architecture plus the findings on it,
- *   with how each one spreads. `arkwarden-blastmap import` writes it, `arkwarden-blastmap diff` marks two of them
+ *   with how each one spreads, and optionally the changes of a Terraform plan on it. `arkwarden-blastmap import` writes it, `arkwarden-blastmap diff` marks two of them
  *   up, and `arkwarden-blastmap build` turns one into the standalone HTML map.
  * - The **architecture file** (`blast.architecture/v2`): what a person writes once per
  *   system. The same architecture, plus how scanner results bind to its components and
@@ -150,6 +150,85 @@ const findingSchema = z.object({
 });
 export type Finding = z.infer<typeof findingSchema>;
 
+/** What Terraform does to a resource, as the plan digest and the document name it. */
+export const PLAN_ACTIONS = ["create", "update", "replace", "delete", "read", "no-op", "forget"] as const;
+export type PlanAction = (typeof PLAN_ACTIONS)[number];
+
+/** A replacement is a delete then a create, or (with create_before_destroy) a create then a delete; the order tells whether there is downtime. */
+const REPLACE_ORDERS = ["delete-first", "create-first"] as const;
+export type ReplaceOrder = (typeof REPLACE_ORDERS)[number];
+
+/** Why Terraform did it: its own vocabulary (`replace_because_cannot_update`), never free text. */
+const REASON_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
+const reasonSchema = z.string().regex(REASON_PATTERN, "must be lowercase words joined by _ (at most 64)");
+
+/** Why a plan was not complete. */
+export const INCOMPLETE_REASONS = ["not-complete", "deferred", "errored"] as const;
+export type IncompleteReason = (typeof INCOMPLETE_REASONS)[number];
+
+/** How many changes a plan digest or a document holds. */
+export const MAX_CHANGES = 10000;
+
+const planScalar = z.union([z.string().max(256), z.number(), z.boolean(), z.null()]);
+
+/** One allow-listed attribute of a planned change: its path (`ingress[0].cidr_blocks`) and the value before and after. A value Terraform marks sensitive is never here. */
+const planValueSchema = z.object({
+  path: z.string().min(1).max(256),
+  before: z.union([planScalar, z.array(planScalar).max(64)]).optional(),
+  after: z.union([planScalar, z.array(planScalar).max(64)]).optional(),
+  unknown: z.literal(true).optional().describe("The value is known only after apply; `after` is then absent."),
+});
+export type PlanValue = z.infer<typeof planValueSchema>;
+
+/** What a plan digest and a document both say about one planned change. */
+export const planChangeShape = {
+  address: z.string().min(1).max(1024).describe("The Terraform address, module path and index included."),
+  previous_address: z.string().min(1).max(1024).optional().describe("Set when the resource moved from another address."),
+  type: z.string().max(128).optional().describe("The resource type, such as aws_db_instance."),
+  action: z.enum(PLAN_ACTIONS),
+  replace_order: z.enum(REPLACE_ORDERS).optional().describe("Set for a replace."),
+  reason: reasonSchema.optional().describe("Terraform's action_reason."),
+  importing: z.literal(true).optional().describe("The resource is being imported."),
+  changed: z.array(z.string().max(128)).max(500).optional().describe("Names of the attributes that change; never their values."),
+  forces_replacement: z.array(z.string().max(256)).max(100).optional().describe("Attributes that force the replacement."),
+  values: z.array(planValueSchema).max(100).optional().describe("An allow-list of exposure attributes (CIDR blocks, ports, protocols, public-access and encryption flags)."),
+};
+
+/** A deferred change: Terraform will plan it in a later run. */
+export const deferredSchema = z.object({
+  address: z.string().min(1).max(1024),
+  action: z.enum(PLAN_ACTIONS).optional(),
+  reason: reasonSchema.optional(),
+});
+export type Deferred = z.infer<typeof deferredSchema>;
+
+const changeSchema = z.object({
+  root: line().describe("The Terraform root (its directory) the change is from; one of plan.roots."),
+  ...planChangeShape,
+  drift: z.literal(true).optional().describe("Changed outside Terraform: the plan's resource_drift."),
+  component: id.nullable().optional().describe("The component the address binds to; null or absent when it binds to none (listed, not drawn)."),
+  affected: z.array(id).max(MAX_COMPONENTS).optional().describe("For a delete or replace, the components connected to the component, one hop."),
+  reaches: z
+    .object({ entry: id, assets: z.array(id).max(MAX_COMPONENTS) })
+    .optional()
+    .describe("For a change that opens access, the entry that reaches the component and the assets it leads to."),
+});
+export type PlanChange = z.infer<typeof changeSchema>;
+
+const planRootSchema = z.object({
+  label: line(),
+  terraform_version: line().optional(),
+  incomplete: z.array(z.enum(INCOMPLETE_REASONS)).max(3).optional().describe("Set when the plan was not complete: what is missing is not \"no change\"."),
+  deferred: z.array(deferredSchema).max(MAX_CHANGES).optional(),
+  unchanged: z.number().int().min(0).optional().describe("Resources the plan leaves as they are."),
+});
+export type PlanRoot = z.infer<typeof planRootSchema>;
+
+const planSchema = z.object({
+  roots: z.array(planRootSchema).min(1).max(100).describe("One entry per Terraform root planned."),
+});
+export type Plan = z.infer<typeof planSchema>;
+
 const compareSchema = z.object({
   base: line(),
   head: line(),
@@ -168,6 +247,8 @@ export const blastDocumentSchema = z.object({
   architecture: architectureSchema,
   findings: z.array(findingSchema).max(MAX_FINDINGS),
   compare: compareSchema.optional().describe("Set by a comparison: each count equals the findings marked so."),
+  changes: z.array(changeSchema).max(MAX_CHANGES).optional().describe("The changes of a Terraform plan, bound to components. Absent when no plan was imported."),
+  plan: planSchema.optional().describe("Which Terraform roots the changes come from, and whether each plan was complete."),
 });
 export type BlastDocument = z.infer<typeof blastDocumentSchema>;
 

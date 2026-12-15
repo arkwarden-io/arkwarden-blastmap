@@ -1,0 +1,301 @@
+// Copyright 2026 Gabriel Ignat
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * The plan digest (`blast.plan-digest/v1`): what Blastmap keeps of a Terraform plan.
+ *
+ * A plan carries secrets, so Blastmap never reads one. The job that ran `terraform plan` redacts
+ * `terraform show -json` (`redactPlan` in `@arkwarden/core/planRedact`, run by the CLI) and then
+ * calls {@link digestPlan}, which keeps less again: each change's address, action, Terraform's
+ * reason, the NAMES of the attributes that change, and the values of a short allow-list of
+ * exposure attributes (CIDR blocks, ports, protocols, public-access and encryption flags). A
+ * value Terraform marks sensitive is dropped even when its attribute is on the list, and a
+ * value that is unknown until apply is flagged, never guessed.
+ *
+ * Fail closed: {@link digestPlan} throws a {@link DocumentError} for anything it cannot read
+ * with certainty (an unredacted plan, an unknown action, an oversized address) and returns
+ * nothing, so the host writes nothing. The error lists where the fault is, never a value.
+ *
+ * Pure: no Node built-ins and no redaction of its own; it refuses a plan that is not marked
+ * redacted. Deterministic: changes are sorted by address.
+ */
+
+import { z } from "zod";
+
+import {
+  DocumentError,
+  deferredSchema,
+  INCOMPLETE_REASONS,
+  type IncompleteReason,
+  MAX_CHANGES,
+  PLAN_ACTIONS,
+  type PlanAction,
+  type PlanValue,
+  planChangeShape,
+  type ReplaceOrder,
+} from "./format.ts";
+import { compareText } from "./text.ts";
+
+/** The id a plan digest carries in its `schema` field. */
+export const PLAN_DIGEST_SCHEMA = "blast.plan-digest/v1" as const;
+
+const planChangeSchema = z.object(planChangeShape);
+type PlanDigestChange = z.infer<typeof planChangeSchema>;
+
+export const planDigestSchema = z.object({
+  schema: z.literal(PLAN_DIGEST_SCHEMA),
+  root: z.string().max(256).optional().describe("The Terraform root this plan is of: its directory. Labels the plan when several are imported."),
+  terraform_version: z
+    .string()
+    .regex(/^[0-9A-Za-z.+-]{1,64}$/)
+    .optional(),
+  incomplete: z.array(z.enum(INCOMPLETE_REASONS)).max(3).optional().describe("Set when the plan was not complete: a change that is missing is not \"no change\"."),
+  deferred: z.array(deferredSchema).max(MAX_CHANGES).optional().describe("Changes Terraform deferred to a later run."),
+  unchanged: z.number().int().min(0).describe("Resources the plan leaves as they are, which the digest does not list."),
+  changes: z.array(planChangeSchema).max(MAX_CHANGES).describe("Planned changes. A no-op is listed only when it is a move or an import."),
+  drift: z.array(planChangeSchema).max(MAX_CHANGES).describe("The plan's resource_drift: changed outside Terraform."),
+});
+export type PlanDigest = z.infer<typeof planDigestSchema>;
+
+/**
+ * The attributes whose values are kept: never secrets, and what an exposure turns on. Matched
+ * by the attribute's own name at any depth (`ingress[0].cidr_blocks` is `cidr_blocks`).
+ */
+const ALLOWED = new Set([
+  // network rules: who, which ports, which protocol
+  "cidr_blocks", "ipv6_cidr_blocks", "cidr_ipv4", "cidr_ipv6", "source_ranges", "destination_ranges",
+  "source_address_prefix", "source_address_prefixes", "destination_port_range", "destination_port_ranges",
+  "from_port", "to_port", "port", "ports", "protocol", "ip_protocol", "access", "direction",
+  // public access
+  "publicly_accessible", "associate_public_ip_address", "map_public_ip_on_launch", "ipv4_enabled",
+  "public_network_access", "public_network_access_enabled", "allow_nested_items_to_be_public", "allow_blob_public_access",
+  "block_public_acls", "block_public_policy", "ignore_public_acls", "restrict_public_buckets",
+  "acl", "container_access_type",
+  // encryption in transit and at rest
+  "storage_encrypted", "encrypted", "encryption_enabled", "https_traffic_only_enabled", "enable_https_traffic_only",
+]);
+
+/** The attributes that describe one network rule: when one changes, the others of its block are kept, so a rule reads whole (who, which ports, which protocol). */
+const RULE = new Set([
+  "cidr_blocks", "ipv6_cidr_blocks", "cidr_ipv4", "cidr_ipv6", "source_ranges", "destination_ranges",
+  "source_address_prefix", "source_address_prefixes", "destination_port_range", "destination_port_ranges",
+  "from_port", "to_port", "port", "ports", "protocol", "ip_protocol", "access", "direction", "type",
+]);
+
+/** Allowed for one resource type only: `type` alone is too common a name. */
+const ALLOWED_FOR_TYPE: Readonly<Record<string, ReadonlySet<string>>> = {
+  aws_security_group_rule: new Set(["type"]),
+};
+
+const MARK = "(sensitive value";
+const MAX_VALUES = 500;
+
+type Obj = Record<string, unknown>;
+type Seg = string | number;
+
+const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** What a plan's `actions` list means, or undefined when this reader does not know it. */
+function actionOf(actions: unknown): { action: PlanAction; order?: ReplaceOrder } | undefined {
+  if (!Array.isArray(actions)) return undefined;
+  const key = actions.join(",");
+  if (key === "delete,create") return { action: "replace", order: "delete-first" };
+  if (key === "create,delete") return { action: "replace", order: "create-first" };
+  return actions.length === 1 && (PLAN_ACTIONS as readonly string[]).includes(key) && key !== "replace" ? { action: key as PlanAction } : undefined;
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Whether a value, or anything inside it, is flagged in an `after_unknown` or `*_sensitive` mask. */
+function flagged(mask: unknown): boolean {
+  if (mask === true) return true;
+  if (Array.isArray(mask)) return mask.some(flagged);
+  return isObj(mask) && Object.values(mask).some(flagged);
+}
+
+const child = (node: unknown, seg: Seg): unknown => (Array.isArray(node) ? (typeof seg === "number" ? node[seg] : undefined) : isObj(node) ? node[String(seg)] : undefined);
+const at = (node: unknown, path: readonly Seg[]): unknown => path.reduce<unknown>((n, seg) => child(n, seg), node);
+
+/** Whether the mask marks the value at `path`, or anything above it, as set. */
+function maskedAt(mask: unknown, path: readonly Seg[]): boolean {
+  let node = mask;
+  for (const seg of path) {
+    if (node === true) return true;
+    node = child(node, seg);
+  }
+  return flagged(node);
+}
+
+const pathText = (path: readonly Seg[]) => path.reduce<string>((out, seg) => (typeof seg === "number" ? `${out}[${seg}]` : out ? `${out}.${seg}` : seg), "");
+
+/** The paths under `node` of every allowed attribute; an allowed attribute is not entered. */
+function collect(node: unknown, type: string, path: readonly Seg[], into: Map<string, Seg[]>): void {
+  if (Array.isArray(node)) {
+    for (const [i, v] of node.entries()) collect(v, type, [...path, i], into);
+  } else if (isObj(node)) {
+    for (const [key, value] of Object.entries(node)) {
+      if (ALLOWED.has(key) || ALLOWED_FOR_TYPE[type]?.has(key)) into.set(pathText([...path, key]), [...path, key]);
+      else collect(value, type, [...path, key], into);
+    }
+  }
+}
+
+type Scalar = string | number | boolean | null;
+const scalar = (v: unknown): v is Scalar => v === null || typeof v === "boolean" || typeof v === "number" || typeof v === "string";
+
+/** A value that may be kept: a scalar, or a short list of them, with no redaction marker and no long text. */
+function keep(value: unknown): PlanValue["before"] {
+  const one = (v: unknown): v is Scalar => scalar(v) && !(typeof v === "string" && (v.startsWith(MARK) || v.length > 256));
+  if (one(value)) return value;
+  return Array.isArray(value) && value.length <= 64 && value.every(one) ? (value as Scalar[]) : undefined;
+}
+
+function exposureValues(type: string, action: PlanAction, c: Obj): PlanValue[] {
+  if (action !== "create" && action !== "update" && action !== "replace") return [];
+  const paths = new Map<string, Seg[]>();
+  for (const tree of [c.before, c.after, c.after_unknown]) collect(tree, type, [], paths);
+  const out: PlanValue[] = [];
+  for (const [text, path] of paths) {
+    const afterHidden = maskedAt(c.after_sensitive, path);
+    const beforeHidden = maskedAt(c.before_sensitive, path);
+    const unknown = !afterHidden && flagged(at(c.after_unknown, path));
+    const before = beforeHidden || action === "create" ? undefined : keep(at(c.before, path));
+    const after = afterHidden || unknown ? undefined : keep(at(c.after, path));
+    if (before === undefined && after === undefined && !unknown) continue;
+    out.push({ path: text, ...(before === undefined ? {} : { before }), ...(after === undefined ? {} : { after }), ...(unknown ? { unknown: true as const } : {}) });
+  }
+  const changed = (v: PlanValue) => v.unknown === true || !same(v.before, v.after);
+  const leaf = (path: string) => path.slice(path.lastIndexOf(".") + 1).replace(/\[\d+\]$/, "");
+  const block = (path: string) => (path.includes(".") ? path.slice(0, path.lastIndexOf(".")) : "");
+  // An update lists what it changes, and the rest of a network rule it changes; a create or a replace shows the whole setting.
+  const ruleBlocks = new Set(out.filter((v) => changed(v) && RULE.has(leaf(v.path))).map((v) => block(v.path)));
+  const kept = action === "update" ? out.filter((v) => changed(v) || (RULE.has(leaf(v.path)) && ruleBlocks.has(block(v.path)))) : out;
+  // What changes comes first, so a long list is cut from what stays the same.
+  return kept.sort((a, b) => Number(!changed(a)) - Number(!changed(b)) || compareText(a.path, b.path)).slice(0, MAX_VALUES);
+}
+
+/** The names of the top-level attributes that differ between before and after, or are unknown until apply. */
+function changedNames(c: Obj): string[] {
+  const { before, after, after_unknown: unknown } = c;
+  if (!isObj(before) || !isObj(after)) return [];
+  const keys = new Set([...Object.keys(before), ...Object.keys(after), ...(isObj(unknown) ? Object.keys(unknown) : [])]);
+  return [...keys].filter((k) => flagged(child(unknown, k)) || !same(before[k], after[k])).sort(compareText);
+}
+
+/** `replace_paths` as attribute paths: `["settings", 0, "tier"]` is `settings[0].tier`. */
+function forcesReplacement(c: Obj): string[] {
+  if (!Array.isArray(c.replace_paths)) return [];
+  const paths = c.replace_paths.filter((p): p is Seg[] => Array.isArray(p) && p.every((s) => typeof s === "string" || typeof s === "number")).map(pathText);
+  return [...new Set(paths.filter((p) => p !== "" && p.length <= 256))].sort(compareText).slice(0, 100);
+}
+
+const REASON = /^[a-z][a-z0-9_]{0,63}$/;
+const reasonOf = (v: unknown) => (typeof v === "string" && REASON.test(v) ? v : undefined);
+
+type Kept = { change: PlanDigestChange } | { unchanged: true } | undefined;
+
+function digestChange(rc: unknown, where: string, problems: string[]): Kept {
+  const c = isObj(rc) ? rc.change : undefined;
+  if (!isObj(rc) || !isObj(c) || typeof rc.address !== "string" || rc.address === "") {
+    problems.push(`${where}: not a resource change with an address and a change`);
+    return undefined;
+  }
+  const kind = actionOf(c.actions);
+  if (!kind) {
+    problems.push(`${where}: an action this reader does not know`);
+    return undefined;
+  }
+  const previous = typeof rc.previous_address === "string" && rc.previous_address !== rc.address ? rc.previous_address : undefined;
+  const importing = isObj(c.importing);
+  if (kind.action === "no-op" && previous === undefined && !importing) return { unchanged: true };
+  const type = typeof rc.type === "string" ? rc.type : "";
+  const reason = reasonOf(rc.action_reason);
+  const changed = kind.action === "update" || kind.action === "replace" ? changedNames(c) : [];
+  const forces = kind.action === "replace" ? forcesReplacement(c) : [];
+  const values = exposureValues(type, kind.action, c);
+  return {
+    change: {
+      address: rc.address,
+      ...(previous === undefined ? {} : { previous_address: previous }),
+      ...(type === "" ? {} : { type }),
+      action: kind.action,
+      ...(kind.order ? { replace_order: kind.order } : {}),
+      ...(reason ? { reason } : {}),
+      ...(importing ? { importing: true as const } : {}),
+      ...(changed.length ? { changed } : {}),
+      ...(forces.length ? { forces_replacement: forces } : {}),
+      ...(values.length ? { values } : {}),
+    },
+  };
+}
+
+function digestList(list: unknown, name: string, problems: string[]): { changes: PlanDigestChange[]; unchanged: number } {
+  if (list === undefined) return { changes: [], unchanged: 0 };
+  if (!Array.isArray(list)) {
+    problems.push(`${name}: not a list`);
+    return { changes: [], unchanged: 0 };
+  }
+  const changes: PlanDigestChange[] = [];
+  let unchanged = 0;
+  list.forEach((rc, i) => {
+    const kept = digestChange(rc, `${name}[${i}]`, problems);
+    if (kept && "change" in kept) changes.push(kept.change);
+    else if (kept) unchanged++;
+  });
+  return { changes: changes.sort((a, b) => compareText(a.address, b.address)), unchanged };
+}
+
+/**
+ * The digest of a REDACTED `terraform show -json` plan. Throws a {@link DocumentError} when
+ * the plan is not marked redacted, is not a plan, or holds anything unreadable; there is no
+ * partial digest. `root` labels the Terraform root (its directory).
+ */
+export function digestPlan(plan: unknown, options: { root?: string } = {}): PlanDigest {
+  if (!isObj(plan) || plan.arkwarden_redacted !== true) throw new DocumentError("Refusing a plan that was not redacted", ["plan: run it through redactPlan first"]);
+  if (typeof plan.format_version !== "string") throw new DocumentError("Not a Terraform plan", ["plan: no format_version; give `terraform show -json` output"]);
+  const problems: string[] = [];
+  const main = digestList(plan.resource_changes, "resource_changes", problems);
+  const drift = digestList(plan.resource_drift, "resource_drift", problems);
+
+  const deferred: z.infer<typeof deferredSchema>[] = [];
+  if (plan.deferred_changes !== undefined && !Array.isArray(plan.deferred_changes)) problems.push("deferred_changes: not a list");
+  else {
+    (plan.deferred_changes as unknown[] | undefined)?.forEach((d, i) => {
+      const rc = isObj(d) ? d.resource_change : undefined;
+      if (!isObj(rc) || typeof rc.address !== "string") {
+        problems.push(`deferred_changes[${i}]: no resource_change with an address`);
+        return;
+      }
+      const kind = isObj(rc.change) ? actionOf(rc.change.actions) : undefined;
+      const reason = isObj(d) ? reasonOf(d.reason) : undefined;
+      deferred.push({ address: rc.address, ...(kind ? { action: kind.action } : {}), ...(reason ? { reason } : {}) });
+    });
+  }
+  if (problems.length) throw new DocumentError("Cannot digest the plan", problems);
+
+  const incomplete: IncompleteReason[] = [];
+  if (plan.complete === false) incomplete.push("not-complete");
+  if (deferred.length) incomplete.push("deferred");
+  if (plan.errored === true) incomplete.push("errored");
+
+  const version = typeof plan.terraform_version === "string" ? plan.terraform_version : undefined;
+  const parsed = planDigestSchema.safeParse({
+    schema: PLAN_DIGEST_SCHEMA,
+    ...(options.root === undefined ? {} : { root: options.root }),
+    ...(version === undefined || !/^[0-9A-Za-z.+-]{1,64}$/.test(version) ? {} : { terraform_version: version }),
+    ...(incomplete.length ? { incomplete } : {}),
+    ...(deferred.length ? { deferred } : {}),
+    unchanged: main.unchanged,
+    changes: main.changes,
+    drift: drift.changes,
+  });
+  if (!parsed.success) throw new DocumentError("Cannot digest the plan", parsed.error.issues.map((i) => `${i.path.join(".") || "digest"}: ${i.message}`));
+  return parsed.data;
+}
+
+/** A plan digest as written by {@link digestPlan}, read back; throws a {@link DocumentError}. */
+export function parsePlanDigest(value: unknown): PlanDigest {
+  const parsed = planDigestSchema.safeParse(value);
+  if (!parsed.success) throw new DocumentError("Invalid plan digest", parsed.error.issues.map((i) => `${i.path.join(".") || "digest"}: ${i.message}`));
+  return parsed.data;
+}

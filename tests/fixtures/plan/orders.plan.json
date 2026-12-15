@@ -1,0 +1,187 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.14.2",
+  "complete": false,
+  "errored": false,
+  "variables": { "db_password": { "value": "hunter2-canary-variable" } },
+  "configuration": {
+    "provider_config": { "aws": { "name": "aws", "expressions": { "secret_key": { "constant_value": "AKIA-canary-provider" } } } },
+    "root_module": {
+      "resources": [{ "address": "aws_db_instance.orders", "expressions": { "password": { "constant_value": "hunter2-canary-config" } } }]
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "aws_db_instance.orders",
+      "mode": "managed",
+      "type": "aws_db_instance",
+      "name": "orders",
+      "action_reason": "replace_because_cannot_update",
+      "change": {
+        "actions": ["delete", "create"],
+        "before": { "engine_version": "15.4", "password": "hunter2-canary-before", "publicly_accessible": false, "storage_encrypted": true },
+        "after": { "engine_version": "16.1", "password": "hunter2-canary-after", "publicly_accessible": false, "storage_encrypted": true },
+        "after_unknown": { "id": true, "endpoint": true },
+        "before_sensitive": { "password": true },
+        "after_sensitive": { "password": true },
+        "replace_paths": [["engine_version"]]
+      }
+    },
+    {
+      "address": "aws_security_group.web",
+      "mode": "managed",
+      "type": "aws_security_group",
+      "name": "web",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "description": "web tier",
+          "ingress": [{ "cidr_blocks": ["10.0.0.0/8"], "description": "office", "from_port": 22, "to_port": 22, "protocol": "tcp" }],
+          "egress": [{ "cidr_blocks": ["0.0.0.0/0"], "from_port": 0, "to_port": 0, "protocol": "-1" }]
+        },
+        "after": {
+          "description": "web tier",
+          "ingress": [{ "cidr_blocks": ["0.0.0.0/0"], "description": "office", "from_port": 22, "to_port": 22, "protocol": "tcp" }],
+          "egress": [{ "cidr_blocks": ["0.0.0.0/0"], "from_port": 0, "to_port": 0, "protocol": "-1" }]
+        },
+        "after_unknown": {},
+        "before_sensitive": { "ingress": [{ "cidr_blocks": [false] }] },
+        "after_sensitive": { "ingress": [{ "cidr_blocks": [false] }] }
+      }
+    },
+    {
+      "address": "aws_security_group_rule.ssh",
+      "mode": "managed",
+      "type": "aws_security_group_rule",
+      "name": "ssh",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": { "type": "ingress", "cidr_blocks": ["0.0.0.0/0"], "from_port": 22, "to_port": 22, "protocol": "tcp" },
+        "after_unknown": { "id": true },
+        "before_sensitive": false,
+        "after_sensitive": { "cidr_blocks": true }
+      }
+    },
+    {
+      "address": "module.app.aws_lambda_function.export[0]",
+      "module_address": "module.app",
+      "mode": "managed",
+      "type": "aws_lambda_function",
+      "name": "export",
+      "index": 0,
+      "change": {
+        "actions": ["update"],
+        "before": { "memory_size": 128, "timeout": 3, "environment": [{ "variables": { "API_TOKEN": "canary-env-before" } }], "user_data": "export KEY=canary-userdata" },
+        "after": { "memory_size": 256, "timeout": 10, "environment": [{ "variables": { "API_TOKEN": "canary-env-after" } }], "user_data": "export KEY=canary-userdata" },
+        "after_unknown": { "last_modified": true },
+        "before_sensitive": { "environment": [{ "variables": true }] },
+        "after_sensitive": { "environment": [{ "variables": true }] }
+      }
+    },
+    {
+      "address": "module.app[\"eu\"].aws_lambda_function.report[\"daily\"]",
+      "module_address": "module.app[\"eu\"]",
+      "mode": "managed",
+      "type": "aws_lambda_function",
+      "name": "report",
+      "index": "daily",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": { "memory_size": 128 },
+        "after_unknown": { "arn": true },
+        "before_sensitive": false,
+        "after_sensitive": {}
+      }
+    },
+    {
+      "address": "aws_instance.worker",
+      "mode": "managed",
+      "type": "aws_instance",
+      "name": "worker",
+      "action_reason": "replace_because_tainted",
+      "change": {
+        "actions": ["create", "delete"],
+        "before": { "ami": "ami-1", "associate_public_ip_address": false },
+        "after": { "ami": "ami-2", "associate_public_ip_address": false },
+        "after_unknown": { "id": true },
+        "before_sensitive": {},
+        "after_sensitive": {}
+      }
+    },
+    {
+      "address": "aws_s3_bucket_public_access_block.logs",
+      "mode": "managed",
+      "type": "aws_s3_bucket_public_access_block",
+      "name": "logs",
+      "change": {
+        "actions": ["update"],
+        "before": { "block_public_acls": true, "block_public_policy": true },
+        "after": { "block_public_acls": false, "block_public_policy": true },
+        "after_unknown": {},
+        "before_sensitive": {},
+        "after_sensitive": {}
+      }
+    },
+    {
+      "address": "aws_s3_bucket.logs",
+      "mode": "managed",
+      "type": "aws_s3_bucket",
+      "name": "logs",
+      "change": { "actions": ["no-op"], "before": { "bucket": "logs" }, "after": { "bucket": "logs" }, "after_unknown": {}, "before_sensitive": {}, "after_sensitive": {} }
+    },
+    {
+      "address": "aws_iam_policy.ci",
+      "mode": "managed",
+      "type": "aws_iam_policy",
+      "name": "ci",
+      "change": { "actions": ["create"], "before": null, "after": { "name": "ci" }, "after_unknown": { "arn": true }, "before_sensitive": false, "after_sensitive": {} }
+    },
+    {
+      "address": "aws_sqs_queue.jobs",
+      "previous_address": "aws_sqs_queue.old_jobs",
+      "mode": "managed",
+      "type": "aws_sqs_queue",
+      "name": "jobs",
+      "change": { "actions": ["no-op"], "before": { "name": "jobs" }, "after": { "name": "jobs" }, "after_unknown": {}, "before_sensitive": {}, "after_sensitive": {} }
+    },
+    {
+      "address": "aws_db_subnet_group.main",
+      "mode": "managed",
+      "type": "aws_db_subnet_group",
+      "name": "main",
+      "change": { "actions": ["no-op"], "importing": { "id": "main-subnets" }, "before": { "name": "main" }, "after": { "name": "main" }, "after_unknown": {}, "before_sensitive": {}, "after_sensitive": {} }
+    },
+    {
+      "address": "aws_sns_topic.old",
+      "mode": "managed",
+      "type": "aws_sns_topic",
+      "name": "old",
+      "action_reason": "delete_because_no_resource_config",
+      "change": { "actions": ["delete"], "before": { "name": "old" }, "after": null, "after_unknown": {}, "before_sensitive": {}, "after_sensitive": false }
+    }
+  ],
+  "resource_drift": [
+    {
+      "address": "aws_s3_bucket.assets",
+      "mode": "managed",
+      "type": "aws_s3_bucket",
+      "name": "assets",
+      "change": {
+        "actions": ["update"],
+        "before": { "acl": "private", "tags": { "owner": "web" } },
+        "after": { "acl": "public-read", "tags": { "owner": "ops" } },
+        "after_unknown": {},
+        "before_sensitive": {},
+        "after_sensitive": {}
+      }
+    }
+  ],
+  "deferred_changes": [
+    {
+      "reason": "resource_config_unknown",
+      "resource_change": { "address": "aws_instance.later", "change": { "actions": ["create"], "before": null, "after": null } }
+    }
+  ]
+}

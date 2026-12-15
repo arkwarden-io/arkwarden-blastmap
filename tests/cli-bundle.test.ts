@@ -27,6 +27,22 @@ describe("the CLI bundle", { skip: existsSync(bundle) ? false : "not built" }, (
     for (const s of specifiers) assert.match(s!, /^node:/, s);
   });
 
+  it("redacts and digests a plan alone, and imports the digest", () => {
+    const run = (...args: string[]) => spawnSync(process.execPath, ["cli.mjs", ...args], { cwd: scratch, encoding: "utf8" });
+    copyFileSync(bundle, join(scratch, "cli.mjs"));
+    copyFileSync(join(root, "tests/fixtures/plan/orders.plan.json"), join(scratch, "plan.json"));
+    copyFileSync(join(root, "tests/fixtures/plan/orders.arch.json"), join(scratch, "arch.json"));
+    const digest = run("plan-digest", "plan.json", "-o", "plan.digest.json");
+    assert.equal(digest.status, 0, digest.stderr);
+    assert.equal(readFileSync(join(scratch, "plan.digest.json"), "utf8").includes("canary"), false);
+    const imported = run("import", "arch.json", "--plan", "plan.digest.json", "-o", "orders.blast.json");
+    assert.equal(imported.status, 0, imported.stderr);
+    assert.equal(JSON.parse(readFileSync(join(scratch, "orders.blast.json"), "utf8")).changes.length, 12);
+    const refused = run("plan-digest", "arch.json", "-o", "refused.json");
+    assert.equal(refused.status, 1);
+    assert.equal(existsSync(join(scratch, "refused.json")), false);
+  });
+
   it("runs alone and builds a map", () => {
     copyFileSync(bundle, join(scratch, "cli.mjs"));
     copyFileSync(join(root, "examples/checkout-platform.blast.json"), join(scratch, "doc.json"));

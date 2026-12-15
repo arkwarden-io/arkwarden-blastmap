@@ -21,6 +21,7 @@
     "build": "node build.mjs"
   },
   "devDependencies": {
-    "@arkwarden/blastmap-engine": "*"
+    "@arkwarden/blastmap-engine": "*",
+    "@arkwarden/core": "^0.3.4"
   }
 }
