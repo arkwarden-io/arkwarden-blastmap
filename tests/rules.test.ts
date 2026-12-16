@@ -118,3 +118,14 @@ test("a plain HTTP listener does not make a load balancer internet-facing", () =
     { evidence: "reachable", nodes: ["internet", "internal-lb"] },
   ]);
 });
+
+test("every Checkov and Trivy check for a security group open to the world exposes it", () => {
+  // CKV_AWS_24 (port 22), _25 (3389), _260 (80) and _277 (all ports) are Checkov's checks for one condition;
+  // AWS-0107 is Trivy's for any port. There is no equivalence row: Trivy's flags every port, Checkov's one each.
+  const graph = createGraph({ components: [{ id: "internet", entry: true }, { id: "net" }, { id: "db", asset: true }], connections: [{ from: "net", to: "db" }] });
+  for (const rule of ["CKV_AWS_24", "CKV_AWS_25", "CKV_AWS_260", "CKV_AWS_277", "AWS-0107", "AVD-AWS-0107"]) {
+    assert.deepEqual(spread(graph, { kind: "config", rule, severity: "high", component: "net" }).paths, [{ evidence: "reachable", nodes: ["internet", "net"] }], rule);
+  }
+  // A check about what a group does not allow is not an exposure.
+  assert.deepEqual(spread(graph, { kind: "config", rule: "CKV_AWS_23", severity: "high", component: "net" }).paths, []);
+});

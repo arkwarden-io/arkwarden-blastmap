@@ -21,7 +21,8 @@ export const EXPOSES: ReadonlySet<string> = new Set([
   // AWS
   "AWS-0053", "AWS-0086", "AWS-0087", "AWS-0091", "AWS-0092", "AWS-0093", "AWS-0107",
   "CKV_AWS_20", "CKV_AWS_53", "CKV_AWS_54", "CKV_AWS_55", "CKV_AWS_56", "CKV_AWS_57",
-  "CKV_AWS_260", "CKV2_AWS_6",
+  "CKV_AWS_24", "CKV_AWS_25", "CKV_AWS_260", "CKV_AWS_277", // security group open to the world: SSH, RDP, HTTP, any port
+  "CKV2_AWS_6",
   "AWS-0180", "CKV_AWS_17", // RDS instance publicly accessible
   // Azure: public blob containers and storage, public databases, open NSG ingress, public IPs
   "AZU-0007", "AZU-0022", "AZU-0029", "AZU-0047", "AZU-0048", "AZU-0050", "AZU-0076",
