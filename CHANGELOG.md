@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.8](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.2.7...v0.2.8) (2026-12-16)
+
+
+### Bug Fixes
+
+* **action:** fail closed on shadowed and self-suppressed findings and on an inconclusive gate ([#15](https://github.com/arkwarden-io/arkwarden-blastmap/issues/15)) ([291ba71](https://github.com/arkwarden-io/arkwarden-blastmap/commit/291ba71239bdf128890496263070c64629ace22cf6ff170e5d9854b99ec9c1ef))
+
 ## [0.2.7](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.2.6...v0.2.7) (2026-12-15)
 
 
