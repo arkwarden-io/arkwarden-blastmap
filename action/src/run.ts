@@ -209,7 +209,10 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   // What `fail-on` does with no base is the input's to say on a pull request; a push has nothing to introduce, so it only warns.
   const onMissingBase = pr ? inputs.onMissingBase : "warn";
   const verdict = evaluateFailOn(counts, inputs.failOn, onMissingBase);
-  const gateStatus = pr ? failOnLine(inputs.failOn, onMissingBase, verdict) : "";
+  // An inconclusive findings gate means the scan did not cover everything, so a pass here would not be one. A push
+  // only warns: it saves the base later pull requests compare with, and a failed run saves none.
+  const inconclusive: "none" | "warn" | "fail" = inputs.failOn !== "none" && inputs.gate === "inconclusive" ? (pr ? inputs.onInconclusive : "warn") : "none";
+  const gateStatus = pr ? failOnLine(inputs.failOn, onMissingBase, verdict, inconclusive) : "";
   // The plan's changes, as much as the repository's visibility allows: always in the job summary, in the comment unless `plan-summary: off`.
   const planText = renderPlanSummary(doc, { detail: privacy.planDetail });
   workflow.summary(renderSummary(doc, counts, base, privacy.details, inputs.gate, gateStatus, planText));
@@ -273,6 +276,9 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   // After the comment and before fail-on, so a change that trips the gate is still on the map in Cloud.
   const cloud = await sendToCloud(host, workflow, inputs.cloudUpload, inputs.cloudUrl, isForkPullRequest(eventName, payload), headText);
 
+  const inconclusiveText = `fail-on ${inputs.failOn}: the findings gate is inconclusive, so the scan did not cover everything and a pass here would not be one.`;
+  if (inconclusive === "fail") workflow.error(`${inconclusiveText} Fix the scan, or set on-inconclusive to warn.`);
+  else if (inconclusive === "warn") workflow.warning(inconclusiveText);
   if (verdict.missingBase) {
     if (verdict.failed && !verdict.evaluated) {
       workflow.error(
@@ -294,7 +300,7 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
     );
     return 1;
   }
-  return cloud.failed ? 1 : 0;
+  return cloud.failed || inconclusive === "fail" ? 1 : 0;
 }
 
 /**

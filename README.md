@@ -134,10 +134,17 @@ jobs:
 `gate` puts Scan's verdict near the top of the comment and the job summary:
 `pass`, `fail` (a new finding is high or critical, or an open finding maps to a
 required control) or `inconclusive` (the scan could not reach a verdict, which
-is never a pass). In Blastmap it is display only: `fail-on` alone decides
-whether the Blastmap step fails. The gate itself blocks a pull request through
+is never a pass). `fail-on` alone decides what counts as new, and a `pass` or
+`fail` gate does not change it: the gate itself blocks a pull request through
 Scan's own `fail-on: fail`, which the recipe sets on pull requests only: a failed
 push run on the default branch would leave later pull requests without a base.
+An `inconclusive` gate is different. The scan did not cover everything, so what
+Blastmap compared is not the whole change, and the findings a scanner did not run
+for read as fixed. With `fail-on` set, a pull request's step therefore **fails**
+on an `inconclusive` gate, even when nothing new is at that severity, and the
+comment and the job summary say why. Set `on-inconclusive: warn` to keep the step
+green: it then warns, and the comment says it is not a pass. A push only warns
+(a failed push run saves no base), and nothing is judged while `fail-on` is `none`.
 
 On a push to the default branch the Action saves the blast document as the
 `blastmap-document` artifact. On a pull request it looks for a successful push
@@ -192,7 +199,8 @@ see "Other scanners".
 | `cloud-url` | `https://arkwarden.io` | The Cloud to send to: https (http for localhost), on arkwarden.io, a subdomain, localhost or a host in `API_ALLOWED_HOSTS`. |
 | `fail-on` | `none` | `new-critical` or `new-high` fails the step when the pull request introduces such a finding. With no base to compare with, `on-missing-base` decides. |
 | `on-missing-base` | `fail` | What `fail-on` does on a pull request with no base document (a first run, an expired artifact, no `actions: read`, a renamed workflow, `base: none`): `fail` fails the step with the reason, `treat-all-as-new` counts every open finding as new, `warn` warns and passes. Not used outside a pull request. |
-| `gate` | (empty) | ArkWarden Scan's `findings-gate` output: `pass`, `fail` or `inconclusive`, shown in the comment and the job summary; any other value fails the run. Display only: it does not change `fail-on`. Empty shows nothing. |
+| `on-inconclusive` | `fail` | What `fail-on` does on a pull request when `gate` is `inconclusive` (the scan did not cover everything): `fail` fails the step, `warn` warns and passes. No effect while `fail-on` is `none`; a push only warns. |
+| `gate` | (empty) | ArkWarden Scan's `findings-gate` output: `pass`, `fail` or `inconclusive`, shown in the comment and the job summary; any other value fails the run. It does not change what `fail-on` counts; `inconclusive` also fails the step when `fail-on` is set (see `on-inconclusive`). Empty shows nothing. |
 | `github-token` | `github.token` | Token for the artifact lookup and the comment. |
 
 Outputs: `findings`, `new`, `fixed`, `unchanged` (accepted risks are not

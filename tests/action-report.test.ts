@@ -114,6 +114,17 @@ describe("the Action's counts and fail-on", () => {
     assert.equal(failOnLine("none", "fail", evaluateFailOn(counts, "none")), "");
   });
 
+  it("says when the findings gate is inconclusive: a fail line for fail, a not-a-pass sentence for warn", () => {
+    const verdict = evaluateFailOn(countFindings(diff), "new-critical");
+    const fail = failOnLine("new-critical", "fail", verdict, "fail");
+    assert.match(fail, /^\*\*Gate \(fail-on `new-critical`\): fail\.\*\* The findings gate is inconclusive.*not a pass.*on-inconclusive: fail/);
+    assert.doesNotMatch(fail, /: pass\./);
+    const warn = failOnLine("new-critical", "fail", verdict, "warn");
+    assert.match(warn, /^\*\*Gate \(fail-on `new-critical`\): pass\.\*\* .*findings gate is inconclusive.*not a pass.*on-inconclusive: warn/);
+    assert.equal(failOnLine("new-critical", "fail", verdict, "none"), failOnLine("new-critical", "fail", verdict));
+    assert.equal(failOnLine("none", "fail", evaluateFailOn(countFindings(diff), "none"), "fail"), "");
+  });
+
   it("ignores an accepted new finding", () => {
     const doc = hostileDocument();
     doc.findings[0]!.accepted = "known";

@@ -502,6 +502,42 @@ describe("the Action's run, other paths", () => {
     });
   });
 
+  describe("an inconclusive findings gate (on-inconclusive)", () => {
+    const withBase = { runSha: "b".repeat(40) } as const;
+
+    it("fails a pull request's step by default when fail-on is set, even with nothing new at that severity", async () => {
+      const r = await runExample({ event: "pull_request", payload: PR("private"), ...withBase, inputs: { INPUT_GATE: "inconclusive", INPUT_FAIL_ON: "new-critical" } });
+      assert.equal(r.code, 1);
+      assert.match(r.log, /::error::fail-on new-critical: the findings gate is inconclusive/);
+      assert.match(r.posted[0] ?? "", /^\*\*Gate \(fail-on `new-critical`\): fail\.\*\* The findings gate is inconclusive/m);
+      assert.match(r.summary, /^\*\*Gate \(fail-on `new-critical`\): fail\.\*\* The findings gate is inconclusive/m);
+      // The outputs and the artifacts a failing step still needs are written before it fails.
+      assert.match(r.output, /findings<<\S+\n\d+\n/);
+    });
+
+    it("warn keeps the step green, says so, and does not call it a pass", async () => {
+      const r = await runExample({ event: "pull_request", payload: PR("private"), ...withBase, inputs: { INPUT_GATE: "inconclusive", INPUT_FAIL_ON: "new-critical", INPUT_ON_INCONCLUSIVE: "warn" } });
+      assert.equal(r.code, 0);
+      assert.match(r.log, /::warning::fail-on new-critical: the findings gate is inconclusive/);
+      assert.match(r.posted[0] ?? "", /findings gate is inconclusive.*not a pass.*on-inconclusive: warn/);
+    });
+
+    it("leaves a run without fail-on, a pass or fail gate, and a push, as they were", async () => {
+      assert.equal((await runExample({ event: "pull_request", payload: PR("private"), ...withBase, inputs: { INPUT_GATE: "inconclusive" } })).code, 0);
+      for (const gate of ["pass", "fail"]) assert.equal((await runExample({ event: "pull_request", payload: PR("private"), ...withBase, inputs: { INPUT_GATE: gate, INPUT_FAIL_ON: "new-critical" } })).code, 0);
+      // A push saves the base later pull requests compare with, so it must not fail: it warns.
+      const push = await runExample({ event: "push", payload: { ref: "refs/heads/main", repository: { visibility: "private", default_branch: "main" } }, inputs: { INPUT_GATE: "inconclusive", INPUT_FAIL_ON: "new-critical" } });
+      assert.equal(push.code, 0);
+      assert.match(push.log, /::warning::fail-on new-critical: the findings gate is inconclusive/);
+    });
+
+    it("also fails a public repository's pull request, with a line that holds no count", async () => {
+      const r = await runExample({ event: "pull_request", payload: PR("public"), ...withBase, inputs: { INPUT_GATE: "inconclusive", INPUT_FAIL_ON: "new-critical" } });
+      assert.equal(r.code, 1);
+      assert.doesNotMatch(r.posted[0] ?? "", /###/);
+    });
+  });
+
   it("shows the findings gate in the comment and the job summary, and leaves fail-on to decide the step", async () => {
     for (const [gate, word] of [
       ["pass", "pass"],
@@ -509,7 +545,7 @@ describe("the Action's run, other paths", () => {
       ["inconclusive", "inconclusive"],
     ] as const) {
       // The example adds a high finding but no critical one: fail-on new-critical passes whatever the gate says.
-      const r = await runExample({ event: "pull_request", payload: PR("private"), runSha: "b".repeat(40), inputs: { INPUT_GATE: gate, INPUT_FAIL_ON: "new-critical" } });
+      const r = await runExample({ event: "pull_request", payload: PR("private"), runSha: "b".repeat(40), inputs: { INPUT_GATE: gate, INPUT_FAIL_ON: "new-critical", INPUT_ON_INCONCLUSIVE: "warn" } });
       assert.equal(r.code, 0, gate);
       const line = new RegExp(`^\\*\\*Findings gate \\(ArkWarden Scan\\): ${word}\\.\\*\\* `, "m");
       assert.match(r.posted[0] ?? "", line);
