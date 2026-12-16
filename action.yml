@@ -84,13 +84,20 @@ inputs:
       then not evaluated, and the comment says so). The comment and the job summary show the gate's state.
     required: false
     default: fail
+  on-inconclusive:
+    description: >-
+      What `fail-on` does on a pull request when `gate` is `inconclusive` (the scan did not cover everything, so
+      a pass would not be one). `fail`: fail the step. `warn`: warn and pass; the comment says it is not a pass.
+      Has no effect while `fail-on` is `none`, and a push only warns, so it still saves the base.
+    required: false
+    default: fail
   gate:
     description: >-
       ArkWarden Scan's verdict, to show near the top of the comment and the job summary: pass its
       `findings-gate` output (`steps.<id>.outputs.findings-gate`). `pass`, `fail` or `inconclusive`
       (the scan could not reach a verdict, which is never a pass); any other value fails the run. The line holds no count and names no finding, so it is shown on a public
-      repository too. Display only: it does not change what `fail-on` decides, and does not fail the
-      step. Empty shows nothing.
+      repository too. It does not change what `fail-on` counts, and only `inconclusive` can fail the
+      step, when `fail-on` is set (see `on-inconclusive`). Empty shows nothing.
     required: false
     default: ""
   plan:
@@ -199,6 +206,7 @@ runs:
         INPUT_DOCUMENT_ARTIFACT: ${{ inputs.document-artifact }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_ON_MISSING_BASE: ${{ inputs.on-missing-base }}
+        INPUT_ON_INCONCLUSIVE: ${{ inputs.on-inconclusive }}
         INPUT_CLOUD_UPLOAD: ${{ inputs.cloud-upload }}
         INPUT_CLOUD_URL: ${{ inputs.cloud-url }}
         INPUT_GATE: ${{ inputs.gate }}

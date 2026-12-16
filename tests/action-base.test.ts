@@ -227,6 +227,16 @@ describe("the Action's base lookup against a fake GitHub", () => {
     assert.match(!forbidden.found ? forbidden.reason : "", /actions: read/);
   });
 
+  it("says a branch other than the default saves no base document, instead of promising a push will", async () => {
+    const empty = github({ "https://api.github.test/repos/acme/shop/actions/workflows/": () => Response.json({ workflow_runs: [] }) }, []);
+    const stacked = await findBaseDocument(empty, "ci.yml", "release/1.x", undefined, "main");
+    assert.match(!stacked.found ? stacked.reason : "", /no successful push run on release\/1\.x: a base document is saved only from a push to the default branch \(main\), not from release\/1\.x/);
+    const onDefault = await findBaseDocument(empty, "ci.yml", "main", undefined, "main");
+    assert.match(!onDefault.found ? onDefault.reason : "", /a push to main saves the base document/);
+    const unknown = await findBaseDocument(empty, "ci.yml", "main");
+    assert.match(!unknown.found ? unknown.reason : "", /a push to main saves the base document/);
+  });
+
   it("refuses a redirect to anything but https", async () => {
     const result = await findBaseDocument(
       github(

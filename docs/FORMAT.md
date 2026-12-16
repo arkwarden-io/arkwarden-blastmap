@@ -393,9 +393,17 @@ of twins work as they do on the scanners' own SARIF.
    in its log). A result the log suppresses (a non-empty `suppressions`, each
    with no `status` or `accepted`) is imported as accepted, with the first
    justification as its reason; one `underReview` or `rejected` leaves it open.
+   A host that judges a pull request can refuse that acceptance for a finding
+   (`vouchSuppression` in the import options), which then stays open; the Action
+   does, on a pull request, for every suppression the base document does not
+   already have accepted.
    A result that is not an open finding is left out, counted in a warning: a
    `kind` of `pass` or `notApplicable`, and a `baselineState` of `absent`
    (the scanner compared the run with a baseline and the finding is gone).
+   A result that appears in more than one log (the same tool, rule, place,
+   resource and text) is one finding, whatever order the logs are read in: the
+   copy kept is the open one over a suppressed one, then the more severe, so a
+   second log cannot shadow a result with a suppressed or down-rated copy.
    Aggregated logs are read per result, as below.
 2. **Classifies** it as `dependency` (CVE, GHSA and similar advisories),
    `config` (Terraform or a scanner's misconfiguration rule) or `code`.

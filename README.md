@@ -134,10 +134,17 @@ jobs:
 `gate` puts Scan's verdict near the top of the comment and the job summary:
 `pass`, `fail` (a new finding is high or critical, or an open finding maps to a
 required control) or `inconclusive` (the scan could not reach a verdict, which
-is never a pass). In Blastmap it is display only: `fail-on` alone decides
-whether the Blastmap step fails. The gate itself blocks a pull request through
+is never a pass). `fail-on` alone decides what counts as new, and a `pass` or
+`fail` gate does not change it: the gate itself blocks a pull request through
 Scan's own `fail-on: fail`, which the recipe sets on pull requests only: a failed
 push run on the default branch would leave later pull requests without a base.
+An `inconclusive` gate is different. The scan did not cover everything, so what
+Blastmap compared is not the whole change, and the findings a scanner did not run
+for read as fixed. With `fail-on` set, a pull request's step therefore **fails**
+on an `inconclusive` gate, even when nothing new is at that severity, and the
+comment and the job summary say why. Set `on-inconclusive: warn` to keep the step
+green: it then warns, and the comment says it is not a pass. A push only warns
+(a failed push run saves no base), and nothing is judged while `fail-on` is `none`.
 
 On a push to the default branch the Action saves the blast document as the
 `blastmap-document` artifact. On a pull request it looks for a successful push
@@ -146,7 +153,11 @@ the run of the pull request's base commit (`pull_request.base.sha`), downloads
 that artifact and compares the pull request against it. When the base commit
 has no run with that artifact, it falls back to the latest successful run that
 has one, and the summary says so: a finding the base branch gained or lost
-since the base commit may then show as new or fixed. When there is none (the
+since the base commit may then show as new or fixed. Only a push to the **default branch** saves a base, so
+a pull request into any other branch (a release branch, a stacked pull request) has
+none of its own: it is compared with the default branch's latest base document, and
+the summary says so (a finding its base branch gained or lost relative to the default
+branch may then show as new or fixed). When there is none (the
 first run, an expired artifact, a missing `actions: read`) the summary says why
 and shows the pull request's findings alone. What `fail-on` does then is the
 `on-missing-base` input's to say: by default (`fail`) the step fails with that
@@ -162,7 +173,7 @@ and `base: none` turns both the lookup and the saving off.
 or a `severity` override that lowers everything) could hide its own findings from
 `fail-on`. On a pull request the Action therefore reads the architecture file at
 the pull request's base commit through the contents API (no extra permission
-beyond `contents: read`) and takes `accept` and `severity` from it; the
+beyond `contents: read`; with `actions/checkout` `path:` the file is looked up by its path in the repository, found by the nearest `.git`) and takes `accept` and `severity` from it; the
 components, boundaries and connections still come from the pull request, so a
 pull request that adds a service can draw it. An `accept` entry scoped to a
 component applies to a finding only when the finding also belongs to that
@@ -173,13 +184,26 @@ or removes policy entries, the job summary and the comment say how many, and the
 run warns; they take effect once merged. When the base has no readable
 architecture file (a new file, or no `github-token`), no `accept` or `severity`
 entry of the pull request is applied. A push to the default branch uses its own
-file. Scanner-side skips (`#checkov:skip`, ignore files) are a separate matter:
-see "Other scanners".
+file.
+
+**Suppressions in the SARIF come from the base too.** A scanner such as ArkWarden
+Scan writes an inline skip (`#checkov:skip`, `#trivy:ignore`) as a *suppression* on a
+result it still reports, and the pull request writes the code that carries it. On a
+pull request a suppressed result therefore stays accepted (not counted) only when
+the base document has the same finding accepted; a skip the pull request adds is
+counted as an open finding, and the summary and the comment say how many, until the
+pull request is merged. This is how Scan treats a skip a pull request adds. With
+no base document to compare with (the first run, `base: none`, an unreadable
+base), the fail-closed reading applies: none of the scanner's suppressions is
+honoured on a pull request, and every suppressed result counts as open. A push to
+the default branch is the merged state and honours them all, so they are in the
+document it saves as the base. Skips that a scanner applies before it writes SARIF
+(it drops the result) are a separate matter: see "Other scanners".
 
 | Input | Default | What it does |
 | --- | --- | --- |
 | `architecture` | (required) | The architecture file, relative to the workspace. On a pull request its `accept` and `severity` are read from the base commit's copy instead. |
-| `sarif` | (required) | SARIF files, one path or glob (`*`, `?`, `**`) per line, relative to the workspace or absolute inside it (such as Scan's `findings-sarif-path`). Symlinks are never followed. The run fails when the patterns reach more than 200,000 files and folders, rather than search part of the tree, and when they match more than 500 files or 128 MiB of SARIF together. |
+| `sarif` | (required) | SARIF files, one path or glob (`*`, `?`, `**`) per line, relative to the workspace or absolute inside it (such as Scan's `findings-sarif-path`). Symlinks are never followed. A result found in more than one file counts once, as its most severe open copy. Match only files your scanners wrote: a pattern that reaches a path a pull request can commit to lets the pull request add results of its own. The run fails when the patterns reach more than 200,000 files and folders, rather than search part of the tree, and when they match more than 500 files or 128 MiB of SARIF together. |
 | `source` | the file's `source` | The scanned checkout, to find the Terraform or Kubernetes block a result falls in. |
 | `base` | `artifact` | `artifact`, `none`, or the path of a base blast document. |
 | `comment` | `auto` | `full`, `summary`, `off`; `auto` is `full` on private and internal repositories, `summary` on public ones. |
@@ -192,7 +216,8 @@ see "Other scanners".
 | `cloud-url` | `https://arkwarden.io` | The Cloud to send to: https (http for localhost), on arkwarden.io, a subdomain, localhost or a host in `API_ALLOWED_HOSTS`. |
 | `fail-on` | `none` | `new-critical` or `new-high` fails the step when the pull request introduces such a finding. With no base to compare with, `on-missing-base` decides. |
 | `on-missing-base` | `fail` | What `fail-on` does on a pull request with no base document (a first run, an expired artifact, no `actions: read`, a renamed workflow, `base: none`): `fail` fails the step with the reason, `treat-all-as-new` counts every open finding as new, `warn` warns and passes. Not used outside a pull request. |
-| `gate` | (empty) | ArkWarden Scan's `findings-gate` output: `pass`, `fail` or `inconclusive`, shown in the comment and the job summary; any other value fails the run. Display only: it does not change `fail-on`. Empty shows nothing. |
+| `on-inconclusive` | `fail` | What `fail-on` does on a pull request when `gate` is `inconclusive` (the scan did not cover everything): `fail` fails the step, `warn` warns and passes. No effect while `fail-on` is `none`; a push only warns. |
+| `gate` | (empty) | ArkWarden Scan's `findings-gate` output: `pass`, `fail` or `inconclusive`, shown in the comment and the job summary; any other value fails the run. It does not change what `fail-on` counts; `inconclusive` also fails the step when `fail-on` is set (see `on-inconclusive`). Empty shows nothing. |
 | `github-token` | `github.token` | Token for the artifact lookup and the comment. |
 
 Outputs: `findings`, `new`, `fixed`, `unchanged` (accepted risks are not

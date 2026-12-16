@@ -136,7 +136,15 @@ describe("renderPlanSummary", () => {
     const text = full(d);
     assert.match(text, /> \*\*Plan detail cut\.\*\* .*aws_security_group\.web/);
     assert.match(text, /not a check that nothing new is exposed/);
-    assert.match(renderPlanSummary(d, { detail: "counts" }), /Plan detail cut/);
+    // Counts mode keeps the warning but names no address (a for_each key can be live data): only how many changes were cut.
+    const counts = renderPlanSummary(d, { detail: "counts" });
+    assert.match(counts, /> \*\*Plan detail cut\.\*\* The digest kept only part of the exposure values of 1 change\. A rule that is not listed here may open access/);
+    assert.equal(counts.includes("aws_"), false);
+    const many = withChanges(Array.from({ length: 12 }, (_, i) => ({ address: `aws_security_group.web["eu-secret-${i}"]`, type: "aws_security_group", action: "create", component: "web", truncated: true })));
+    const manyCounts = renderPlanSummary(many, { detail: "counts" });
+    assert.match(manyCounts, /values of 12 changes\./);
+    assert.equal(/eu-secret|aws_security_group/.test(manyCounts), false);
+    assert.match(full(many), /eu-secret-0.*, and 4 more/);
     assert.doesNotMatch(full(withChanges([{ address: "aws_security_group.web", type: "aws_security_group", action: "create", component: "web" }])), /Plan detail cut/);
   });
 

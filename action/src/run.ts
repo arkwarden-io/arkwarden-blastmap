@@ -11,18 +11,18 @@ import { renderHtml } from "@arkwarden/blastmap-engine/html";
 import { importSarif } from "@arkwarden/blastmap-engine/import";
 import { renderPlanSummary } from "@arkwarden/blastmap-engine/plan-summary";
 
-import { DOCUMENT_ARTIFACT, findBaseDocument, workflowFileOf } from "./base-artifact.ts";
-import { compareWithBaseline, isBaseline, redactDocument } from "./baseline.ts";
+import { type BaseLookup, DOCUMENT_ARTIFACT, findBaseDocument, workflowFileOf } from "./base-artifact.ts";
+import { compareWithBaseline, isBaseline, redactDocument, suppressionVouchedBy } from "./baseline.ts";
 import { type CloudResult, uploadDocument } from "./cloud.ts";
 import { stickyMarker, upsertStickyComment } from "./comment.ts";
-import { isDefaultBranchPush, isForkPullRequest, pullRequestOf, readPayload, visibilityOf } from "./event.ts";
+import { defaultBranchOf, isDefaultBranchPush, isForkPullRequest, pullRequestOf, readPayload, visibilityOf } from "./event.ts";
 import { type GitHub, GitHubApiError, REPOSITORY } from "./github.ts";
 import { type Inputs, readInputs, resolveInside } from "./inputs.ts";
 import { loadPlans } from "./plan.ts";
 import { fetchBasePolicy, judgeWithBasePolicy } from "./policy.ts";
 import { resolvePrivacy } from "./privacy.ts";
 import { type BaseState, countFindings, evaluateFailOn, failOnLine, renderComment, renderSummary } from "./report.ts";
-import { findFiles, readRegularFile, safeSourceReader } from "./safe-fs.ts";
+import { findFiles, readRegularFile, repositoryRoot, safeSourceReader } from "./safe-fs.ts";
 import { ActionError, createWorkflow, type Host, type Workflow } from "./workflow.ts";
 
 /** The files the Action writes, under `RUNNER_TEMP`: outside the workspace, so a later step that commits the checkout does not pick them up. */
@@ -89,7 +89,7 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   const policyNotes: string[] = [];
   if (pr) {
     const basePolicy = github
-      ? await fetchBasePolicy(github, toPosix(relative(root, archPath)), pr.baseSha ?? pr.baseRef)
+      ? await fetchBasePolicy(github, toPosix(relative(repositoryRoot(root, archPath), archPath)), pr.baseSha ?? pr.baseRef)
       : { found: false as const, missing: false, reason: "there is no github-token, or GITHUB_REPOSITORY is not set, to read the base's architecture file" };
     const judged = judgeWithBasePolicy(headArch, basePolicy);
     arch = judged.arch;
@@ -124,12 +124,82 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   const sourceText = inputs.source ?? (declared === undefined ? undefined : join(relative(root, dirname(archPath)), declared));
   const readSource = sourceText === undefined ? undefined : safeSourceReader(root, resolveInside(root, sourceText, "source"));
 
+  // The base to compare against.
+  let base: BaseState = { compared: false, detail: "Not a pull request: the findings of this commit, with nothing to compare against." };
+  let baseDocument: unknown;
+  let baseLabel = "base";
+  if (inputs.base.from === "file") {
+    baseDocument = parseJson(readRegularFile(root, resolveInside(root, inputs.base.path, "base"), inputs.base.path), inputs.base.path);
+    base = { compared: true, detail: `Compared with the base document ${inputs.base.path}.` };
+  } else if (pr && inputs.base.from === "artifact") {
+    baseLabel = pr.baseRef;
+    const workflowFile = workflowFileOf(host.env.GITHUB_WORKFLOW_REF, repository);
+    const defaultBranch = defaultBranchOf(payload);
+    let lookup: BaseLookup = !github
+      ? { found: false as const, reason: "no github-token, or GITHUB_REPOSITORY is not set" }
+      : !workflowFile
+        ? { found: false as const, reason: "GITHUB_WORKFLOW_REF does not name a workflow file of this repository" }
+        : await findBaseDocument(github, workflowFile, pr.baseRef, pr.baseSha, defaultBranch);
+    // Only pushes to the default branch save a base, so a pull request into any other branch has none of its own:
+    // it is compared with the default branch's, which says what it adds on top of that.
+    let fallback: string | undefined;
+    if (!lookup.found && github && workflowFile && defaultBranch !== undefined && defaultBranch !== pr.baseRef) {
+      const fromDefault = await findBaseDocument(github, workflowFile, defaultBranch, undefined, defaultBranch);
+      if (fromDefault.found) {
+        lookup = fromDefault;
+        fallback = defaultBranch;
+        baseLabel = defaultBranch;
+      }
+    }
+    if (lookup.found) {
+      baseDocument = lookup.document;
+      const runLabel = `run ${lookup.runNumber ?? lookup.runId}`;
+      base = fallback
+        ? {
+            compared: true,
+            detail:
+              `Compared with ${fallback} as of its latest successful run with a base document (${runLabel}), not ${pr.baseRef}: only pushes to the default branch save one, ` +
+              `so a finding ${pr.baseRef} gained or lost relative to ${fallback} may show as new or fixed here.`,
+          }
+        : lookup.exact
+        ? { compared: true, detail: `Compared with ${pr.baseRef} at the pull request's base commit (${runLabel}).` }
+        : {
+            compared: true,
+            detail:
+              `Compared with ${pr.baseRef} as of its latest successful run with a base document (${runLabel}), not the pull request's base commit, ` +
+              `which has none: a finding ${pr.baseRef} gained or lost since may show as new or fixed here.`,
+          };
+      if (fallback) workflow.log(`${pr.baseRef} saves no base document; compared with ${runLabel} of ${fallback} instead`);
+      else if (!lookup.exact) workflow.log(`no base document for the pull request's base commit; compared with ${runLabel} instead`);
+    } else {
+      workflow.warning(`no base document to compare with: ${lookup.reason}`);
+      base = { compared: false, detail: `No base document to compare with (${lookup.reason}), so this is the pull request's findings alone.` };
+    }
+  } else if (pr) {
+    base = { compared: false, detail: "Base comparison is off (base: none): the pull request's findings alone." };
+  }
+
   let head: BlastDocument;
   try {
     // Warnings name architecture-file fields and count SARIF values cut short, never a
     // finding's text; they go to the log, which switches workflow commands off around them.
     head = importSarif(arch, logs, {
       ...(readSource ? { readSource } : {}),
+      // The scanner's own suppressions are the pull request's to write, so on a pull request only those the base
+      // already had stand; with no base to say, none do. A push is the merged state and keeps them all.
+      ...(pr
+        ? {
+            vouchSuppression: baseDocument === undefined ? () => false : suppressionVouchedBy(baseDocument),
+            onSuppressionWithheld: (count: number) => {
+              if (count === 0) return;
+              const note = `Suppression not applied: ${count} finding(s) the scanner suppressed in its SARIF count as open, because ${
+                baseDocument === undefined ? "there is no base document to show they were already suppressed" : "the base document does not have them suppressed: the pull request adds the suppression, which applies once it is merged"
+              }.`;
+              policyNotes.push(note);
+              workflow.warning(note);
+            },
+          }
+        : {}),
       onWarning: (warning) => workflow.log(`warning: ${warning}`),
       ...(plans.length ? { plans } : {}),
       // A component-scoped `accept` binds findings by the base's `match` rules, not a pull request's widened ones.
@@ -155,41 +225,6 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   const visibility = visibilityOf(payload);
   const privacy = resolvePrivacy(visibility, inputs.comment, inputs.publishMap, inputs.documentArtifact, inputs.planDetail);
 
-  // The base to compare against.
-  let base: BaseState = { compared: false, detail: "Not a pull request: the findings of this commit, with nothing to compare against." };
-  let baseDocument: unknown;
-  let baseLabel = "base";
-  if (inputs.base.from === "file") {
-    baseDocument = parseJson(readRegularFile(root, resolveInside(root, inputs.base.path, "base"), inputs.base.path), inputs.base.path);
-    base = { compared: true, detail: `Compared with the base document ${inputs.base.path}.` };
-  } else if (pr && inputs.base.from === "artifact") {
-    baseLabel = pr.baseRef;
-    const workflowFile = workflowFileOf(host.env.GITHUB_WORKFLOW_REF, repository);
-    const lookup = !github
-      ? { found: false as const, reason: "no github-token, or GITHUB_REPOSITORY is not set" }
-      : !workflowFile
-        ? { found: false as const, reason: "GITHUB_WORKFLOW_REF does not name a workflow file of this repository" }
-        : await findBaseDocument(github, workflowFile, pr.baseRef, pr.baseSha);
-    if (lookup.found) {
-      baseDocument = lookup.document;
-      const runLabel = `run ${lookup.runNumber ?? lookup.runId}`;
-      base = lookup.exact
-        ? { compared: true, detail: `Compared with ${pr.baseRef} at the pull request's base commit (${runLabel}).` }
-        : {
-            compared: true,
-            detail:
-              `Compared with ${pr.baseRef} as of its latest successful run with a base document (${runLabel}), not the pull request's base commit, ` +
-              `which has none: a finding ${pr.baseRef} gained or lost since may show as new or fixed here.`,
-          };
-      if (!lookup.exact) workflow.log(`no base document for the pull request's base commit; compared with ${runLabel} instead`);
-    } else {
-      workflow.warning(`no base document to compare with: ${lookup.reason}`);
-      base = { compared: false, detail: `No base document to compare with (${lookup.reason}), so this is the pull request's findings alone.` };
-    }
-  } else if (pr) {
-    base = { compared: false, detail: "Base comparison is off (base: none): the pull request's findings alone." };
-  }
-
   let doc = head;
   if (baseDocument !== undefined) {
     try {
@@ -209,7 +244,10 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   // What `fail-on` does with no base is the input's to say on a pull request; a push has nothing to introduce, so it only warns.
   const onMissingBase = pr ? inputs.onMissingBase : "warn";
   const verdict = evaluateFailOn(counts, inputs.failOn, onMissingBase);
-  const gateStatus = pr ? failOnLine(inputs.failOn, onMissingBase, verdict) : "";
+  // An inconclusive findings gate means the scan did not cover everything, so a pass here would not be one. A push
+  // only warns: it saves the base later pull requests compare with, and a failed run saves none.
+  const inconclusive: "none" | "warn" | "fail" = inputs.failOn !== "none" && inputs.gate === "inconclusive" ? (pr ? inputs.onInconclusive : "warn") : "none";
+  const gateStatus = pr ? failOnLine(inputs.failOn, onMissingBase, verdict, inconclusive) : "";
   // The plan's changes, as much as the repository's visibility allows: always in the job summary, in the comment unless `plan-summary: off`.
   const planText = renderPlanSummary(doc, { detail: privacy.planDetail });
   workflow.summary(renderSummary(doc, counts, base, privacy.details, inputs.gate, gateStatus, planText));
@@ -273,7 +311,11 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   // After the comment and before fail-on, so a change that trips the gate is still on the map in Cloud.
   const cloud = await sendToCloud(host, workflow, inputs.cloudUpload, inputs.cloudUrl, isForkPullRequest(eventName, payload), headText);
 
-  if (verdict.missingBase) {
+  const inconclusiveText = `fail-on ${inputs.failOn}: the findings gate is inconclusive, so the scan did not cover everything and a pass here would not be one.`;
+  if (inconclusive === "fail") workflow.error(`${inconclusiveText} Fix the scan, or set on-inconclusive to warn.`);
+  else if (inconclusive === "warn") workflow.warning(inconclusiveText);
+  // A push has nothing to introduce and no base to look up for it, so only a pull request can be missing one.
+  if (pr && verdict.missingBase) {
     if (verdict.failed && !verdict.evaluated) {
       workflow.error(
         `fail-on ${inputs.failOn}: ${base.detail} The gate cannot tell what this change introduces. Run the workflow on the default branch to save a base, or set on-missing-base to warn or treat-all-as-new.`,
@@ -294,7 +336,7 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
     );
     return 1;
   }
-  return cloud.failed ? 1 : 0;
+  return cloud.failed || inconclusive === "fail" ? 1 : 0;
 }
 
 /**

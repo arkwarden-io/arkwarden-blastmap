@@ -19,8 +19,14 @@ export type FailOn = "none" | "new-critical" | "new-high";
 export type OnMissingBase = "warn" | "fail" | "treat-all-as-new";
 
 /**
- * ArkWarden Scan's `findings-gate` verdict, shown in the comment and the job summary and
- * nothing else: it never changes what `fail-on` decides.
+ * What `fail-on` does on a pull request when `gate` is `inconclusive` (the scan did not cover everything,
+ * so what the gate saw is not the whole change): `fail` fails the step, `warn` warns and passes.
+ */
+export type OnInconclusive = "fail" | "warn";
+
+/**
+ * ArkWarden Scan's `findings-gate` verdict, shown in the comment and the job summary. It never
+ * changes what `fail-on` counts; only `inconclusive` also fails the step, under `on-inconclusive`.
  */
 export type Gate = "pass" | "fail" | "inconclusive";
 
@@ -48,6 +54,7 @@ export type Inputs = {
   githubToken: string | undefined;
   failOn: FailOn;
   onMissingBase: OnMissingBase;
+  onInconclusive: OnInconclusive;
   /** Whether to send the blast document to ArkWarden Cloud, and where. */
   cloudUpload: CloudMode;
   cloudUrl: string;
@@ -102,6 +109,7 @@ export function readInputs(env: Readonly<Record<string, string | undefined>>): I
     cloudUrl: input(env, "cloud-url") ?? DEFAULT_CLOUD_URL,
     failOn: oneOf("fail-on", input(env, "fail-on") ?? "none", ["none", "new-critical", "new-high"] as const),
     onMissingBase: oneOf("on-missing-base", input(env, "on-missing-base") ?? "fail", ["warn", "fail", "treat-all-as-new"] as const),
+    onInconclusive: oneOf("on-inconclusive", input(env, "on-inconclusive") ?? "fail", ["fail", "warn"] as const),
     gate: gate === undefined ? undefined : oneOf("gate", gate, ["pass", "fail", "inconclusive"] as const),
   };
 }

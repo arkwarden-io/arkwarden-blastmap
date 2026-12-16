@@ -129,6 +129,12 @@ describe("the Action's inputs", () => {
     assert.throws(() => readInputs(env({ INPUT_ON_MISSING_BASE: "ignore" })), /input on-missing-base must be "warn", "fail", "treat-all-as-new"/);
   });
 
+  it("takes on-inconclusive as fail (the default) or warn, and refuses anything else", () => {
+    assert.equal(readInputs(env({})).onInconclusive, "fail");
+    for (const mode of ["fail", "warn"] as const) assert.equal(readInputs(env({ INPUT_ON_INCONCLUSIVE: mode })).onInconclusive, mode);
+    assert.throws(() => readInputs(env({ INPUT_ON_INCONCLUSIVE: "pass" })), /input on-inconclusive must be "fail", "warn"/);
+  });
+
   it("takes document-artifact as auto, full or redacted, and refuses anything else", () => {
     for (const mode of ["auto", "full", "redacted"] as const) assert.equal(readInputs(env({ INPUT_DOCUMENT_ARTIFACT: mode })).documentArtifact, mode);
     assert.throws(() => readInputs(env({ INPUT_DOCUMENT_ARTIFACT: "none" })), /input document-artifact must be "auto", "full", "redacted"/);

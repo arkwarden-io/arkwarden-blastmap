@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { redactPlan } from "@arkwarden/core/planRedact";
 import type { BlastDocument } from "@arkwarden/blastmap-engine/format";
+import { importSarif } from "@arkwarden/blastmap-engine/import";
 import { digestPlan } from "@arkwarden/blastmap-engine/plan-digest";
 
 import { stickyMarker, upsertStickyComment } from "../action/src/comment.ts";
@@ -486,10 +487,11 @@ describe("the Action's run, other paths", () => {
       assert.doesNotMatch(r.posted[0] ?? "", /###/);
     });
 
-    it("is not asked of a push, where nothing is introduced: that only warns, as before", async () => {
+    it("is not asked of a push, where nothing is introduced: it passes without a warning that reads like a broken base lookup", async () => {
       const r = await runExample({ event: "push", payload: { ref: "refs/heads/main", repository: { visibility: "private", default_branch: "main" } }, inputs: { INPUT_FAIL_ON: "new-high" } });
       assert.equal(r.code, 0);
-      assert.match(r.log, /::warning::fail-on new-high was not evaluated/);
+      assert.doesNotMatch(r.log, /::warning::/);
+      assert.match(r.log, /finding\(s\), not compared with a base/);
     });
 
     it("leaves a run with a base, and a run without fail-on, as they were", async () => {
@@ -502,6 +504,183 @@ describe("the Action's run, other paths", () => {
     });
   });
 
+  describe("the repository's checkout sits below the workspace (actions/checkout path:)", () => {
+    const sha = "b".repeat(40);
+    const arch = readFileSync(new URL("../examples/checkout-platform.arch.json", import.meta.url), "utf8");
+
+    it("reads the base's policy at the file's path in the repository, not in the workspace", async () => {
+      const r = await runExample({
+        event: "pull_request",
+        payload: PR("private", sha),
+        runSha: sha,
+        inputs: { INPUT_ARCHITECTURE: "repo/checkout-platform.arch.json", INPUT_SOURCE: "checkout-platform" },
+        files: { "repo/checkout-platform.arch.json": arch, "repo/.git/HEAD": "ref: refs/heads/x\n" },
+      });
+      assert.equal(r.code, 0);
+      assert.ok(r.calls.some((u) => u.includes("/contents/checkout-platform.arch.json?ref=")), r.calls.join("\n"));
+      assert.doesNotMatch(r.summary, /does not exist at the base/);
+      assert.doesNotMatch(r.summary, /Policy not applied/);
+    });
+
+    it("a nested checkout's own folder wins over an outer one, and a worktree's .git file counts", async () => {
+      const r = await runExample({
+        event: "pull_request",
+        payload: PR("private", sha),
+        runSha: sha,
+        inputs: { INPUT_ARCHITECTURE: "outer/inner/checkout-platform.arch.json", INPUT_SOURCE: "checkout-platform" },
+        files: { "outer/inner/checkout-platform.arch.json": arch, "outer/.git/HEAD": "x", "outer/inner/.git": "gitdir: /elsewhere\n" },
+      });
+      assert.ok(r.calls.some((u) => u.includes("/contents/checkout-platform.arch.json?ref=")));
+    });
+
+    it("with no .git (a workspace that is the repository), keeps the path relative to the workspace", async () => {
+      const r = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha });
+      assert.ok(r.calls.some((u) => u.includes("/contents/checkout-platform.arch.json?ref=")));
+    });
+  });
+
+  describe("a pull request into a branch other than the default (BLASTMAP-5)", () => {
+    const sha = "b".repeat(40);
+    const stacked = (defaultBranch = "main") => ({ repository: { visibility: "private", default_branch: defaultBranch }, pull_request: { number: 7, base: { ref: "release/1.x", sha } } });
+
+    it("compares with the default branch's base document and says it is not the pull request's base", async () => {
+      const r = await runExample({ event: "pull_request", payload: stacked(), inputs: { INPUT_FAIL_ON: "new-high" } });
+      assert.equal(r.calls.filter((u) => u.includes("/actions/workflows/ci.yml/runs?")).some((u) => u.includes("branch=main")), true);
+      assert.match(r.summary, /Compared with main as of its latest successful run with a base document \\\(run 4\\\), not release\/1\\\.x/);
+      assert.match(r.summary, /only pushes to the default branch save one/);
+      assert.match(r.log, /compared with run 4 of main instead/);
+      assert.doesNotMatch(r.log, /no base document to compare with/);
+    });
+
+    it("with no base on the default branch either, says why and leaves on-missing-base to decide", async () => {
+      const r = await runExample({ event: "pull_request", payload: stacked("trunk"), inputs: { INPUT_FAIL_ON: "new-high" } });
+      assert.equal(r.code, 1);
+      assert.match(r.log, /a base document is saved only from a push to the default branch \(trunk\), not from release\/1\.x/);
+      assert.doesNotMatch(r.log, /a push to release\/1\.x saves/);
+    });
+  });
+
+  describe("suppressions in the scanner's SARIF (a pull request writes the code that carries them)", () => {
+    const sha = "b".repeat(40);
+    const arch = readExample("checkout-platform.arch.json");
+    const skip = { suppressions: [{ kind: "inSource", justification: "ok" }] };
+    const sarifOf = (...results: object[]) => JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "Semgrep OSS", rules: [] } }, results }] });
+    const hit = (rule: string, extra: object = {}) => ({ ruleId: rule, level: "error", message: { text: rule }, locations: [{ physicalLocation: { artifactLocation: { uri: "api/src/orders.ts" }, region: { startLine: 4 } } }], ...extra });
+    const inputs = { INPUT_SARIF: "head.sarif", INPUT_FAIL_ON: "new-high", INPUT_COMMENT: "full" };
+    /** The base document a push of those results would have saved. */
+    const baseOf = (...results: object[]) => JSON.stringify(importSarif(arch, [JSON.parse(sarifOf(...results))]));
+
+    it("counts a suppression the base does not carry as an open new finding, and says so", async () => {
+      const r = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, inputs, files: { "head.sarif": sarifOf(hit("js.xss", skip)) }, baseArtifact: baseOf() });
+      assert.equal(r.code, 1);
+      assert.match(r.log, /::error::fail-on new-high: this change introduces 1 finding/);
+      assert.match(r.log, /::warning::Suppression not applied: 1 finding\(s\) the scanner suppressed/);
+      assert.match(r.summary, /Suppression not applied\\: 1 finding\\\(s\\\)/);
+    });
+
+    it("a SARIF file a pull request commits beside the scanner's cannot shadow a finding with a suppressed or down-rated copy", async () => {
+      for (const shadow of [sarifOf(hit("js.xss", skip)), sarifOf(hit("js.xss", { level: "note" }))]) {
+        // `aaa` sorts before `head`, so its copy used to be the one kept.
+        const r = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, inputs: { ...inputs, INPUT_SARIF: "*.sarif" }, files: { "head.sarif": sarifOf(hit("js.xss")), "aaa.sarif": shadow }, baseArtifact: baseOf() });
+        assert.equal(r.code, 1);
+        assert.match(r.log, /::error::fail-on new-high: this change introduces 1 finding/);
+      }
+    });
+
+    it("keeps a suppression the base already carries accepted", async () => {
+      const r = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, inputs, files: { "head.sarif": sarifOf(hit("js.xss", skip)) }, baseArtifact: baseOf(hit("js.xss", skip)) });
+      assert.equal(r.code, 0);
+      assert.doesNotMatch(r.log, /Suppression not applied/);
+      assert.match(r.summary, /accepted risk\(s\) are not counted/);
+    });
+
+    it("vouches for one head finding per accepted base entry: a second suppressed copy of an accepted finding counts as open and new", async () => {
+      // Two hits of one rule in one file with one partial fingerprint share a key and a digest; the base accepted one.
+      const twin = (line: number) => hit("js.xss", { ...skip, partialFingerprints: { primaryLocationLineHash: "abc:1" }, locations: [{ physicalLocation: { artifactLocation: { uri: "api/src/orders.ts" }, region: { startLine: line } } }] });
+      const r = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, inputs, files: { "head.sarif": sarifOf(twin(4), twin(9)) }, baseArtifact: baseOf(twin(4)) });
+      assert.equal(r.code, 1);
+      assert.match(r.log, /::error::fail-on new-high: this change introduces 1 finding/);
+      assert.match(r.log, /::warning::Suppression not applied: 1 finding\(s\) the scanner suppressed/);
+      assert.match(r.output, /findings<<\S+\n1\n/);
+      assert.match(r.output, /new<<\S+\n1\n/);
+    });
+
+    it("keeps a finding the base had open, and the pull request then skips, open: it is not hidden, though not new", async () => {
+      const r = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, inputs, files: { "head.sarif": sarifOf(hit("js.xss", skip)) }, baseArtifact: baseOf(hit("js.xss")) });
+      assert.equal(r.code, 0);
+      assert.match(r.log, /Suppression not applied: 1 finding/);
+      assert.match(r.output, /findings<<\S+\n1\n/);
+      assert.match(r.output, /unchanged<<\S+\n1\n/);
+    });
+
+    it("reads a redacted base the same way", async () => {
+      const redactedBase = (...results: object[]) => JSON.stringify(redactDocument(JSON.parse(baseOf(...results)) as BlastDocument));
+      const kept = await runExample({ event: "pull_request", payload: PR("public", sha), runSha: sha, inputs, files: { "head.sarif": sarifOf(hit("js.xss", skip)) }, baseArtifact: redactedBase(hit("js.xss", skip)) });
+      assert.equal(kept.code, 0);
+      const added = await runExample({ event: "pull_request", payload: PR("public", sha), runSha: sha, inputs, files: { "head.sarif": sarifOf(hit("js.xss", skip)) }, baseArtifact: redactedBase() });
+      assert.equal(added.code, 1);
+      assert.doesNotMatch(added.posted[0] ?? "", /js\.xss/);
+    });
+
+    it("with no base to say what was already suppressed, honours none of the scanner's suppressions on a pull request", async () => {
+      const files = { "head.sarif": sarifOf(hit("js.xss", skip)) };
+      const none = { ...inputs, INPUT_BASE: "none", INPUT_ON_MISSING_BASE: "treat-all-as-new" };
+      const pr = await runExample({ event: "pull_request", payload: PR("private", sha), inputs: none, files });
+      assert.equal(pr.code, 1);
+      assert.match(pr.log, /::warning::Suppression not applied: 1 finding\(s\).*no base document/);
+      // A bad base document vouches for nothing either.
+      const bad = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, inputs, files, baseArtifact: "{}" });
+      assert.equal(bad.code, 1);
+    });
+
+    it("honours them on a push, where the code is the merged state, and the base file input is read the same way", async () => {
+      const files = { "head.sarif": sarifOf(hit("js.xss", skip)) };
+      const push = await runExample({ event: "push", payload: { ref: "refs/heads/main", repository: { visibility: "private", default_branch: "main" } }, inputs: { INPUT_SARIF: "head.sarif" }, files });
+      assert.equal(push.code, 0);
+      assert.match(push.summary, /1 accepted risk\(s\) are not counted/);
+      const saved = JSON.parse(readFileSync(/head-document-path<<\S+\n(.+)\n/.exec(push.output)?.[1] ?? "", "utf8")) as BlastDocument;
+      assert.equal(saved.findings.filter((f) => f.accepted !== undefined).length, 1);
+      const file = await runExample({ event: "pull_request", payload: PR("private", sha), inputs: { ...inputs, INPUT_BASE: "base.json" }, files: { ...files, "base.json": baseOf(hit("js.xss", skip)) } });
+      assert.equal(file.code, 0);
+    });
+  });
+
+  describe("an inconclusive findings gate (on-inconclusive)", () => {
+    const withBase = { runSha: "b".repeat(40) } as const;
+
+    it("fails a pull request's step by default when fail-on is set, even with nothing new at that severity", async () => {
+      const r = await runExample({ event: "pull_request", payload: PR("private"), ...withBase, inputs: { INPUT_GATE: "inconclusive", INPUT_FAIL_ON: "new-critical" } });
+      assert.equal(r.code, 1);
+      assert.match(r.log, /::error::fail-on new-critical: the findings gate is inconclusive/);
+      assert.match(r.posted[0] ?? "", /^\*\*Gate \(fail-on `new-critical`\): fail\.\*\* The findings gate is inconclusive/m);
+      assert.match(r.summary, /^\*\*Gate \(fail-on `new-critical`\): fail\.\*\* The findings gate is inconclusive/m);
+      // The outputs and the artifacts a failing step still needs are written before it fails.
+      assert.match(r.output, /findings<<\S+\n\d+\n/);
+    });
+
+    it("warn keeps the step green, says so, and does not call it a pass", async () => {
+      const r = await runExample({ event: "pull_request", payload: PR("private"), ...withBase, inputs: { INPUT_GATE: "inconclusive", INPUT_FAIL_ON: "new-critical", INPUT_ON_INCONCLUSIVE: "warn" } });
+      assert.equal(r.code, 0);
+      assert.match(r.log, /::warning::fail-on new-critical: the findings gate is inconclusive/);
+      assert.match(r.posted[0] ?? "", /findings gate is inconclusive.*not a pass.*on-inconclusive: warn/);
+    });
+
+    it("leaves a run without fail-on, a pass or fail gate, and a push, as they were", async () => {
+      assert.equal((await runExample({ event: "pull_request", payload: PR("private"), ...withBase, inputs: { INPUT_GATE: "inconclusive" } })).code, 0);
+      for (const gate of ["pass", "fail"]) assert.equal((await runExample({ event: "pull_request", payload: PR("private"), ...withBase, inputs: { INPUT_GATE: gate, INPUT_FAIL_ON: "new-critical" } })).code, 0);
+      // A push saves the base later pull requests compare with, so it must not fail: it warns.
+      const push = await runExample({ event: "push", payload: { ref: "refs/heads/main", repository: { visibility: "private", default_branch: "main" } }, inputs: { INPUT_GATE: "inconclusive", INPUT_FAIL_ON: "new-critical" } });
+      assert.equal(push.code, 0);
+      assert.match(push.log, /::warning::fail-on new-critical: the findings gate is inconclusive/);
+    });
+
+    it("also fails a public repository's pull request, with a line that holds no count", async () => {
+      const r = await runExample({ event: "pull_request", payload: PR("public"), ...withBase, inputs: { INPUT_GATE: "inconclusive", INPUT_FAIL_ON: "new-critical" } });
+      assert.equal(r.code, 1);
+      assert.doesNotMatch(r.posted[0] ?? "", /###/);
+    });
+  });
+
   it("shows the findings gate in the comment and the job summary, and leaves fail-on to decide the step", async () => {
     for (const [gate, word] of [
       ["pass", "pass"],
@@ -509,7 +688,7 @@ describe("the Action's run, other paths", () => {
       ["inconclusive", "inconclusive"],
     ] as const) {
       // The example adds a high finding but no critical one: fail-on new-critical passes whatever the gate says.
-      const r = await runExample({ event: "pull_request", payload: PR("private"), runSha: "b".repeat(40), inputs: { INPUT_GATE: gate, INPUT_FAIL_ON: "new-critical" } });
+      const r = await runExample({ event: "pull_request", payload: PR("private"), runSha: "b".repeat(40), inputs: { INPUT_GATE: gate, INPUT_FAIL_ON: "new-critical", INPUT_ON_INCONCLUSIVE: "warn" } });
       assert.equal(r.code, 0, gate);
       const line = new RegExp(`^\\*\\*Findings gate \\(ArkWarden Scan\\): ${word}\\.\\*\\* `, "m");
       assert.match(r.posted[0] ?? "", line);

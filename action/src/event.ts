@@ -64,6 +64,12 @@ export function isForkPullRequest(eventName: string, payload: Payload | null): b
   return typeof head !== "string" || typeof base !== "string" || head.toLowerCase() !== base.toLowerCase();
 }
 
+/** The repository's default branch, when the event names it. */
+export function defaultBranchOf(payload: Payload | null): string | undefined {
+  const name = payload?.repository?.default_branch;
+  return typeof name === "string" && name !== "" ? name : undefined;
+}
+
 /**
  * Whether a run is a push to the repository's default branch, the one place a base
  * document is saved from. The branch name and the pushed ref both come from the payload,

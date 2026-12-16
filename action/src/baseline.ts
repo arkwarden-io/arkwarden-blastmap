@@ -99,20 +99,69 @@ function fresh(base: string, taken: Set<string>): string {
 }
 
 /**
+ * Whether a head finding the scanner suppressed in its SARIF stays accepted, judged by the base document (a full
+ * document or a baseline): only when the base has the same finding accepted. A pull request writes the code that
+ * carries an inline skip, so a skip the base did not have is not an acceptance until it is merged, which is how
+ * ArkWarden Scan treats one. The match is the comparison's own (fingerprint, key and `partialDigest`, or the same
+ * key and `partialDigest` under another number), and one-to-one like it: each accepted entry vouches for one head
+ * finding, the first it is asked about, so a second suppressed copy of an accepted finding (a new resource hitting
+ * the same rule, a duplicated block) stays open. It is asked once for each suppressed finding, in the importer's
+ * order, and prefers the entry with the finding's own fingerprint. A base that cannot be read vouches for nothing.
+ */
+export function suppressionVouchedBy(baseValue: unknown): (f: Finding | Omit<Finding, "id">) => boolean {
+  let accepted: Entry[];
+  try {
+    accepted = (isBaseline(baseValue) ? parseBaseline(baseValue).findings : redactDocument(parseDocument(baseValue, "Invalid base document")).findings).filter((e) => e.accepted);
+  } catch (error) {
+    if (error instanceof DocumentError) return () => false;
+    throw error;
+  }
+  const agrees = (e: Entry, f: Omit<Finding, "id">) => e.key === keyOf(f as Finding) && (e.partialDigest === undefined || f.partialDigest === undefined || e.partialDigest === f.partialDigest);
+  return (f) => {
+    let i = accepted.findIndex((e) => e.fingerprint === f.fingerprint && agrees(e, f));
+    if (i < 0 && f.partialDigest !== undefined) i = accepted.findIndex((e) => e.partialDigest === f.partialDigest && e.key === keyOf(f as Finding));
+    if (i < 0) return false;
+    accepted.splice(i, 1);
+    return true;
+  };
+}
+
+/**
  * The comparison of `head` with a baseline, as `diffDocuments` writes one for two documents:
  * the head's findings marked new or unchanged, and each baseline entry with no match added as a
  * fixed finding. A fixed finding has nothing but its severity (and whether it was accepted) to
  * show: the baseline kept no more. A head finding matches an entry by fingerprint, and only
  * when the hash of its key agrees too (so a forged fingerprint reads as new) and its
- * `partialDigest` does when both sides carry one.
+ * `partialDigest` does when both sides carry one. One with no match by fingerprint still matches an entry
+ * with its key and `partialDigest` under another number, as in `diffDocuments`.
  */
 export function compareWithBaseline(baselineValue: unknown, head: BlastDocument, labels: { baseLabel: string; headLabel: string }): BlastDocument {
   const baseline = parseBaseline(baselineValue);
   const pool = new Map(baseline.findings.map((e) => [e.fingerprint, e]));
-  const findings: Finding[] = head.findings.map((f) => {
+  const heads = head.findings.map((f) => {
     const match = pool.get(f.fingerprint);
     const same = match !== undefined && match.key === keyOf(f) && (match.partialDigest === undefined || f.partialDigest === undefined || match.partialDigest === f.partialDigest);
     if (same) pool.delete(f.fingerprint);
+    return same;
+  });
+  // As in `diffDocuments`: findings with one key (one advisory on two packages of a lockfile) are numbered by
+  // their order, which an added finding can shift. A head finding with no match by fingerprint looks for an
+  // entry with its key and its `partialDigest` under another number, so the one that is new is the one that is new.
+  const byIdentity = new Map<string, Entry[]>();
+  for (const e of pool.values()) {
+    if (e.partialDigest === undefined) continue;
+    const id = `${e.key}\u0001${e.partialDigest}`;
+    byIdentity.set(id, [...(byIdentity.get(id) ?? []), e]);
+  }
+  const findings: Finding[] = head.findings.map((f, i) => {
+    let same = heads[i] as boolean;
+    if (!same && f.partialDigest !== undefined) {
+      const candidate = byIdentity.get(`${keyOf(f)}\u0001${f.partialDigest}`)?.shift();
+      if (candidate !== undefined) {
+        pool.delete(candidate.fingerprint);
+        same = true;
+      }
+    }
     return { ...f, change: same ? "unchanged" : "new" };
   });
   if (findings.length + pool.size > MAX_FINDINGS) {

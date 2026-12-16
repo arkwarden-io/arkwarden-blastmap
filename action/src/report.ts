@@ -4,7 +4,7 @@
 import { type BlastDocument, type Finding, SEVERITIES, type Severity } from "@arkwarden/blastmap-engine/format";
 import { compareText, md } from "@arkwarden/blastmap-engine/text";
 
-import type { FailOn, Gate, OnMissingBase } from "./inputs.ts";
+import type { FailOn, Gate, OnInconclusive, OnMissingBase } from "./inputs.ts";
 
 /**
  * The job summary and the pull-request comment, from a blast document (a comparison when
@@ -109,8 +109,17 @@ export function evaluateFailOn(counts: Counts, failOn: FailOn, onMissingBase: On
  * The `fail-on` state as one line for the comment and the job summary: fixed text, a severity and
  * counts, no finding, so it is shown on a public repository too. Empty when `fail-on` is off.
  */
-export function failOnLine(failOn: FailOn, onMissingBase: OnMissingBase, verdict: FailOnVerdict): string {
+export function failOnLine(failOn: FailOn, onMissingBase: OnMissingBase, verdict: FailOnVerdict, inconclusive: "none" | OnInconclusive = "none"): string {
   if (failOn === "none") return "";
+  const line = failOnVerdictLine(failOn, onMissingBase, verdict);
+  if (inconclusive === "none") return line;
+  const why = "The findings gate is inconclusive: the scan did not cover everything, so what it saw is not the whole change and this is not a pass";
+  if (inconclusive === "warn") return `${line} ${why} (\`on-inconclusive: warn\`).`;
+  const also = verdict.evaluated && verdict.failed ? ` This change also introduces ${verdict.count} finding(s) at or above ${failOn === "new-critical" ? "critical" : "high"}.` : "";
+  return `**Gate (fail-on \`${failOn}\`): fail.** ${why} (\`on-inconclusive: fail\`). Fix the scan, or set \`on-inconclusive\` to \`warn\`.${also}`;
+}
+
+function failOnVerdictLine(failOn: Exclude<FailOn, "none">, onMissingBase: OnMissingBase, verdict: FailOnVerdict): string {
   const head = `**Gate (fail-on \`${failOn}\`)`;
   const floor = failOn === "new-critical" ? "critical" : "high";
   if (!verdict.missingBase) {

@@ -154,7 +154,11 @@ export async function readCapped(response: Response, max: number): Promise<Buffe
   return Buffer.concat(chunks, total);
 }
 
-export async function findBaseDocument(github: GitHub, workflowFile: string, baseRef: string, baseSha?: string): Promise<BaseLookup> {
+/**
+ * `defaultBranch` is the repository's, when the event says: a base document is saved only from a push to it,
+ * so a pull request into another branch is told that rather than that a push to its own base branch would help.
+ */
+export async function findBaseDocument(github: GitHub, workflowFile: string, baseRef: string, baseSha?: string, defaultBranch?: string): Promise<BaseLookup> {
   const list = async (extra: Record<string, string>) => {
     const query = new URLSearchParams({ branch: baseRef, event: "push", status: "success", exclude_pull_requests: "true", per_page: "20", ...extra });
     const answer = (await call(github, "GET", `/repos/${github.repository}/actions/workflows/${encodeURIComponent(workflowFile)}/runs?${query}`)) as {
@@ -171,7 +175,11 @@ export async function findBaseDocument(github: GitHub, workflowFile: string, bas
     return { found: false, reason: `the runs of ${workflowFile} could not be listed: ${hint(error)}` };
   }
   if (runs.length === 0) {
-    return { found: false, reason: `${workflowFile} has no successful push run on ${baseRef} yet; a push to ${baseRef} saves the base document` };
+    const saves =
+      defaultBranch !== undefined && defaultBranch !== baseRef
+        ? `a base document is saved only from a push to the default branch (${defaultBranch}), not from ${baseRef}`
+        : `a push to ${baseRef} saves the base document`;
+    return { found: false, reason: `${workflowFile} has no successful push run on ${baseRef}: ${saves}` };
   }
   for (const run of runs) {
     let artifact: Artifact | null;
