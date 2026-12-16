@@ -10,7 +10,7 @@ var __export = (target, all) => {
 // src/run.ts
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname as dirname2, join, relative as relative3, sep as sep2 } from "node:path";
+import { dirname as dirname3, join as join2, relative as relative3, sep as sep2 } from "node:path";
 
 // ../packages/engine/src/bind.ts
 function compileGlob(glob) {
@@ -20184,7 +20184,11 @@ var EXPOSES = /* @__PURE__ */ new Set([
   "CKV_AWS_55",
   "CKV_AWS_56",
   "CKV_AWS_57",
+  "CKV_AWS_24",
+  "CKV_AWS_25",
   "CKV_AWS_260",
+  "CKV_AWS_277",
+  // security group open to the world: SSH, RDP, HTTP, any port
   "CKV2_AWS_6",
   "AWS-0180",
   "CKV_AWS_17",
@@ -21703,6 +21707,13 @@ function readSarif(log, onWarning) {
 // ../packages/engine/src/import.ts
 var RANK3 = Object.fromEntries(SEVERITIES.map((s, i) => [s, i]));
 var MAX_RAW_RESULTS = 3 * MAX_FINDINGS;
+function countsMore(a, b) {
+  if (a.accepted === void 0 !== (b.accepted === void 0)) return a.accepted === void 0;
+  return RANK3[a.severity] < RANK3[b.severity];
+}
+function withoutAccepted(drafts, accepting) {
+  return accepting(drafts.map(({ accepted: _accepted, ...rest }) => rest));
+}
 function importSarif(architectureFile, logs, options = {}) {
   const arch = parseArchitectureFile(architectureFile, options.onWarning);
   const components = arch.architecture.components;
@@ -21714,12 +21725,14 @@ function importSarif(architectureFile, logs, options = {}) {
   if (raws.length > MAX_RAW_RESULTS) {
     throw new LimitError(`the SARIF logs hold ${raws.length} results, and at most ${MAX_RAW_RESULTS} are read: scan less at once, or with fewer rules`);
   }
-  const seen = /* @__PURE__ */ new Set();
-  const drafts = [];
+  const kept = /* @__PURE__ */ new Map();
   for (const raw of raws) {
     const key = occurrenceKey(raw);
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const seen = kept.get(key);
+    if (seen === void 0 || countsMore(raw, seen)) kept.set(key, raw);
+  }
+  const drafts = [];
+  for (const raw of kept.values()) {
     const override = overrides.find((o) => o.glob.matches(raw.rule) && (!o.tool || o.tool === raw.tool));
     const severity = override?.severity ?? raw.severity;
     const { component, resource } = bind(raw.location, raw.resource);
@@ -21757,6 +21770,12 @@ function importSarif(architectureFile, logs, options = {}) {
     const byOwn = applyAccepted(merged, arch.accept);
     options.onAcceptWithheld?.(findings.filter((f, i) => f.accepted === void 0 && byOwn[i]?.accepted !== void 0).length);
   }
+  if (options.vouchSuppression) {
+    const byEntry = withoutAccepted(merged, (list2) => bindAccept ? applyAccepted(list2, arch.accept, (f) => f.acceptComponent) : applyAccepted(list2, arch.accept));
+    for (const [i, f] of findings.entries()) {
+      if (f.accepted !== void 0 && merged[i]?.accepted !== void 0 && byEntry[i]?.accepted === void 0) findings[i] = { ...f, suppressedBySarif: true };
+    }
+  }
   if (findings.length > MAX_FINDINGS) {
     throw new LimitError(`the SARIF logs hold ${findings.length} findings, and a blast document holds at most ${MAX_FINDINGS}: scan less at once, or with fewer rules`);
   }
@@ -21771,6 +21790,14 @@ function importSarif(architectureFile, logs, options = {}) {
     (f) => f.partialFingerprints,
     (f) => f.identity
   );
+  let withheld = 0;
+  const judged = options.vouchSuppression ? fingerprinted.map((f) => {
+    if (!f.suppressedBySarif || options.vouchSuppression?.(f) !== false) return f;
+    withheld++;
+    const { accepted: _accepted, ...open2 } = f;
+    return open2;
+  }) : fingerprinted;
+  if (options.vouchSuppression) options.onSuppressionWithheld?.(withheld);
   const planned = options.plans?.length ? bindPlans(options.plans, (address) => bind(void 0, address).component, graph) : void 0;
   return parseDocument({
     schema: DOCUMENT_SCHEMA,
@@ -21781,7 +21808,7 @@ function importSarif(architectureFile, logs, options = {}) {
       boundaries: arch.architecture.boundaries,
       connections: arch.architecture.connections
     },
-    findings: fingerprinted.map(({ partialFingerprints: _partial, identity: _identity, acceptComponent: _accept, ...f }, i) => ({ id: `F${String(i + 1).padStart(width, "0")}`, ...f })),
+    findings: judged.map(({ partialFingerprints: _partial, identity: _identity, acceptComponent: _accept, suppressedBySarif: _sarif, ...f }, i) => ({ id: `F${String(i + 1).padStart(width, "0")}`, ...f })),
     ...planned ? { changes: planned.changes, plan: planned.plan } : {}
   }, "The importer wrote an invalid blast document");
 }
@@ -21859,7 +21886,10 @@ function renderPlanSummary(document, options) {
   const cut = (document.changes ?? []).filter((c) => c.truncated && !c.deposed).sort(byAddress);
   const warnings = [
     ...incomplete.length ? [`> **Incomplete plan.** Terraform ${incomplete.map((r) => r === "deferred" && deferred ? `deferred ${plural2(deferred, "change")} to a later run` : INCOMPLETE_TEXT[r]).join(" and ")}, so the changes here may not be all of them.`] : [],
-    ...cut.length ? [`> **Plan detail cut.** The digest kept only part of the exposure values of ${plural2(cut.length, "change")}: ${cut.slice(0, NAMED).map((c) => code(c.address)).join(", ")}${cut.length > NAMED ? `, and ${cut.length - NAMED} more` : ""}. A rule that is not listed here may open access, so this is not a check that nothing new is exposed.`] : []
+    ...cut.length ? [
+      `> **Plan detail cut.** The digest kept only part of the exposure values of ${plural2(cut.length, "change")}${// Counts mode is for a plan not meant for public eyes: an address (a for_each key can be live data) is not named.
+      options.detail === "counts" ? "" : `: ${cut.slice(0, NAMED).map((c) => code(c.address)).join(", ")}${cut.length > NAMED ? `, and ${cut.length - NAMED} more` : ""}`}. A rule that is not listed here may open access, so this is not a check that nothing new is exposed.`
+    ] : []
   ];
   const tail = warnings.flatMap((w) => ["", w]);
   if (options.detail === "counts") return `${[...out, ...tail].join("\n")}
@@ -22129,7 +22159,7 @@ async function readCapped(response, max) {
   }
   return Buffer.concat(chunks, total);
 }
-async function findBaseDocument(github, workflowFile, baseRef, baseSha) {
+async function findBaseDocument(github, workflowFile, baseRef, baseSha, defaultBranch) {
   const list2 = async (extra) => {
     const query = new URLSearchParams({ branch: baseRef, event: "push", status: "success", exclude_pull_requests: "true", per_page: "20", ...extra });
     const answer = await call(github, "GET", `/repos/${github.repository}/actions/workflows/${encodeURIComponent(workflowFile)}/runs?${query}`);
@@ -22143,7 +22173,8 @@ async function findBaseDocument(github, workflowFile, baseRef, baseSha) {
     return { found: false, reason: `the runs of ${workflowFile} could not be listed: ${hint(error62)}` };
   }
   if (runs.length === 0) {
-    return { found: false, reason: `${workflowFile} has no successful push run on ${baseRef} yet; a push to ${baseRef} saves the base document` };
+    const saves = defaultBranch !== void 0 && defaultBranch !== baseRef ? `a base document is saved only from a push to the default branch (${defaultBranch}), not from ${baseRef}` : `a push to ${baseRef} saves the base document`;
+    return { found: false, reason: `${workflowFile} has no successful push run on ${baseRef}: ${saves}` };
   }
   for (const run2 of runs) {
     let artifact;
@@ -22235,13 +22266,41 @@ function fresh(base, taken) {
   taken.add(value);
   return value;
 }
+function suppressionVouchedBy(baseValue) {
+  let accepted;
+  try {
+    accepted = (isBaseline(baseValue) ? parseBaseline(baseValue).findings : redactDocument(parseDocument(baseValue, "Invalid base document")).findings).filter((e) => e.accepted);
+  } catch (error62) {
+    if (error62 instanceof DocumentError) return () => false;
+    throw error62;
+  }
+  const agrees = (e, f) => e.key === keyOf(f) && (e.partialDigest === void 0 || f.partialDigest === void 0 || e.partialDigest === f.partialDigest);
+  return (f) => accepted.some((e) => e.fingerprint === f.fingerprint && agrees(e, f) || f.partialDigest !== void 0 && e.partialDigest === f.partialDigest && e.key === keyOf(f));
+}
 function compareWithBaseline(baselineValue, head, labels) {
   const baseline = parseBaseline(baselineValue);
   const pool = new Map(baseline.findings.map((e) => [e.fingerprint, e]));
-  const findings = head.findings.map((f) => {
+  const heads = head.findings.map((f) => {
     const match = pool.get(f.fingerprint);
     const same = match !== void 0 && match.key === keyOf(f) && (match.partialDigest === void 0 || f.partialDigest === void 0 || match.partialDigest === f.partialDigest);
     if (same) pool.delete(f.fingerprint);
+    return same;
+  });
+  const byIdentity = /* @__PURE__ */ new Map();
+  for (const e of pool.values()) {
+    if (e.partialDigest === void 0) continue;
+    const id2 = `${e.key}${e.partialDigest}`;
+    byIdentity.set(id2, [...byIdentity.get(id2) ?? [], e]);
+  }
+  const findings = head.findings.map((f, i) => {
+    let same = heads[i];
+    if (!same && f.partialDigest !== void 0) {
+      const candidate = byIdentity.get(`${keyOf(f)}${f.partialDigest}`)?.shift();
+      if (candidate !== void 0) {
+        pool.delete(candidate.fingerprint);
+        same = true;
+      }
+    }
     return { ...f, change: same ? "unchanged" : "new" };
   });
   if (findings.length + pool.size > MAX_FINDINGS) {
@@ -22470,6 +22529,10 @@ function isForkPullRequest(eventName, payload) {
   const base = pr?.base?.repo?.full_name ?? payload?.repository?.full_name;
   return typeof head !== "string" || typeof base !== "string" || head.toLowerCase() !== base.toLowerCase();
 }
+function defaultBranchOf(payload) {
+  const name = payload?.repository?.default_branch;
+  return typeof name === "string" && name !== "" ? name : void 0;
+}
 function isDefaultBranchPush(eventName, payload) {
   if (eventName !== "push") return false;
   const ref = payload?.ref;
@@ -22647,6 +22710,7 @@ function readInputs(env) {
     cloudUrl: input2(env, "cloud-url") ?? DEFAULT_CLOUD_URL,
     failOn: oneOf("fail-on", input2(env, "fail-on") ?? "none", ["none", "new-critical", "new-high"]),
     onMissingBase: oneOf("on-missing-base", input2(env, "on-missing-base") ?? "fail", ["warn", "fail", "treat-all-as-new"]),
+    onInconclusive: oneOf("on-inconclusive", input2(env, "on-inconclusive") ?? "fail", ["fail", "warn"]),
     gate: gate === void 0 ? void 0 : oneOf("gate", gate, ["pass", "fail", "inconclusive"])
   };
 }
@@ -22659,11 +22723,11 @@ function resolveInside(root, path2, what) {
 }
 
 // src/plan.ts
-import { dirname, relative as relative2 } from "node:path";
+import { dirname as dirname2, relative as relative2 } from "node:path";
 
 // src/safe-fs.ts
 import { existsSync, lstatSync, readdirSync } from "node:fs";
-import { isAbsolute, relative, resolve as resolve2, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve as resolve2, sep } from "node:path";
 function assertNoSymlinks(root, target, label) {
   const base = resolve2(root);
   const full = resolve2(target);
@@ -22680,6 +22744,16 @@ function assertNoSymlinks(root, target, label) {
     }
     if (stat.isSymbolicLink()) throw new ActionError(`${label}: refusing to follow the symlink ${relative(base, current)}`);
   }
+}
+function repositoryRoot(workspace, file2) {
+  let dir = dirname(file2);
+  while (isInside(workspace, dir)) {
+    if (existsSync(join(dir, ".git"))) return dir;
+    const up = dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  return workspace;
 }
 function readRegularFile(root, target, label) {
   assertNoSymlinks(root, target, label);
@@ -22786,7 +22860,7 @@ function loadPlans(root, patterns) {
       const at = places.length ? ` (problems at ${places.slice(0, MAX_PLACES).join(", ")}${places.length > MAX_PLACES ? ", and more" : ""})` : "";
       throw new ActionError(`plan ${file2} is not a valid plan digest${at}. ${HINT}`);
     }
-    const dir = relative2(root, dirname(resolveInside(root, file2, "plan"))).split("\\").join("/");
+    const dir = relative2(root, dirname2(resolveInside(root, file2, "plan"))).split("\\").join("/");
     const label = parsed.root || (dir === "" ? "plan" : dir);
     const earlier = labels.get(label);
     if (earlier !== void 0) {
@@ -22937,8 +23011,16 @@ function evaluateFailOn(counts, failOn, onMissingBase = "warn") {
   const count = THRESHOLD[failOn].reduce((n, s) => n + counts.newBySeverity[s], 0);
   return { evaluated: true, count, failed: count > 0 };
 }
-function failOnLine(failOn, onMissingBase, verdict) {
+function failOnLine(failOn, onMissingBase, verdict, inconclusive = "none") {
   if (failOn === "none") return "";
+  const line2 = failOnVerdictLine(failOn, onMissingBase, verdict);
+  if (inconclusive === "none") return line2;
+  const why2 = "The findings gate is inconclusive: the scan did not cover everything, so what it saw is not the whole change and this is not a pass";
+  if (inconclusive === "warn") return `${line2} ${why2} (\`on-inconclusive: warn\`).`;
+  const also = verdict.evaluated && verdict.failed ? ` This change also introduces ${verdict.count} finding(s) at or above ${failOn === "new-critical" ? "critical" : "high"}.` : "";
+  return `**Gate (fail-on \`${failOn}\`): fail.** ${why2} (\`on-inconclusive: fail\`). Fix the scan, or set \`on-inconclusive\` to \`warn\`.${also}`;
+}
+function failOnVerdictLine(failOn, onMissingBase, verdict) {
   const head = `**Gate (fail-on \`${failOn}\`)`;
   const floor = failOn === "new-critical" ? "critical" : "high";
   if (!verdict.missingBase) {
@@ -23076,7 +23158,7 @@ async function execute(host, workflow) {
   let acceptLayout;
   const policyNotes = [];
   if (pr) {
-    const basePolicy = github ? await fetchBasePolicy(github, toPosix(relative3(root, archPath)), pr.baseSha ?? pr.baseRef) : { found: false, missing: false, reason: "there is no github-token, or GITHUB_REPOSITORY is not set, to read the base's architecture file" };
+    const basePolicy = github ? await fetchBasePolicy(github, toPosix(relative3(repositoryRoot(root, archPath), archPath)), pr.baseSha ?? pr.baseRef) : { found: false, missing: false, reason: "there is no github-token, or GITHUB_REPOSITORY is not set, to read the base's architecture file" };
     const judged = judgeWithBasePolicy(headArch, basePolicy);
     arch = judged.arch;
     if (basePolicy.found) acceptLayout = basePolicy.layout;
@@ -23099,12 +23181,62 @@ async function execute(host, workflow) {
   });
   const plans = loadPlans(root, inputs.plan);
   const declared = typeof arch === "object" && arch !== null && "source" in arch && typeof arch.source === "string" ? arch.source : void 0;
-  const sourceText = inputs.source ?? (declared === void 0 ? void 0 : join(relative3(root, dirname2(archPath)), declared));
+  const sourceText = inputs.source ?? (declared === void 0 ? void 0 : join2(relative3(root, dirname3(archPath)), declared));
   const readSource = sourceText === void 0 ? void 0 : safeSourceReader(root, resolveInside(root, sourceText, "source"));
+  let base = { compared: false, detail: "Not a pull request: the findings of this commit, with nothing to compare against." };
+  let baseDocument;
+  let baseLabel = "base";
+  if (inputs.base.from === "file") {
+    baseDocument = parseJson(readRegularFile(root, resolveInside(root, inputs.base.path, "base"), inputs.base.path), inputs.base.path);
+    base = { compared: true, detail: `Compared with the base document ${inputs.base.path}.` };
+  } else if (pr && inputs.base.from === "artifact") {
+    baseLabel = pr.baseRef;
+    const workflowFile = workflowFileOf(host.env.GITHUB_WORKFLOW_REF, repository);
+    const defaultBranch = defaultBranchOf(payload);
+    let lookup = !github ? { found: false, reason: "no github-token, or GITHUB_REPOSITORY is not set" } : !workflowFile ? { found: false, reason: "GITHUB_WORKFLOW_REF does not name a workflow file of this repository" } : await findBaseDocument(github, workflowFile, pr.baseRef, pr.baseSha, defaultBranch);
+    let fallback;
+    if (!lookup.found && github && workflowFile && defaultBranch !== void 0 && defaultBranch !== pr.baseRef) {
+      const fromDefault = await findBaseDocument(github, workflowFile, defaultBranch, void 0, defaultBranch);
+      if (fromDefault.found) {
+        lookup = fromDefault;
+        fallback = defaultBranch;
+        baseLabel = defaultBranch;
+      }
+    }
+    if (lookup.found) {
+      baseDocument = lookup.document;
+      const runLabel = `run ${lookup.runNumber ?? lookup.runId}`;
+      base = fallback ? {
+        compared: true,
+        detail: `Compared with ${fallback} as of its latest successful run with a base document (${runLabel}), not ${pr.baseRef}: only pushes to the default branch save one, so a finding ${pr.baseRef} gained or lost relative to ${fallback} may show as new or fixed here.`
+      } : lookup.exact ? { compared: true, detail: `Compared with ${pr.baseRef} at the pull request's base commit (${runLabel}).` } : {
+        compared: true,
+        detail: `Compared with ${pr.baseRef} as of its latest successful run with a base document (${runLabel}), not the pull request's base commit, which has none: a finding ${pr.baseRef} gained or lost since may show as new or fixed here.`
+      };
+      if (fallback) workflow.log(`${pr.baseRef} saves no base document; compared with ${runLabel} of ${fallback} instead`);
+      else if (!lookup.exact) workflow.log(`no base document for the pull request's base commit; compared with ${runLabel} instead`);
+    } else {
+      workflow.warning(`no base document to compare with: ${lookup.reason}`);
+      base = { compared: false, detail: `No base document to compare with (${lookup.reason}), so this is the pull request's findings alone.` };
+    }
+  } else if (pr) {
+    base = { compared: false, detail: "Base comparison is off (base: none): the pull request's findings alone." };
+  }
   let head;
   try {
     head = importSarif(arch, logs, {
       ...readSource ? { readSource } : {},
+      // The scanner's own suppressions are the pull request's to write, so on a pull request only those the base
+      // already had stand; with no base to say, none do. A push is the merged state and keeps them all.
+      ...pr ? {
+        vouchSuppression: baseDocument === void 0 ? () => false : suppressionVouchedBy(baseDocument),
+        onSuppressionWithheld: (count) => {
+          if (count === 0) return;
+          const note = `Suppression not applied: ${count} finding(s) the scanner suppressed in its SARIF count as open, because ${baseDocument === void 0 ? "there is no base document to show they were already suppressed" : "the base document does not have them suppressed: the pull request adds the suppression, which applies once it is merged"}.`;
+          policyNotes.push(note);
+          workflow.warning(note);
+        }
+      } : {},
       onWarning: (warning) => workflow.log(`warning: ${warning}`),
       ...plans.length ? { plans } : {},
       // A component-scoped `accept` binds findings by the base's `match` rules, not a pull request's widened ones.
@@ -23126,31 +23258,6 @@ async function execute(host, workflow) {
   workflow.log(`imported ${sarifFiles.length} SARIF file(s): ${head.findings.length} finding(s)`);
   const visibility = visibilityOf(payload);
   const privacy = resolvePrivacy(visibility, inputs.comment, inputs.publishMap, inputs.documentArtifact, inputs.planDetail);
-  let base = { compared: false, detail: "Not a pull request: the findings of this commit, with nothing to compare against." };
-  let baseDocument;
-  let baseLabel = "base";
-  if (inputs.base.from === "file") {
-    baseDocument = parseJson(readRegularFile(root, resolveInside(root, inputs.base.path, "base"), inputs.base.path), inputs.base.path);
-    base = { compared: true, detail: `Compared with the base document ${inputs.base.path}.` };
-  } else if (pr && inputs.base.from === "artifact") {
-    baseLabel = pr.baseRef;
-    const workflowFile = workflowFileOf(host.env.GITHUB_WORKFLOW_REF, repository);
-    const lookup = !github ? { found: false, reason: "no github-token, or GITHUB_REPOSITORY is not set" } : !workflowFile ? { found: false, reason: "GITHUB_WORKFLOW_REF does not name a workflow file of this repository" } : await findBaseDocument(github, workflowFile, pr.baseRef, pr.baseSha);
-    if (lookup.found) {
-      baseDocument = lookup.document;
-      const runLabel = `run ${lookup.runNumber ?? lookup.runId}`;
-      base = lookup.exact ? { compared: true, detail: `Compared with ${pr.baseRef} at the pull request's base commit (${runLabel}).` } : {
-        compared: true,
-        detail: `Compared with ${pr.baseRef} as of its latest successful run with a base document (${runLabel}), not the pull request's base commit, which has none: a finding ${pr.baseRef} gained or lost since may show as new or fixed here.`
-      };
-      if (!lookup.exact) workflow.log(`no base document for the pull request's base commit; compared with ${runLabel} instead`);
-    } else {
-      workflow.warning(`no base document to compare with: ${lookup.reason}`);
-      base = { compared: false, detail: `No base document to compare with (${lookup.reason}), so this is the pull request's findings alone.` };
-    }
-  } else if (pr) {
-    base = { compared: false, detail: "Base comparison is off (base: none): the pull request's findings alone." };
-  }
   let doc = head;
   if (baseDocument !== void 0) {
     try {
@@ -23167,26 +23274,27 @@ async function execute(host, workflow) {
   const counts = countFindings(doc);
   const onMissingBase = pr ? inputs.onMissingBase : "warn";
   const verdict = evaluateFailOn(counts, inputs.failOn, onMissingBase);
-  const gateStatus = pr ? failOnLine(inputs.failOn, onMissingBase, verdict) : "";
+  const inconclusive = inputs.failOn !== "none" && inputs.gate === "inconclusive" ? pr ? inputs.onInconclusive : "warn" : "none";
+  const gateStatus = pr ? failOnLine(inputs.failOn, onMissingBase, verdict, inconclusive) : "";
   const planText = renderPlanSummary(doc, { detail: privacy.planDetail });
   workflow.summary(renderSummary(doc, counts, base, privacy.details, inputs.gate, gateStatus, planText));
-  const outDir = join(host.env.RUNNER_TEMP || tmpdir(), OUTPUT_DIR);
+  const outDir = join2(host.env.RUNNER_TEMP || tmpdir(), OUTPUT_DIR);
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
-  const headFile = join(outDir, HEAD_FILE);
+  const headFile = join2(outDir, HEAD_FILE);
   const headText = `${JSON.stringify(head, null, 2)}
 `;
   writeFileSync(headFile, headText);
-  const documentFile = doc === head ? headFile : join(outDir, DIFF_FILE);
+  const documentFile = doc === head ? headFile : join2(outDir, DIFF_FILE);
   if (doc !== head) writeFileSync(documentFile, `${JSON.stringify(doc, null, 2)}
 `);
   let savedFile = headFile;
   if (privacy.document === "redacted") {
-    savedFile = join(outDir, BASELINE_FILE);
+    savedFile = join2(outDir, BASELINE_FILE);
     writeFileSync(savedFile, `${JSON.stringify(redactDocument(head))}
 `);
   }
-  const mapFile = join(outDir, MAP_FILE);
+  const mapFile = join2(outDir, MAP_FILE);
   writeFileSync(mapFile, renderHtml(doc));
   const saveDocument = inputs.base.from === "artifact" && isDefaultBranchPush(eventName, payload);
   workflow.setOutput("findings", String(counts.findings));
@@ -23218,7 +23326,10 @@ async function execute(host, workflow) {
     await postComment(workflow, github, pr.number, renderComment(doc, counts, base, privacy.comment, privacy.details, marker, inputs.gate, gateStatus, inputs.planSummary === "comment" ? planText : ""), marker);
   }
   const cloud = await sendToCloud(host, workflow, inputs.cloudUpload, inputs.cloudUrl, isForkPullRequest(eventName, payload), headText);
-  if (verdict.missingBase) {
+  const inconclusiveText = `fail-on ${inputs.failOn}: the findings gate is inconclusive, so the scan did not cover everything and a pass here would not be one.`;
+  if (inconclusive === "fail") workflow.error(`${inconclusiveText} Fix the scan, or set on-inconclusive to warn.`);
+  else if (inconclusive === "warn") workflow.warning(inconclusiveText);
+  if (pr && verdict.missingBase) {
     if (verdict.failed && !verdict.evaluated) {
       workflow.error(
         `fail-on ${inputs.failOn}: ${base.detail} The gate cannot tell what this change introduces. Run the workflow on the default branch to save a base, or set on-missing-base to warn or treat-all-as-new.`
@@ -23235,7 +23346,7 @@ async function execute(host, workflow) {
     );
     return 1;
   }
-  return cloud.failed ? 1 : 0;
+  return cloud.failed || inconclusive === "fail" ? 1 : 0;
 }
 async function sendToCloud(host, workflow, mode, url2, fork, document) {
   const settle2 = (status, documentId = "") => {
