@@ -179,7 +179,7 @@ see "Other scanners".
 | Input | Default | What it does |
 | --- | --- | --- |
 | `architecture` | (required) | The architecture file, relative to the workspace. On a pull request its `accept` and `severity` are read from the base commit's copy instead. |
-| `sarif` | (required) | SARIF files, one path or glob (`*`, `?`, `**`) per line, relative to the workspace or absolute inside it (such as Scan's `findings-sarif-path`). Symlinks are never followed. The run fails when the patterns reach more than 200,000 files and folders, rather than search part of the tree, and when they match more than 500 files or 128 MiB of SARIF together. |
+| `sarif` | (required) | SARIF files, one path or glob (`*`, `?`, `**`) per line, relative to the workspace or absolute inside it (such as Scan's `findings-sarif-path`). Symlinks are never followed. A result found in more than one file counts once, as its most severe open copy. Match only files your scanners wrote: a pattern that reaches a path a pull request can commit to lets the pull request add results of its own. The run fails when the patterns reach more than 200,000 files and folders, rather than search part of the tree, and when they match more than 500 files or 128 MiB of SARIF together. |
 | `source` | the file's `source` | The scanned checkout, to find the Terraform or Kubernetes block a result falls in. |
 | `base` | `artifact` | `artifact`, `none`, or the path of a base blast document. |
 | `comment` | `auto` | `full`, `summary`, `off`; `auto` is `full` on private and internal repositories, `summary` on public ones. |

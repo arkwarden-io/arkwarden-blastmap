@@ -396,6 +396,10 @@ of twins work as they do on the scanners' own SARIF.
    A result that is not an open finding is left out, counted in a warning: a
    `kind` of `pass` or `notApplicable`, and a `baselineState` of `absent`
    (the scanner compared the run with a baseline and the finding is gone).
+   A result that appears in more than one log (the same tool, rule, place,
+   resource and text) is one finding, whatever order the logs are read in: the
+   copy kept is the open one over a suppressed one, then the more severe, so a
+   second log cannot shadow a result with a suppressed or down-rated copy.
    Aggregated logs are read per result, as below.
 2. **Classifies** it as `dependency` (CVE, GHSA and similar advisories),
    `config` (Terraform or a scanner's misconfiguration rule) or `code`.

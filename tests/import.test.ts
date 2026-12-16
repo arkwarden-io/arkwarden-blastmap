@@ -384,3 +384,28 @@ test("results that share a rule, file and line but say different things are sepa
   assert.deepEqual(order(["foo", "bar"]), order(["bar", "foo"]));
   assert.equal(order(["foo", "bar"]).length, 2);
 });
+
+test("a result repeated in another log keeps its most severe, unsuppressed copy, whichever log is read first", () => {
+  const arch = { architecture: { components: [{ id: "api", type: "backend", label: "API", pos: [0, 0], size: [10, 10], match: { paths: ["**"] } }], boundaries: [], connections: [] } };
+  const result = (extra: object = {}) => ({ ruleId: "CKV_AWS_20", level: "error", message: { text: "public bucket" }, locations: [at("main.tf", 3)], ...extra });
+  const logOf = (extra?: object, driver: object = { name: "Checkov", rules: [{ id: "CKV_AWS_20" }] }) => log(driver, [result(extra)]);
+  const real = logOf();
+  const suppressed = logOf({ suppressions: [{ kind: "inSource", justification: "ok" }] });
+  const downgraded = logOf({ level: "note" });
+  const both = (a: unknown, b: unknown) => [importSarif(arch, [a, b]).findings, importSarif(arch, [b, a]).findings];
+
+  for (const findings of both(real, suppressed)) {
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0]?.accepted, undefined);
+    assert.equal(findings[0]?.severity, "high");
+  }
+  for (const findings of both(real, downgraded)) {
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0]?.severity, "high");
+  }
+  // Three copies, the bad ones either side.
+  const three = importSarif(arch, [suppressed, real, downgraded]).findings;
+  assert.deepEqual(three.map((f) => [f.severity, f.accepted]), [["high", undefined]]);
+  // Two copies that are both suppressed stay suppressed.
+  assert.equal(importSarif(arch, [suppressed, suppressed]).findings[0]?.accepted !== undefined, true);
+});

@@ -40,6 +40,12 @@ export type ImportOptions = {
 /** The most SARIF results, before duplicates are dropped, one import reads: several scanners may report the same finding, so more than a document holds. */
 const MAX_RAW_RESULTS = 3 * MAX_FINDINGS;
 
+/** Whether result `a` weighs more in a gate than `b`, a copy of the same result: open over suppressed, then more severe. */
+function countsMore(a: { accepted?: string | undefined; severity: Severity }, b: { accepted?: string | undefined; severity: Severity }): boolean {
+  if ((a.accepted === undefined) !== (b.accepted === undefined)) return a.accepted === undefined;
+  return RANK[a.severity] < RANK[b.severity];
+}
+
 /** A draft plus what only the fingerprint reads (its scanner's SARIF partialFingerprints and, for a dependency, its package) and the component it binds to in the `acceptLayout`. */
 type Draft = DraftFinding & { partialFingerprints?: string; identity?: string; acceptComponent?: string | null };
 
@@ -65,15 +71,20 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
     throw new LimitError(`the SARIF logs hold ${raws.length} results, and at most ${MAX_RAW_RESULTS} are read: scan less at once, or with fewer rules`);
   }
 
-  const seen = new Set<string>();
-  const drafts: Draft[] = [];
+  // Two results of one rule in one file and line are one finding only if they are the same result
+  // (a log given twice): one advisory on two packages of a lockfile is two. Of the copies the one that
+  // counts most is kept, whatever order the logs came in: an open copy over a suppressed one, then the
+  // more severe. A log a pull request adds beside the scanner's own must not be able to shadow the real
+  // result with a suppressed or down-rated copy of it.
+  const kept = new Map<string, (typeof raws)[number]>();
   for (const raw of raws) {
-    // Two results of one rule in one file and line are one finding only if they are the same result
-    // (a log given twice): one advisory on two packages of a lockfile is two.
     const key = occurrenceKey(raw);
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const seen = kept.get(key);
+    if (seen === undefined || countsMore(raw, seen)) kept.set(key, raw);
+  }
 
+  const drafts: Draft[] = [];
+  for (const raw of kept.values()) {
     const override = overrides.find((o) => o.glob.matches(raw.rule) && (!o.tool || o.tool === raw.tool));
     const severity = override?.severity ?? raw.severity;
     const { component, resource } = bind(raw.location, raw.resource);
