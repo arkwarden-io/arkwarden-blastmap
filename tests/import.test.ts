@@ -409,3 +409,34 @@ test("a result repeated in another log keeps its most severe, unsuppressed copy,
   // Two copies that are both suppressed stay suppressed.
   assert.equal(importSarif(arch, [suppressed, suppressed]).findings[0]?.accepted !== undefined, true);
 });
+
+test("a host can refuse the scanner's own suppression of a finding, leaving it open, and is told how many", () => {
+  const arch = { architecture: { components: [{ id: "api", type: "backend", label: "API", pos: [0, 0], size: [10, 10], match: { paths: ["**"] } }], boundaries: [], connections: [] }, accept: [{ rule: "CKV_AWS_99", reason: "policy" }] };
+  const skipped = { suppressions: [{ kind: "inSource", justification: "ok" }] };
+  const result = (rule: string, line: number, extra: object = {}) => ({ ruleId: rule, level: "error", message: { text: rule }, locations: [at("main.tf", line)], ...extra });
+  const logs = [log({ name: "Checkov", rules: [] }, [result("CKV_AWS_20", 1, skipped), result("CKV_AWS_21", 2, skipped), result("CKV_AWS_22", 3), result("CKV_AWS_99", 4, skipped)])];
+  const state = (doc: ReturnType<typeof importSarif>) => doc.findings.map((f) => [f.rule, f.accepted !== undefined]).sort();
+
+  // Without a host's say every suppression stands, as before.
+  assert.deepEqual(state(importSarif(arch, logs)), [["CKV_AWS_20", true], ["CKV_AWS_21", true], ["CKV_AWS_22", false], ["CKV_AWS_99", true]]);
+
+  const asked: string[] = [];
+  const told: number[] = [];
+  const doc = importSarif(arch, logs, {
+    vouchSuppression: (f) => {
+      asked.push(f.rule ?? "");
+      assert.match(f.fingerprint, /^[0-9a-f]{16}/);
+      return f.rule === "CKV_AWS_21";
+    },
+    onSuppressionWithheld: (n) => told.push(n),
+  });
+  // The open one and the one an `accept` entry accepts are not asked; the entry is policy.
+  assert.deepEqual(asked.sort(), ["CKV_AWS_20", "CKV_AWS_21"]);
+  assert.deepEqual(state(doc), [["CKV_AWS_20", false], ["CKV_AWS_21", true], ["CKV_AWS_22", false], ["CKV_AWS_99", true]]);
+  assert.deepEqual(told, [1]);
+  assert.equal(doc.findings.find((f) => f.rule === "CKV_AWS_99")?.accepted, "policy");
+
+  // Refusing all of them leaves every suppressed finding open.
+  const none = importSarif(arch, logs, { vouchSuppression: () => false });
+  assert.deepEqual(state(none), [["CKV_AWS_20", false], ["CKV_AWS_21", false], ["CKV_AWS_22", false], ["CKV_AWS_99", true]]);
+});

@@ -99,6 +99,25 @@ function fresh(base: string, taken: Set<string>): string {
 }
 
 /**
+ * Whether a head finding the scanner suppressed in its SARIF stays accepted, judged by the base document (a full
+ * document or a baseline): only when the base has the same finding accepted. A pull request writes the code that
+ * carries an inline skip, so a skip the base did not have is not an acceptance until it is merged, which is how
+ * ArkWarden Scan treats one. The match is the comparison's own (fingerprint, key and `partialDigest`, or the same
+ * key and `partialDigest` under another number). A base that cannot be read vouches for nothing.
+ */
+export function suppressionVouchedBy(baseValue: unknown): (f: Finding | Omit<Finding, "id">) => boolean {
+  let accepted: Entry[];
+  try {
+    accepted = (isBaseline(baseValue) ? parseBaseline(baseValue).findings : redactDocument(parseDocument(baseValue, "Invalid base document")).findings).filter((e) => e.accepted);
+  } catch (error) {
+    if (error instanceof DocumentError) return () => false;
+    throw error;
+  }
+  const agrees = (e: Entry, f: Omit<Finding, "id">) => e.key === keyOf(f as Finding) && (e.partialDigest === undefined || f.partialDigest === undefined || e.partialDigest === f.partialDigest);
+  return (f) => accepted.some((e) => (e.fingerprint === f.fingerprint && agrees(e, f)) || (f.partialDigest !== undefined && e.partialDigest === f.partialDigest && e.key === keyOf(f as Finding)));
+}
+
+/**
  * The comparison of `head` with a baseline, as `diffDocuments` writes one for two documents:
  * the head's findings marked new or unchanged, and each baseline entry with no match added as a
  * fixed finding. A fixed finding has nothing but its severity (and whether it was accepted) to

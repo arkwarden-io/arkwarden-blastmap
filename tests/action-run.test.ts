@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { redactPlan } from "@arkwarden/core/planRedact";
 import type { BlastDocument } from "@arkwarden/blastmap-engine/format";
+import { importSarif } from "@arkwarden/blastmap-engine/import";
 import { digestPlan } from "@arkwarden/blastmap-engine/plan-digest";
 
 import { stickyMarker, upsertStickyComment } from "../action/src/comment.ts";
@@ -499,6 +500,80 @@ describe("the Action's run, other paths", () => {
       const off = await runExample({ event: "pull_request", payload: PR("private"), inputs: { INPUT_BASE: "none" } });
       assert.equal(off.code, 0);
       assert.doesNotMatch(off.posted[0] ?? "", /Gate \(fail-on/);
+    });
+  });
+
+  describe("suppressions in the scanner's SARIF (a pull request writes the code that carries them)", () => {
+    const sha = "b".repeat(40);
+    const arch = readExample("checkout-platform.arch.json");
+    const skip = { suppressions: [{ kind: "inSource", justification: "ok" }] };
+    const sarifOf = (...results: object[]) => JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "Semgrep OSS", rules: [] } }, results }] });
+    const hit = (rule: string, extra: object = {}) => ({ ruleId: rule, level: "error", message: { text: rule }, locations: [{ physicalLocation: { artifactLocation: { uri: "api/src/orders.ts" }, region: { startLine: 4 } } }], ...extra });
+    const inputs = { INPUT_SARIF: "head.sarif", INPUT_FAIL_ON: "new-high", INPUT_COMMENT: "full" };
+    /** The base document a push of those results would have saved. */
+    const baseOf = (...results: object[]) => JSON.stringify(importSarif(arch, [JSON.parse(sarifOf(...results))]));
+
+    it("counts a suppression the base does not carry as an open new finding, and says so", async () => {
+      const r = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, inputs, files: { "head.sarif": sarifOf(hit("js.xss", skip)) }, baseArtifact: baseOf() });
+      assert.equal(r.code, 1);
+      assert.match(r.log, /::error::fail-on new-high: this change introduces 1 finding/);
+      assert.match(r.log, /::warning::Suppression not applied: 1 finding\(s\) the scanner suppressed/);
+      assert.match(r.summary, /Suppression not applied\\: 1 finding\\\(s\\\)/);
+    });
+
+    it("a SARIF file a pull request commits beside the scanner's cannot shadow a finding with a suppressed or down-rated copy", async () => {
+      for (const shadow of [sarifOf(hit("js.xss", skip)), sarifOf(hit("js.xss", { level: "note" }))]) {
+        // `aaa` sorts before `head`, so its copy used to be the one kept.
+        const r = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, inputs: { ...inputs, INPUT_SARIF: "*.sarif" }, files: { "head.sarif": sarifOf(hit("js.xss")), "aaa.sarif": shadow }, baseArtifact: baseOf() });
+        assert.equal(r.code, 1);
+        assert.match(r.log, /::error::fail-on new-high: this change introduces 1 finding/);
+      }
+    });
+
+    it("keeps a suppression the base already carries accepted", async () => {
+      const r = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, inputs, files: { "head.sarif": sarifOf(hit("js.xss", skip)) }, baseArtifact: baseOf(hit("js.xss", skip)) });
+      assert.equal(r.code, 0);
+      assert.doesNotMatch(r.log, /Suppression not applied/);
+      assert.match(r.summary, /accepted risk\(s\) are not counted/);
+    });
+
+    it("keeps a finding the base had open, and the pull request then skips, open: it is not hidden, though not new", async () => {
+      const r = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, inputs, files: { "head.sarif": sarifOf(hit("js.xss", skip)) }, baseArtifact: baseOf(hit("js.xss")) });
+      assert.equal(r.code, 0);
+      assert.match(r.log, /Suppression not applied: 1 finding/);
+      assert.match(r.output, /findings<<\S+\n1\n/);
+      assert.match(r.output, /unchanged<<\S+\n1\n/);
+    });
+
+    it("reads a redacted base the same way", async () => {
+      const redactedBase = (...results: object[]) => JSON.stringify(redactDocument(JSON.parse(baseOf(...results)) as BlastDocument));
+      const kept = await runExample({ event: "pull_request", payload: PR("public", sha), runSha: sha, inputs, files: { "head.sarif": sarifOf(hit("js.xss", skip)) }, baseArtifact: redactedBase(hit("js.xss", skip)) });
+      assert.equal(kept.code, 0);
+      const added = await runExample({ event: "pull_request", payload: PR("public", sha), runSha: sha, inputs, files: { "head.sarif": sarifOf(hit("js.xss", skip)) }, baseArtifact: redactedBase() });
+      assert.equal(added.code, 1);
+      assert.doesNotMatch(added.posted[0] ?? "", /js\.xss/);
+    });
+
+    it("with no base to say what was already suppressed, honours none of the scanner's suppressions on a pull request", async () => {
+      const files = { "head.sarif": sarifOf(hit("js.xss", skip)) };
+      const none = { ...inputs, INPUT_BASE: "none", INPUT_ON_MISSING_BASE: "treat-all-as-new" };
+      const pr = await runExample({ event: "pull_request", payload: PR("private", sha), inputs: none, files });
+      assert.equal(pr.code, 1);
+      assert.match(pr.log, /::warning::Suppression not applied: 1 finding\(s\).*no base document/);
+      // A bad base document vouches for nothing either.
+      const bad = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, inputs, files, baseArtifact: "{}" });
+      assert.equal(bad.code, 1);
+    });
+
+    it("honours them on a push, where the code is the merged state, and the base file input is read the same way", async () => {
+      const files = { "head.sarif": sarifOf(hit("js.xss", skip)) };
+      const push = await runExample({ event: "push", payload: { ref: "refs/heads/main", repository: { visibility: "private", default_branch: "main" } }, inputs: { INPUT_SARIF: "head.sarif" }, files });
+      assert.equal(push.code, 0);
+      assert.match(push.summary, /1 accepted risk\(s\) are not counted/);
+      const saved = JSON.parse(readFileSync(/head-document-path<<\S+\n(.+)\n/.exec(push.output)?.[1] ?? "", "utf8")) as BlastDocument;
+      assert.equal(saved.findings.filter((f) => f.accepted !== undefined).length, 1);
+      const file = await runExample({ event: "pull_request", payload: PR("private", sha), inputs: { ...inputs, INPUT_BASE: "base.json" }, files: { ...files, "base.json": baseOf(hit("js.xss", skip)) } });
+      assert.equal(file.code, 0);
     });
   });
 

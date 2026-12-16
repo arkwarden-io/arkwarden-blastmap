@@ -180,8 +180,21 @@ or removes policy entries, the job summary and the comment say how many, and the
 run warns; they take effect once merged. When the base has no readable
 architecture file (a new file, or no `github-token`), no `accept` or `severity`
 entry of the pull request is applied. A push to the default branch uses its own
-file. Scanner-side skips (`#checkov:skip`, ignore files) are a separate matter:
-see "Other scanners".
+file.
+
+**Suppressions in the SARIF come from the base too.** A scanner such as ArkWarden
+Scan writes an inline skip (`#checkov:skip`, `#trivy:ignore`) as a *suppression* on a
+result it still reports, and the pull request writes the code that carries it. On a
+pull request a suppressed result therefore stays accepted (not counted) only when
+the base document has the same finding accepted; a skip the pull request adds is
+counted as an open finding, and the summary and the comment say how many, until the
+pull request is merged. This is how Scan treats a skip a pull request adds. With
+no base document to compare with (the first run, `base: none`, an unreadable
+base), the fail-closed reading applies: none of the scanner's suppressions is
+honoured on a pull request, and every suppressed result counts as open. A push to
+the default branch is the merged state and honours them all, so they are in the
+document it saves as the base. Skips that a scanner applies before it writes SARIF
+(it drops the result) are a separate matter: see "Other scanners".
 
 | Input | Default | What it does |
 | --- | --- | --- |

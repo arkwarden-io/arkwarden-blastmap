@@ -5,7 +5,7 @@
 
 import { compileGlob, createBinder, type SourceReader } from "./bind.ts";
 import { withFingerprints } from "./fingerprint.ts";
-import { type BlastDocument, DOCUMENT_SCHEMA, LINE, LimitError, MAX_FINDINGS, SEVERITIES, type Severity } from "./format.ts";
+import { type BlastDocument, DOCUMENT_SCHEMA, type Finding, LINE, LimitError, MAX_FINDINGS, SEVERITIES, type Severity } from "./format.ts";
 import { applyAccepted, type DraftFinding, mergeEquivalent, occurrenceKey } from "./merge.ts";
 import { bindPlans, type PlanInput } from "./plan.ts";
 import { readSarif } from "./sarif.ts";
@@ -30,6 +30,16 @@ export type ImportOptions = {
   /** Told how many findings the imported file's `accept` entries would accept but `acceptLayout` does not, when it is given. */
   onAcceptWithheld?: (count: number) => void;
   /**
+   * Decides whether a finding the scanner suppressed in its SARIF (an inline skip, an ignore file) stays accepted.
+   * Called once for each such finding, with its fingerprint, after the findings are fingerprinted; `false` leaves it
+   * open. Without it every suppression the SARIF carries is honoured. A host judging a pull request passes one that
+   * vouches only for what the base already had suppressed, since the pull request wrote the code that carries the skip.
+   * Findings an `accept` entry accepts are not asked: that is policy, and the host decides where it comes from.
+   */
+  vouchSuppression?: (finding: Omit<Finding, "id">) => boolean;
+  /** Told how many findings the SARIF suppressed but `vouchSuppression` refused, when it is given. */
+  onSuppressionWithheld?: (count: number) => void;
+  /**
    * Terraform plan digests (`digestPlan`), one per root, each labelled with its directory. Their changes
    * are bound to components and written as the document's `changes` and `plan`; the document stays
    * `blast.document/v2`, which a reader that does not know them drops.
@@ -46,8 +56,13 @@ function countsMore(a: { accepted?: string | undefined; severity: Severity }, b:
   return RANK[a.severity] < RANK[b.severity];
 }
 
+/** `accepting` run over `drafts` with the acceptance they already carry taken off: what the `accept` entries alone accept. */
+function withoutAccepted<T extends DraftFinding>(drafts: readonly T[], accepting: (list: T[]) => T[]): T[] {
+  return accepting(drafts.map(({ accepted: _accepted, ...rest }) => rest as unknown as T));
+}
+
 /** A draft plus what only the fingerprint reads (its scanner's SARIF partialFingerprints and, for a dependency, its package) and the component it binds to in the `acceptLayout`. */
-type Draft = DraftFinding & { partialFingerprints?: string; identity?: string; acceptComponent?: string | null };
+type Draft = DraftFinding & { partialFingerprints?: string; identity?: string; acceptComponent?: string | null; suppressedBySarif?: true };
 
 /**
  * `architectureFile` is an architecture file (docs/FORMAT.md, "Importing SARIF") and `logs`
@@ -124,6 +139,13 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
     const byOwn = applyAccepted(merged, arch.accept);
     options.onAcceptWithheld?.(findings.filter((f, i) => f.accepted === undefined && byOwn[i]?.accepted !== undefined).length);
   }
+  // The findings only the scanner's own suppression accepts, which the host may not vouch for.
+  if (options.vouchSuppression) {
+    const byEntry = withoutAccepted(merged, (list) => (bindAccept ? applyAccepted(list, arch.accept, (f) => f.acceptComponent) : applyAccepted(list, arch.accept)));
+    for (const [i, f] of findings.entries()) {
+      if (f.accepted !== undefined && merged[i]?.accepted !== undefined && byEntry[i]?.accepted === undefined) findings[i] = { ...f, suppressedBySarif: true };
+    }
+  }
   // Refused rather than cut: a finding left out could be the one a gate should fail on.
   if (findings.length > MAX_FINDINGS) {
     throw new LimitError(`the SARIF logs hold ${findings.length} findings, and a blast document holds at most ${MAX_FINDINGS}: scan less at once, or with fewer rules`);
@@ -147,6 +169,17 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
     (f) => f.identity,
   );
 
+  let withheld = 0;
+  const judged = options.vouchSuppression
+    ? fingerprinted.map((f) => {
+        if (!f.suppressedBySarif || options.vouchSuppression?.(f) !== false) return f;
+        withheld++;
+        const { accepted: _accepted, ...open } = f;
+        return open;
+      })
+    : fingerprinted;
+  if (options.vouchSuppression) options.onSuppressionWithheld?.(withheld);
+
   const planned = options.plans?.length ? bindPlans(options.plans, (address) => bind(undefined, address).component, graph) : undefined;
 
   return parseDocument({
@@ -158,7 +191,7 @@ export function importSarif(architectureFile: unknown, logs: readonly unknown[],
       boundaries: arch.architecture.boundaries,
       connections: arch.architecture.connections,
     },
-    findings: fingerprinted.map(({ partialFingerprints: _partial, identity: _identity, acceptComponent: _accept, ...f }, i) => ({ id: `F${String(i + 1).padStart(width, "0")}`, ...f })),
+    findings: judged.map(({ partialFingerprints: _partial, identity: _identity, acceptComponent: _accept, suppressedBySarif: _sarif, ...f }, i) => ({ id: `F${String(i + 1).padStart(width, "0")}`, ...f })),
     ...(planned ? { changes: planned.changes, plan: planned.plan } : {}),
   }, "The importer wrote an invalid blast document");
 }

@@ -12,7 +12,7 @@ import { importSarif } from "@arkwarden/blastmap-engine/import";
 import { renderPlanSummary } from "@arkwarden/blastmap-engine/plan-summary";
 
 import { DOCUMENT_ARTIFACT, findBaseDocument, workflowFileOf } from "./base-artifact.ts";
-import { compareWithBaseline, isBaseline, redactDocument } from "./baseline.ts";
+import { compareWithBaseline, isBaseline, redactDocument, suppressionVouchedBy } from "./baseline.ts";
 import { type CloudResult, uploadDocument } from "./cloud.ts";
 import { stickyMarker, upsertStickyComment } from "./comment.ts";
 import { isDefaultBranchPush, isForkPullRequest, pullRequestOf, readPayload, visibilityOf } from "./event.ts";
@@ -124,37 +124,6 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   const sourceText = inputs.source ?? (declared === undefined ? undefined : join(relative(root, dirname(archPath)), declared));
   const readSource = sourceText === undefined ? undefined : safeSourceReader(root, resolveInside(root, sourceText, "source"));
 
-  let head: BlastDocument;
-  try {
-    // Warnings name architecture-file fields and count SARIF values cut short, never a
-    // finding's text; they go to the log, which switches workflow commands off around them.
-    head = importSarif(arch, logs, {
-      ...(readSource ? { readSource } : {}),
-      onWarning: (warning) => workflow.log(`warning: ${warning}`),
-      ...(plans.length ? { plans } : {}),
-      // A component-scoped `accept` binds findings by the base's `match` rules, not a pull request's widened ones.
-      ...(acceptLayout === undefined
-        ? {}
-        : {
-            acceptLayout,
-            onAcceptWithheld: (count: number) => {
-              if (count === 0) return;
-              const note = `Policy not applied: this pull request changes the match rules of a component the base branch accepts findings for, so ${count} finding(s) the base policy would accept there are not accepted in this run.`;
-              policyNotes.push(note);
-              workflow.warning(note);
-            },
-          }),
-    });
-  } catch (error) {
-    if (error instanceof DocumentError) throw new ActionError(`${inputs.architecture}: ${error.message}`);
-    if (error instanceof Error && error.message.startsWith("not a SARIF log")) throw new ActionError(error.message);
-    throw error;
-  }
-  workflow.log(`imported ${sarifFiles.length} SARIF file(s): ${head.findings.length} finding(s)`);
-
-  const visibility = visibilityOf(payload);
-  const privacy = resolvePrivacy(visibility, inputs.comment, inputs.publishMap, inputs.documentArtifact, inputs.planDetail);
-
   // The base to compare against.
   let base: BaseState = { compared: false, detail: "Not a pull request: the findings of this commit, with nothing to compare against." };
   let baseDocument: unknown;
@@ -189,6 +158,52 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   } else if (pr) {
     base = { compared: false, detail: "Base comparison is off (base: none): the pull request's findings alone." };
   }
+
+  let head: BlastDocument;
+  try {
+    // Warnings name architecture-file fields and count SARIF values cut short, never a
+    // finding's text; they go to the log, which switches workflow commands off around them.
+    head = importSarif(arch, logs, {
+      ...(readSource ? { readSource } : {}),
+      // The scanner's own suppressions are the pull request's to write, so on a pull request only those the base
+      // already had stand; with no base to say, none do. A push is the merged state and keeps them all.
+      ...(pr
+        ? {
+            vouchSuppression: baseDocument === undefined ? () => false : suppressionVouchedBy(baseDocument),
+            onSuppressionWithheld: (count: number) => {
+              if (count === 0) return;
+              const note = `Suppression not applied: ${count} finding(s) the scanner suppressed in its SARIF count as open, because ${
+                baseDocument === undefined ? "there is no base document to show they were already suppressed" : "the base document does not have them suppressed: the pull request adds the suppression, which applies once it is merged"
+              }.`;
+              policyNotes.push(note);
+              workflow.warning(note);
+            },
+          }
+        : {}),
+      onWarning: (warning) => workflow.log(`warning: ${warning}`),
+      ...(plans.length ? { plans } : {}),
+      // A component-scoped `accept` binds findings by the base's `match` rules, not a pull request's widened ones.
+      ...(acceptLayout === undefined
+        ? {}
+        : {
+            acceptLayout,
+            onAcceptWithheld: (count: number) => {
+              if (count === 0) return;
+              const note = `Policy not applied: this pull request changes the match rules of a component the base branch accepts findings for, so ${count} finding(s) the base policy would accept there are not accepted in this run.`;
+              policyNotes.push(note);
+              workflow.warning(note);
+            },
+          }),
+    });
+  } catch (error) {
+    if (error instanceof DocumentError) throw new ActionError(`${inputs.architecture}: ${error.message}`);
+    if (error instanceof Error && error.message.startsWith("not a SARIF log")) throw new ActionError(error.message);
+    throw error;
+  }
+  workflow.log(`imported ${sarifFiles.length} SARIF file(s): ${head.findings.length} finding(s)`);
+
+  const visibility = visibilityOf(payload);
+  const privacy = resolvePrivacy(visibility, inputs.comment, inputs.publishMap, inputs.documentArtifact, inputs.planDetail);
 
   let doc = head;
   if (baseDocument !== undefined) {
