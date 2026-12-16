@@ -504,6 +504,27 @@ describe("the Action's run, other paths", () => {
     });
   });
 
+  describe("a pull request into a branch other than the default (BLASTMAP-5)", () => {
+    const sha = "b".repeat(40);
+    const stacked = (defaultBranch = "main") => ({ repository: { visibility: "private", default_branch: defaultBranch }, pull_request: { number: 7, base: { ref: "release/1.x", sha } } });
+
+    it("compares with the default branch's base document and says it is not the pull request's base", async () => {
+      const r = await runExample({ event: "pull_request", payload: stacked(), inputs: { INPUT_FAIL_ON: "new-high" } });
+      assert.equal(r.calls.filter((u) => u.includes("/actions/workflows/ci.yml/runs?")).some((u) => u.includes("branch=main")), true);
+      assert.match(r.summary, /Compared with main as of its latest successful run with a base document \\\(run 4\\\), not release\/1\\\.x/);
+      assert.match(r.summary, /only pushes to the default branch save one/);
+      assert.match(r.log, /compared with run 4 of main instead/);
+      assert.doesNotMatch(r.log, /no base document to compare with/);
+    });
+
+    it("with no base on the default branch either, says why and leaves on-missing-base to decide", async () => {
+      const r = await runExample({ event: "pull_request", payload: stacked("trunk"), inputs: { INPUT_FAIL_ON: "new-high" } });
+      assert.equal(r.code, 1);
+      assert.match(r.log, /a base document is saved only from a push to the default branch \(trunk\), not from release\/1\.x/);
+      assert.doesNotMatch(r.log, /a push to release\/1\.x saves/);
+    });
+  });
+
   describe("suppressions in the scanner's SARIF (a pull request writes the code that carries them)", () => {
     const sha = "b".repeat(40);
     const arch = readExample("checkout-platform.arch.json");

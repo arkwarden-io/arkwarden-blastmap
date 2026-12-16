@@ -11,11 +11,11 @@ import { renderHtml } from "@arkwarden/blastmap-engine/html";
 import { importSarif } from "@arkwarden/blastmap-engine/import";
 import { renderPlanSummary } from "@arkwarden/blastmap-engine/plan-summary";
 
-import { DOCUMENT_ARTIFACT, findBaseDocument, workflowFileOf } from "./base-artifact.ts";
+import { type BaseLookup, DOCUMENT_ARTIFACT, findBaseDocument, workflowFileOf } from "./base-artifact.ts";
 import { compareWithBaseline, isBaseline, redactDocument, suppressionVouchedBy } from "./baseline.ts";
 import { type CloudResult, uploadDocument } from "./cloud.ts";
 import { stickyMarker, upsertStickyComment } from "./comment.ts";
-import { isDefaultBranchPush, isForkPullRequest, pullRequestOf, readPayload, visibilityOf } from "./event.ts";
+import { defaultBranchOf, isDefaultBranchPush, isForkPullRequest, pullRequestOf, readPayload, visibilityOf } from "./event.ts";
 import { type GitHub, GitHubApiError, REPOSITORY } from "./github.ts";
 import { type Inputs, readInputs, resolveInside } from "./inputs.ts";
 import { loadPlans } from "./plan.ts";
@@ -134,15 +134,34 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   } else if (pr && inputs.base.from === "artifact") {
     baseLabel = pr.baseRef;
     const workflowFile = workflowFileOf(host.env.GITHUB_WORKFLOW_REF, repository);
-    const lookup = !github
+    const defaultBranch = defaultBranchOf(payload);
+    let lookup: BaseLookup = !github
       ? { found: false as const, reason: "no github-token, or GITHUB_REPOSITORY is not set" }
       : !workflowFile
         ? { found: false as const, reason: "GITHUB_WORKFLOW_REF does not name a workflow file of this repository" }
-        : await findBaseDocument(github, workflowFile, pr.baseRef, pr.baseSha);
+        : await findBaseDocument(github, workflowFile, pr.baseRef, pr.baseSha, defaultBranch);
+    // Only pushes to the default branch save a base, so a pull request into any other branch has none of its own:
+    // it is compared with the default branch's, which says what it adds on top of that.
+    let fallback: string | undefined;
+    if (!lookup.found && github && workflowFile && defaultBranch !== undefined && defaultBranch !== pr.baseRef) {
+      const fromDefault = await findBaseDocument(github, workflowFile, defaultBranch, undefined, defaultBranch);
+      if (fromDefault.found) {
+        lookup = fromDefault;
+        fallback = defaultBranch;
+        baseLabel = defaultBranch;
+      }
+    }
     if (lookup.found) {
       baseDocument = lookup.document;
       const runLabel = `run ${lookup.runNumber ?? lookup.runId}`;
-      base = lookup.exact
+      base = fallback
+        ? {
+            compared: true,
+            detail:
+              `Compared with ${fallback} as of its latest successful run with a base document (${runLabel}), not ${pr.baseRef}: only pushes to the default branch save one, ` +
+              `so a finding ${pr.baseRef} gained or lost relative to ${fallback} may show as new or fixed here.`,
+          }
+        : lookup.exact
         ? { compared: true, detail: `Compared with ${pr.baseRef} at the pull request's base commit (${runLabel}).` }
         : {
             compared: true,
@@ -150,7 +169,8 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
               `Compared with ${pr.baseRef} as of its latest successful run with a base document (${runLabel}), not the pull request's base commit, ` +
               `which has none: a finding ${pr.baseRef} gained or lost since may show as new or fixed here.`,
           };
-      if (!lookup.exact) workflow.log(`no base document for the pull request's base commit; compared with ${runLabel} instead`);
+      if (fallback) workflow.log(`${pr.baseRef} saves no base document; compared with ${runLabel} of ${fallback} instead`);
+      else if (!lookup.exact) workflow.log(`no base document for the pull request's base commit; compared with ${runLabel} instead`);
     } else {
       workflow.warning(`no base document to compare with: ${lookup.reason}`);
       base = { compared: false, detail: `No base document to compare with (${lookup.reason}), so this is the pull request's findings alone.` };

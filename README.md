@@ -153,7 +153,11 @@ the run of the pull request's base commit (`pull_request.base.sha`), downloads
 that artifact and compares the pull request against it. When the base commit
 has no run with that artifact, it falls back to the latest successful run that
 has one, and the summary says so: a finding the base branch gained or lost
-since the base commit may then show as new or fixed. When there is none (the
+since the base commit may then show as new or fixed. Only a push to the **default branch** saves a base, so
+a pull request into any other branch (a release branch, a stacked pull request) has
+none of its own: it is compared with the default branch's latest base document, and
+the summary says so (a finding its base branch gained or lost relative to the default
+branch may then show as new or fixed). When there is none (the
 first run, an expired artifact, a missing `actions: read`) the summary says why
 and shows the pull request's findings alone. What `fail-on` does then is the
 `on-missing-base` input's to say: by default (`fail`) the step fails with that
