@@ -31,8 +31,9 @@ export type ImportOptions = {
   onAcceptWithheld?: (count: number) => void;
   /**
    * Decides whether a finding the scanner suppressed in its SARIF (an inline skip, an ignore file) stays accepted.
-   * Called once for each such finding, with its fingerprint, after the findings are fingerprinted; `false` leaves it
-   * open. Without it every suppression the SARIF carries is honoured. A host judging a pull request passes one that
+   * Called once for each such finding, in document order, with its fingerprint, after the findings are fingerprinted;
+   * `false` leaves it open. It may keep state, such as which of the base's entries it has already vouched for.
+   * Without it every suppression the SARIF carries is honoured. A host judging a pull request passes one that
    * vouches only for what the base already had suppressed, since the pull request wrote the code that carries the skip.
    * Findings an `accept` entry accepts are not asked: that is policy, and the host decides where it comes from.
    */

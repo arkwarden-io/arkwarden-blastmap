@@ -594,6 +594,17 @@ describe("the Action's run, other paths", () => {
       assert.match(r.summary, /accepted risk\(s\) are not counted/);
     });
 
+    it("vouches for one head finding per accepted base entry: a second suppressed copy of an accepted finding counts as open and new", async () => {
+      // Two hits of one rule in one file with one partial fingerprint share a key and a digest; the base accepted one.
+      const twin = (line: number) => hit("js.xss", { ...skip, partialFingerprints: { primaryLocationLineHash: "abc:1" }, locations: [{ physicalLocation: { artifactLocation: { uri: "api/src/orders.ts" }, region: { startLine: line } } }] });
+      const r = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, inputs, files: { "head.sarif": sarifOf(twin(4), twin(9)) }, baseArtifact: baseOf(twin(4)) });
+      assert.equal(r.code, 1);
+      assert.match(r.log, /::error::fail-on new-high: this change introduces 1 finding/);
+      assert.match(r.log, /::warning::Suppression not applied: 1 finding\(s\) the scanner suppressed/);
+      assert.match(r.output, /findings<<\S+\n1\n/);
+      assert.match(r.output, /new<<\S+\n1\n/);
+    });
+
     it("keeps a finding the base had open, and the pull request then skips, open: it is not hidden, though not new", async () => {
       const r = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, inputs, files: { "head.sarif": sarifOf(hit("js.xss", skip)) }, baseArtifact: baseOf(hit("js.xss")) });
       assert.equal(r.code, 0);
