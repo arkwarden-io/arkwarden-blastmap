@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 
 import { diffDocuments } from "@arkwarden/blastmap-engine/diff";
 import { DocumentError, type BlastDocument, type Finding } from "@arkwarden/blastmap-engine/format";
+import { importSarif } from "@arkwarden/blastmap-engine/import";
 
 import { BASELINE_SCHEMA, compareWithBaseline, isBaseline, parseBaseline, redactDocument } from "../action/src/baseline.ts";
 import { readExample } from "./helpers.ts";
@@ -105,5 +106,47 @@ describe("the redacted base (baseline.ts)", () => {
     const entries = Array.from({ length: 6000 }, (_, i) => ({ fingerprint: `f${i}`, key: "a".repeat(64), severity: "low" }));
     const many: BlastDocument = { ...head, findings: Array.from({ length: 6000 }, (_, i) => ({ ...(head.findings[0] as Finding), id: `F${i}`, fingerprint: `g${i}` })) };
     assert.throws(() => compareWithBaseline({ schema: BASELINE_SCHEMA, findings: entries }, many, labels), /at most 10000/);
+  });
+
+  it("re-matches one advisory on several packages by identity, as the full comparison does", () => {
+    const arch = { schema: "blast.architecture/v2", architecture: { components: [{ id: "api", label: "API", kind: "service", pos: [0, 0], size: [100, 50], entry: true, match: { paths: ["**"] } }], boundaries: [], connections: [] } };
+    const sarif = (...pkgs: string[]) => ({
+      version: "2.1.0",
+      runs: [
+        {
+          tool: { driver: { name: "Trivy", rules: [] } },
+          results: pkgs.map((p) => ({
+            ruleId: "CVE-2024-0001",
+            level: "error",
+            message: { text: `Package: ${p}\nInstalled Version: 1.0.0\nFixed Version: 2.0.0` },
+            locations: [{ physicalLocation: { artifactLocation: { uri: "package-lock.json" } } }],
+          })),
+        },
+      ],
+    });
+    const before = importSarif(arch, [sarif("pkgA", "pkgC")]);
+    // pkgB sorts between the two, so it takes the second number and pkgC moves to the third.
+    const after = importSarif(arch, [sarif("pkgA", "pkgB", "pkgC")]);
+    const full = diffDocuments(before, after, labels);
+    const redacted = compareWithBaseline(redactDocument(before), after, labels);
+    assert.deepEqual(full.compare, { base: "main", head: "#7", new: 1, fixed: 0, unchanged: 2 });
+    assert.deepEqual(redacted.compare, full.compare);
+    const marks = (doc: BlastDocument) => doc.findings.map((f) => [f.title, f.change]).sort();
+    assert.deepEqual(marks(redacted), marks(full));
+
+    // And the other way: a package leaves, and the one fixed is the one that left.
+    const back = compareWithBaseline(redactDocument(after), before, labels);
+    assert.deepEqual(back.compare, diffDocuments(after, before, labels).compare);
+    assert.deepEqual(back.compare, { base: "main", head: "#7", new: 0, fixed: 1, unchanged: 2 });
+  });
+
+  it("does not match a head finding to a baseline entry of another package", () => {
+    const arch = { schema: "blast.architecture/v2", architecture: { components: [{ id: "api", label: "API", kind: "service", pos: [0, 0], size: [100, 50], entry: true, match: { paths: ["**"] } }], boundaries: [], connections: [] } };
+    const sarif = (pkg: string) => ({
+      version: "2.1.0",
+      runs: [{ tool: { driver: { name: "Trivy", rules: [] } }, results: [{ ruleId: "CVE-2024-0001", level: "error", message: { text: `Package: ${pkg}\nInstalled Version: 1.0.0` }, locations: [{ physicalLocation: { artifactLocation: { uri: "package-lock.json" } } }] }] }],
+    });
+    const out = compareWithBaseline(redactDocument(importSarif(arch, [sarif("pkgA")])), importSarif(arch, [sarif("pkgB")]), labels);
+    assert.deepEqual(out.compare, { base: "main", head: "#7", new: 1, fixed: 1, unchanged: 0 });
   });
 });

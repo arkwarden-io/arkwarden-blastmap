@@ -104,15 +104,36 @@ function fresh(base: string, taken: Set<string>): string {
  * fixed finding. A fixed finding has nothing but its severity (and whether it was accepted) to
  * show: the baseline kept no more. A head finding matches an entry by fingerprint, and only
  * when the hash of its key agrees too (so a forged fingerprint reads as new) and its
- * `partialDigest` does when both sides carry one.
+ * `partialDigest` does when both sides carry one. One with no match by fingerprint still matches an entry
+ * with its key and `partialDigest` under another number, as in `diffDocuments`.
  */
 export function compareWithBaseline(baselineValue: unknown, head: BlastDocument, labels: { baseLabel: string; headLabel: string }): BlastDocument {
   const baseline = parseBaseline(baselineValue);
   const pool = new Map(baseline.findings.map((e) => [e.fingerprint, e]));
-  const findings: Finding[] = head.findings.map((f) => {
+  const heads = head.findings.map((f) => {
     const match = pool.get(f.fingerprint);
     const same = match !== undefined && match.key === keyOf(f) && (match.partialDigest === undefined || f.partialDigest === undefined || match.partialDigest === f.partialDigest);
     if (same) pool.delete(f.fingerprint);
+    return same;
+  });
+  // As in `diffDocuments`: findings with one key (one advisory on two packages of a lockfile) are numbered by
+  // their order, which an added finding can shift. A head finding with no match by fingerprint looks for an
+  // entry with its key and its `partialDigest` under another number, so the one that is new is the one that is new.
+  const byIdentity = new Map<string, Entry[]>();
+  for (const e of pool.values()) {
+    if (e.partialDigest === undefined) continue;
+    const id = `${e.key}\u0001${e.partialDigest}`;
+    byIdentity.set(id, [...(byIdentity.get(id) ?? []), e]);
+  }
+  const findings: Finding[] = head.findings.map((f, i) => {
+    let same = heads[i] as boolean;
+    if (!same && f.partialDigest !== undefined) {
+      const candidate = byIdentity.get(`${keyOf(f)}\u0001${f.partialDigest}`)?.shift();
+      if (candidate !== undefined) {
+        pool.delete(candidate.fingerprint);
+        same = true;
+      }
+    }
     return { ...f, change: same ? "unchanged" : "new" };
   });
   if (findings.length + pool.size > MAX_FINDINGS) {
