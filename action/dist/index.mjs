@@ -22275,7 +22275,13 @@ function suppressionVouchedBy(baseValue) {
     throw error62;
   }
   const agrees = (e, f) => e.key === keyOf(f) && (e.partialDigest === void 0 || f.partialDigest === void 0 || e.partialDigest === f.partialDigest);
-  return (f) => accepted.some((e) => e.fingerprint === f.fingerprint && agrees(e, f) || f.partialDigest !== void 0 && e.partialDigest === f.partialDigest && e.key === keyOf(f));
+  return (f) => {
+    let i = accepted.findIndex((e) => e.fingerprint === f.fingerprint && agrees(e, f));
+    if (i < 0 && f.partialDigest !== void 0) i = accepted.findIndex((e) => e.partialDigest === f.partialDigest && e.key === keyOf(f));
+    if (i < 0) return false;
+    accepted.splice(i, 1);
+    return true;
+  };
 }
 function compareWithBaseline(baselineValue, head, labels) {
   const baseline = parseBaseline(baselineValue);
