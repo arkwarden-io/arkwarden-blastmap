@@ -294,7 +294,8 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   const inconclusiveText = `fail-on ${inputs.failOn}: the findings gate is inconclusive, so the scan did not cover everything and a pass here would not be one.`;
   if (inconclusive === "fail") workflow.error(`${inconclusiveText} Fix the scan, or set on-inconclusive to warn.`);
   else if (inconclusive === "warn") workflow.warning(inconclusiveText);
-  if (verdict.missingBase) {
+  // A push has nothing to introduce and no base to look up for it, so only a pull request can be missing one.
+  if (pr && verdict.missingBase) {
     if (verdict.failed && !verdict.evaluated) {
       workflow.error(
         `fail-on ${inputs.failOn}: ${base.detail} The gate cannot tell what this change introduces. Run the workflow on the default branch to save a base, or set on-missing-base to warn or treat-all-as-new.`,

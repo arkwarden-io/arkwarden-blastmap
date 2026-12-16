@@ -487,10 +487,11 @@ describe("the Action's run, other paths", () => {
       assert.doesNotMatch(r.posted[0] ?? "", /###/);
     });
 
-    it("is not asked of a push, where nothing is introduced: that only warns, as before", async () => {
+    it("is not asked of a push, where nothing is introduced: it passes without a warning that reads like a broken base lookup", async () => {
       const r = await runExample({ event: "push", payload: { ref: "refs/heads/main", repository: { visibility: "private", default_branch: "main" } }, inputs: { INPUT_FAIL_ON: "new-high" } });
       assert.equal(r.code, 0);
-      assert.match(r.log, /::warning::fail-on new-high was not evaluated/);
+      assert.doesNotMatch(r.log, /::warning::/);
+      assert.match(r.log, /finding\(s\), not compared with a base/);
     });
 
     it("leaves a run with a base, and a run without fail-on, as they were", async () => {
