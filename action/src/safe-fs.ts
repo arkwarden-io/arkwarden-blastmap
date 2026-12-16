@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { type Dirent, existsSync, lstatSync, readdirSync } from "node:fs";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { containedPath, FileTooLargeError, isInside, readTextCapped } from "@arkwarden/blastmap/contain";
 import { compileGlob, type SourceReader } from "@arkwarden/blastmap-engine/bind";
@@ -43,6 +43,22 @@ function assertNoSymlinks(root: string, target: string, label: string): void {
 }
 
 /** Read a regular file under `root`, refusing symlinks, anything else that is not a file, and a file over 64 MiB. */
+/**
+ * The root of the repository `file` is in: the nearest folder from the file up to the workspace that holds a `.git`
+ * (a folder, or the file a worktree or submodule has), else the workspace itself. `actions/checkout` with `path:` puts
+ * the repository below the workspace, and the contents API names a file by its path in the repository.
+ */
+export function repositoryRoot(workspace: string, file: string): string {
+  let dir = dirname(file);
+  while (isInside(workspace, dir)) {
+    if (existsSync(join(dir, ".git"))) return dir;
+    const up = dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  return workspace;
+}
+
 export function readRegularFile(root: string, target: string, label: string): string {
   assertNoSymlinks(root, target, label);
   const shown = relative(resolve(root), target);

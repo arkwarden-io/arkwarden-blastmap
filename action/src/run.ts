@@ -22,7 +22,7 @@ import { loadPlans } from "./plan.ts";
 import { fetchBasePolicy, judgeWithBasePolicy } from "./policy.ts";
 import { resolvePrivacy } from "./privacy.ts";
 import { type BaseState, countFindings, evaluateFailOn, failOnLine, renderComment, renderSummary } from "./report.ts";
-import { findFiles, readRegularFile, safeSourceReader } from "./safe-fs.ts";
+import { findFiles, readRegularFile, repositoryRoot, safeSourceReader } from "./safe-fs.ts";
 import { ActionError, createWorkflow, type Host, type Workflow } from "./workflow.ts";
 
 /** The files the Action writes, under `RUNNER_TEMP`: outside the workspace, so a later step that commits the checkout does not pick them up. */
@@ -89,7 +89,7 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   const policyNotes: string[] = [];
   if (pr) {
     const basePolicy = github
-      ? await fetchBasePolicy(github, toPosix(relative(root, archPath)), pr.baseSha ?? pr.baseRef)
+      ? await fetchBasePolicy(github, toPosix(relative(repositoryRoot(root, archPath), archPath)), pr.baseSha ?? pr.baseRef)
       : { found: false as const, missing: false, reason: "there is no github-token, or GITHUB_REPOSITORY is not set, to read the base's architecture file" };
     const judged = judgeWithBasePolicy(headArch, basePolicy);
     arch = judged.arch;

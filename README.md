@@ -173,7 +173,7 @@ and `base: none` turns both the lookup and the saving off.
 or a `severity` override that lowers everything) could hide its own findings from
 `fail-on`. On a pull request the Action therefore reads the architecture file at
 the pull request's base commit through the contents API (no extra permission
-beyond `contents: read`) and takes `accept` and `severity` from it; the
+beyond `contents: read`; with `actions/checkout` `path:` the file is looked up by its path in the repository, found by the nearest `.git`) and takes `accept` and `severity` from it; the
 components, boundaries and connections still come from the pull request, so a
 pull request that adds a service can draw it. An `accept` entry scoped to a
 component applies to a finding only when the finding also belongs to that

@@ -504,6 +504,41 @@ describe("the Action's run, other paths", () => {
     });
   });
 
+  describe("the repository's checkout sits below the workspace (actions/checkout path:)", () => {
+    const sha = "b".repeat(40);
+    const arch = readFileSync(new URL("../examples/checkout-platform.arch.json", import.meta.url), "utf8");
+
+    it("reads the base's policy at the file's path in the repository, not in the workspace", async () => {
+      const r = await runExample({
+        event: "pull_request",
+        payload: PR("private", sha),
+        runSha: sha,
+        inputs: { INPUT_ARCHITECTURE: "repo/checkout-platform.arch.json", INPUT_SOURCE: "checkout-platform" },
+        files: { "repo/checkout-platform.arch.json": arch, "repo/.git/HEAD": "ref: refs/heads/x\n" },
+      });
+      assert.equal(r.code, 0);
+      assert.ok(r.calls.some((u) => u.includes("/contents/checkout-platform.arch.json?ref=")), r.calls.join("\n"));
+      assert.doesNotMatch(r.summary, /does not exist at the base/);
+      assert.doesNotMatch(r.summary, /Policy not applied/);
+    });
+
+    it("a nested checkout's own folder wins over an outer one, and a worktree's .git file counts", async () => {
+      const r = await runExample({
+        event: "pull_request",
+        payload: PR("private", sha),
+        runSha: sha,
+        inputs: { INPUT_ARCHITECTURE: "outer/inner/checkout-platform.arch.json", INPUT_SOURCE: "checkout-platform" },
+        files: { "outer/inner/checkout-platform.arch.json": arch, "outer/.git/HEAD": "x", "outer/inner/.git": "gitdir: /elsewhere\n" },
+      });
+      assert.ok(r.calls.some((u) => u.includes("/contents/checkout-platform.arch.json?ref=")));
+    });
+
+    it("with no .git (a workspace that is the repository), keeps the path relative to the workspace", async () => {
+      const r = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha });
+      assert.ok(r.calls.some((u) => u.includes("/contents/checkout-platform.arch.json?ref=")));
+    });
+  });
+
   describe("a pull request into a branch other than the default (BLASTMAP-5)", () => {
     const sha = "b".repeat(40);
     const stacked = (defaultBranch = "main") => ({ repository: { visibility: "private", default_branch: defaultBranch }, pull_request: { number: 7, base: { ref: "release/1.x", sha } } });
