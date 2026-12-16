@@ -16,7 +16,7 @@
  * 6. moves and imports in one line, and a warning when the plan was incomplete or the digest cut
  *    a change's values (a rule it did not keep may open access, so nothing here says "no exposure").
  *
- * `detail: "counts"` is the headline and the incomplete warning only, for a repository whose plan
+ * `detail: "counts"` is the headline and the incomplete and cut warnings only (the cut one says how many changes, never which), for a repository whose plan
  * is not for public eyes. Everything from a document is untrusted text: labels and addresses go
  * through an escape that leaves no markup, mention or link.
  */
@@ -125,7 +125,12 @@ export function renderPlanSummary(document: BlastDocument, options: PlanSummaryO
       ? [`> **Incomplete plan.** Terraform ${incomplete.map((r) => (r === "deferred" && deferred ? `deferred ${plural(deferred, "change")} to a later run` : INCOMPLETE_TEXT[r])).join(" and ")}, so the changes here may not be all of them.`]
       : []),
     ...(cut.length
-      ? [`> **Plan detail cut.** The digest kept only part of the exposure values of ${plural(cut.length, "change")}: ${cut.slice(0, NAMED).map((c) => code(c.address)).join(", ")}${cut.length > NAMED ? `, and ${cut.length - NAMED} more` : ""}. A rule that is not listed here may open access, so this is not a check that nothing new is exposed.`]
+      ? [
+          `> **Plan detail cut.** The digest kept only part of the exposure values of ${plural(cut.length, "change")}${
+            // Counts mode is for a plan not meant for public eyes: an address (a for_each key can be live data) is not named.
+            options.detail === "counts" ? "" : `: ${cut.slice(0, NAMED).map((c) => code(c.address)).join(", ")}${cut.length > NAMED ? `, and ${cut.length - NAMED} more` : ""}`
+          }. A rule that is not listed here may open access, so this is not a check that nothing new is exposed.`,
+        ]
       : []),
   ];
   const tail = warnings.flatMap((w) => ["", w]);
