@@ -14,6 +14,7 @@
  */
 
 import type { Location, Match } from "./format.ts";
+import { compareText } from "./text.ts";
 
 /** A repository-relative file's text, or undefined when it cannot be read. */
 export type SourceReader = (file: string) => string | undefined;
@@ -313,13 +314,36 @@ export type Binding = { component?: string; resource?: string };
  * resource address the scanner gave (`resource`) is used before the block the location's
  * line falls in, and is listed as the block it names (`blockAddress`); `match.resources` may
  * hold either form.
+ *
+ * When more than one component lists an address, the one whose `match.paths` also match the
+ * finding's file wins (the longest glob, if several do); with no such component, the first by id
+ * wins, whatever the order of the components. `onWarning` hears of each such address once.
  */
 export function createBinder(
   components: readonly { id: string; match?: Match | undefined }[],
   readSource?: SourceReader,
+  onWarning?: (warning: string) => void,
 ): (location: Location | null | undefined, resource?: string) => Binding {
   const globs = components.flatMap((c) => (c.match?.paths ?? []).map((g) => ({ id: c.id, glob: compileGlob(g), weight: g.length })));
-  const resources = new Map(components.flatMap((c) => (c.match?.resources ?? []).map((r) => [r, c.id] as const)));
+  const resources = new Map<string, string[]>();
+  for (const c of components) {
+    for (const r of c.match?.resources ?? []) {
+      const owners = resources.get(r) ?? [];
+      if (!owners.includes(c.id)) resources.set(r, [...owners, c.id]);
+    }
+  }
+  for (const [address, owners] of resources) {
+    if (owners.length > 1) {
+      onWarning?.(`more than one component lists ${address} (${[...owners].sort(compareText).join(", ")}): the one whose paths also match the finding's file wins, otherwise the first by id`);
+    }
+  }
+  /** The component a listed address binds to for a finding in `file`: see {@link createBinder}. */
+  const ownerOf = (address: string, file: string | undefined): string | undefined => {
+    const owners = resources.get(address);
+    if (owners === undefined || owners.length < 2) return owners?.[0];
+    const reach = (id: string) => (file === undefined ? -1 : Math.max(-1, ...globs.filter((g) => g.id === id && g.glob.matches(file)).map((g) => g.weight)));
+    return [...owners].sort((a, b) => reach(b) - reach(a) || compareText(a, b))[0];
+  };
   const cache = new Map<string, Block[]>();
   // The glob a file matches does not depend on the result, and a scan reports many results
   // per file, so each file is matched against every component once.
@@ -341,7 +365,7 @@ export function createBinder(
     const named = given === undefined ? undefined : blockAddress(given);
     if (!location?.file && named === undefined) return {};
     const resource = named ?? (location?.file ? resourceAt(location.file, location.line) : undefined);
-    const byResource = (given === undefined ? undefined : resources.get(given)) ?? (resource === undefined ? undefined : resources.get(resource));
+    const byResource = (given === undefined ? undefined : ownerOf(given, location?.file)) ?? (resource === undefined ? undefined : ownerOf(resource, location?.file));
     if (resource !== undefined && byResource !== undefined) return { component: byResource, resource };
     const file = location?.file;
     let component: string | undefined;

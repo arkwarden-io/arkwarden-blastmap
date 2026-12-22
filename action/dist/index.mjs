@@ -12,6 +12,24 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname as dirname3, join as join2, relative as relative3, sep as sep2 } from "node:path";
 
+// ../packages/engine/src/text.ts
+function compareText(a, b) {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
+}
+function escapeRegExp(text2) {
+  return text2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+var ENTITY = /* @__PURE__ */ new Set(["&", "<", ">", '"', "'", "|", "@"]);
+var PUNCTUATION = /* @__PURE__ */ new Set(["\\", "`", "*", "_", "{", "}", "[", "]", "(", ")", "#", "+", "-", ".", "!", "~", ":", "=", "$"]);
+var INVISIBLE = /[\u200B-\u200D\uFEFF\u202A-\u202E\u2066-\u2069]/g;
+function md(text2, max = 160) {
+  const flat = text2.replace(INVISIBLE, "").replace(/\s+/g, " ").trim();
+  const chars = [...flat];
+  const cut = chars.length > max ? [...chars.slice(0, max - 1), "\u2026"] : chars;
+  return cut.map((ch) => ENTITY.has(ch) ? `&#${ch.codePointAt(0)};` : PUNCTUATION.has(ch) ? `\\${ch}` : ch).join("");
+}
+
 // ../packages/engine/src/bind.ts
 function compileGlob(glob) {
   const steps = [];
@@ -224,9 +242,26 @@ function moduleCalls(address) {
   for (let i = 2; i <= moduleDepth(parts); i += 2) calls.push(parts.slice(0, i).join("."));
   return calls;
 }
-function createBinder(components, readSource) {
+function createBinder(components, readSource, onWarning) {
   const globs = components.flatMap((c) => (c.match?.paths ?? []).map((g) => ({ id: c.id, glob: compileGlob(g), weight: g.length })));
-  const resources = new Map(components.flatMap((c) => (c.match?.resources ?? []).map((r) => [r, c.id])));
+  const resources = /* @__PURE__ */ new Map();
+  for (const c of components) {
+    for (const r of c.match?.resources ?? []) {
+      const owners = resources.get(r) ?? [];
+      if (!owners.includes(c.id)) resources.set(r, [...owners, c.id]);
+    }
+  }
+  for (const [address, owners] of resources) {
+    if (owners.length > 1) {
+      onWarning?.(`more than one component lists ${address} (${[...owners].sort(compareText).join(", ")}): the one whose paths also match the finding's file wins, otherwise the first by id`);
+    }
+  }
+  const ownerOf = (address, file2) => {
+    const owners = resources.get(address);
+    if (owners === void 0 || owners.length < 2) return owners?.[0];
+    const reach = (id2) => file2 === void 0 ? -1 : Math.max(-1, ...globs.filter((g) => g.id === id2 && g.glob.matches(file2)).map((g) => g.weight));
+    return [...owners].sort((a, b) => reach(b) - reach(a) || compareText(a, b))[0];
+  };
   const cache = /* @__PURE__ */ new Map();
   const byPath = /* @__PURE__ */ new Map();
   const resourceAt = (file2, line2) => {
@@ -244,7 +279,7 @@ function createBinder(components, readSource) {
     const named2 = given === void 0 ? void 0 : blockAddress(given);
     if (!location?.file && named2 === void 0) return {};
     const resource = named2 ?? (location?.file ? resourceAt(location.file, location.line) : void 0);
-    const byResource = (given === void 0 ? void 0 : resources.get(given)) ?? (resource === void 0 ? void 0 : resources.get(resource));
+    const byResource = (given === void 0 ? void 0 : ownerOf(given, location?.file)) ?? (resource === void 0 ? void 0 : ownerOf(resource, location?.file));
     if (resource !== void 0 && byResource !== void 0) return { component: byResource, resource };
     const file2 = location?.file;
     let component;
@@ -20128,7 +20163,7 @@ var blastDocumentSchema = external_exports.object({
 });
 var matchSchema = external_exports.object({
   paths: external_exports.array(line()).max(1e3).optional().describe("Globs over repository-relative paths; ** spans folders. The longest matching glob wins."),
-  resources: external_exports.array(line()).max(1e3).optional().describe("Terraform addresses or Kubernetes Kind/name; a resource beats any glob.")
+  resources: external_exports.array(line()).max(1e3).optional().describe("Terraform addresses or Kubernetes Kind/name; a resource beats any glob. If two components list one address, the one whose paths match the finding's file wins, otherwise the first by id, and the import warns.")
 });
 var severityOverrideSchema = external_exports.object({
   tool: line().optional(),
@@ -20353,24 +20388,6 @@ var EQUIVALENT_RULES = [
   ["KSV-0006", "CKV_K8S_27"]
   // docker socket mounted
 ];
-
-// ../packages/engine/src/text.ts
-function compareText(a, b) {
-  if (a < b) return -1;
-  return a > b ? 1 : 0;
-}
-function escapeRegExp(text2) {
-  return text2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-var ENTITY = /* @__PURE__ */ new Set(["&", "<", ">", '"', "'", "|", "@"]);
-var PUNCTUATION = /* @__PURE__ */ new Set(["\\", "`", "*", "_", "{", "}", "[", "]", "(", ")", "#", "+", "-", ".", "!", "~", ":", "=", "$"]);
-var INVISIBLE = /[\u200B-\u200D\uFEFF\u202A-\u202E\u2066-\u2069]/g;
-function md(text2, max = 160) {
-  const flat = text2.replace(INVISIBLE, "").replace(/\s+/g, " ").trim();
-  const chars = [...flat];
-  const cut = chars.length > max ? [...chars.slice(0, max - 1), "\u2026"] : chars;
-  return cut.map((ch) => ENTITY.has(ch) ? `&#${ch.codePointAt(0)};` : PUNCTUATION.has(ch) ? `\\${ch}` : ch).join("");
-}
 
 // ../packages/engine/src/spread.ts
 var BLAST_HOPS = 2;
@@ -21717,7 +21734,7 @@ function withoutAccepted(drafts, accepting) {
 function importSarif(architectureFile, logs, options = {}) {
   const arch = parseArchitectureFile(architectureFile, options.onWarning);
   const components = arch.architecture.components;
-  const bind = createBinder(components, options.readSource);
+  const bind = createBinder(components, options.readSource, options.onWarning);
   const bindAccept = options.acceptLayout === void 0 ? void 0 : createBinder(parseArchitectureFile(options.acceptLayout).architecture.components, options.readSource);
   const graph = createGraph(arch.architecture);
   const overrides = arch.severity.map((o) => ({ glob: compileGlob(o.rule), tool: o.tool, severity: o.severity }));

@@ -115,7 +115,7 @@
                     }
                   },
                   "resources": {
-                    "description": "Terraform addresses or Kubernetes Kind/name; a resource beats any glob.",
+                    "description": "Terraform addresses or Kubernetes Kind/name; a resource beats any glob. If two components list one address, the one whose paths match the finding's file wins, otherwise the first by id, and the import warns.",
                     "maxItems": 1000,
                     "type": "array",
                     "items": {

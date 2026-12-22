@@ -75,7 +75,7 @@ type Draft = DraftFinding & { partialFingerprints?: string; identity?: string; a
 export function importSarif(architectureFile: unknown, logs: readonly unknown[], options: ImportOptions = {}): BlastDocument {
   const arch = parseArchitectureFile(architectureFile, options.onWarning);
   const components = arch.architecture.components;
-  const bind = createBinder(components, options.readSource);
+  const bind = createBinder(components, options.readSource, options.onWarning);
   const bindAccept = options.acceptLayout === undefined ? undefined : createBinder(parseArchitectureFile(options.acceptLayout).architecture.components, options.readSource);
   const graph = createGraph(arch.architecture);
   const overrides = arch.severity.map((o) => ({ glob: compileGlob(o.rule), tool: o.tool, severity: o.severity }));
