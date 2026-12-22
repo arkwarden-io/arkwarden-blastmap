@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.9](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.2.8...v0.2.9) (2026-12-22)
+
+
+### Bug Fixes
+
+* **engine:** bind an address two components list to the one whose paths match, and warn ([#18](https://github.com/arkwarden-io/arkwarden-blastmap/issues/18)) ([787583e](https://github.com/arkwarden-io/arkwarden-blastmap/commit/787583ef56f308904914f5005017433f90d0c32f3e8ced930b382db529080a02))
+
 ## [0.2.8](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.2.7...v0.2.8) (2026-12-16)
 
 
