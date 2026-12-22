@@ -1087,3 +1087,73 @@ describe("the Action's run, with Terraform plan digests", () => {
     assert.match(r.log, /::error::plan pattern "\.\.\/outside\.json" must be relative to the workspace/);
   });
 });
+
+describe("BLM-20: the fail-closed gate matrix", () => {
+  const sha = "b".repeat(40);
+  const sarifOf = (...results: object[]) => JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "Semgrep OSS", rules: [{ id: "matrix.new", properties: { "security-severity": "9.8" } }] } }, results }] });
+  const newCritical = { ruleId: "matrix.new", level: "error", message: { text: "a finding the base never had" }, locations: [{ physicalLocation: { artifactLocation: { uri: "api/src/orders.ts" }, region: { startLine: 4 } } }] };
+  const quiet = { "head.sarif": sarifOf() };
+  const loud = { "head.sarif": sarifOf(newCritical) };
+  const push = { ref: "refs/heads/main", repository: { visibility: "private", default_branch: "main" } };
+
+  // README: nothing is judged while fail-on is none; with fail-on set a pull request's step fails on an
+  // inconclusive gate (on-inconclusive: fail, the default) even with nothing new; warn keeps it green;
+  // a new finding at the severity fails whatever the gate says; a push only warns.
+  for (const gate of ["", "pass", "fail", "inconclusive"]) {
+    for (const failOn of ["none", "new-high", "new-critical"]) {
+      for (const onInconclusive of ["fail", "warn"]) {
+        for (const head of ["quiet", "loud"] as const) {
+          const expected = failOn === "none" ? 0 : head === "loud" ? 1 : gate === "inconclusive" && onInconclusive === "fail" ? 1 : 0;
+          it(`pull request, gate=${gate || "(empty)"}, fail-on=${failOn}, on-inconclusive=${onInconclusive}, ${head === "loud" ? "a new critical finding" : "nothing new"}: exit ${expected}`, async () => {
+            const r = await runExample({
+              event: "pull_request",
+              payload: PR("private", sha),
+              runSha: sha,
+              files: head === "loud" ? loud : quiet,
+              inputs: { INPUT_SARIF: "head.sarif", INPUT_GATE: gate, INPUT_FAIL_ON: failOn, INPUT_ON_INCONCLUSIVE: onInconclusive },
+            });
+            assert.equal(r.code, expected, r.log);
+            // a failure is the gate's verdict, never an unreadable input
+            assert.doesNotMatch(r.log, /cannot read|not valid|Invalid|ENOENT/i);
+            if (head === "loud" && failOn !== "none") assert.match(r.log, /::error::fail-on new-critical|::error::fail-on new-high/);
+            if (gate === "inconclusive" && failOn !== "none" && head === "quiet") {
+              assert.match(r.log, onInconclusive === "fail" ? /::error::fail-on .*findings gate is inconclusive/ : /::warning::fail-on .*findings gate is inconclusive/);
+            }
+          });
+        }
+      }
+    }
+  }
+
+  for (const gate of ["inconclusive", "pass", "fail"]) {
+    it(`push to the default branch, gate=${gate}, fail-on=new-critical, nothing new: exit 0, a push run saves the base`, async () => {
+      const r = await runExample({ event: "push", payload: push, files: quiet, inputs: { INPUT_SARIF: "head.sarif", INPUT_GATE: gate, INPUT_FAIL_ON: "new-critical" } });
+      assert.equal(r.code, 0, r.log);
+      if (gate === "inconclusive") assert.match(r.log, /::warning::fail-on new-critical: the findings gate is inconclusive/);
+    });
+  }
+
+  it("a suppression the pull request adds itself counts as a new open finding and trips fail-on", async () => {
+    const suppressed = { ...newCritical, suppressions: [{ kind: "inSource", justification: "added in this pull request" }] };
+    const r = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, files: { "head.sarif": sarifOf(suppressed) }, inputs: { INPUT_SARIF: "head.sarif", INPUT_GATE: "pass", INPUT_FAIL_ON: "new-critical" } });
+    assert.equal(r.code, 1, r.log);
+  });
+
+  it("a copy of a finding with a higher severity hidden behind a down-rated twin in a second SARIF file cannot pass the gate", async () => {
+    const down = { ...newCritical, level: "note", ruleId: "matrix.new", properties: {} };
+    const r = await runExample({
+      event: "pull_request",
+      payload: PR("private", sha),
+      runSha: sha,
+      files: { "a.sarif": sarifOf(newCritical), "b.sarif": sarifOf(down) },
+      inputs: { INPUT_SARIF: "*.sarif", INPUT_GATE: "pass", INPUT_FAIL_ON: "new-critical" },
+    });
+    assert.equal(r.code, 1, r.log);
+  });
+
+  it("an unknown gate value fails the run before anything is posted", async () => {
+    const r = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, files: quiet, inputs: { INPUT_SARIF: "head.sarif", INPUT_GATE: "green", INPUT_FAIL_ON: "new-critical" } });
+    assert.equal(r.code, 1);
+    assert.deepEqual(r.posted, []);
+  });
+});

@@ -412,8 +412,10 @@ of twins work as they do on the scanners' own SARIF.
    it names (`module.store.aws_s3_bucket.logs[0]` is `aws_s3_bucket.logs`); a
    component listing either form wins. Otherwise, if the line sits inside a Terraform
    `resource`/`module` block, or a Kubernetes object in a `.yaml` manifest,
-   whose address a component lists, that component wins. Otherwise the longest matching path glob wins. Anything unmatched
-   gets `component: null`.
+   whose address a component lists, that component wins. If more than one component lists the address, the one whose
+   `paths` also match the result's file wins (the longest glob, if several do), otherwise the first by id, whatever
+   the order of the components, and the import warns about the address. Otherwise the longest matching path glob wins.
+   Anything unmatched gets `component: null`.
 4. **Spreads** it across the connections:
    - `code`: the shortest walk in from an entry component (reachable), and
      every asset within two hops outward (reachable).

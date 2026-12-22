@@ -259,7 +259,7 @@ export type BlastDocument = z.infer<typeof blastDocumentSchema>;
 
 const matchSchema = z.object({
   paths: z.array(line()).max(1000).optional().describe("Globs over repository-relative paths; ** spans folders. The longest matching glob wins."),
-  resources: z.array(line()).max(1000).optional().describe("Terraform addresses or Kubernetes Kind/name; a resource beats any glob."),
+  resources: z.array(line()).max(1000).optional().describe("Terraform addresses or Kubernetes Kind/name; a resource beats any glob. If two components list one address, the one whose paths match the finding's file wins, otherwise the first by id, and the import warns."),
 });
 
 const severityOverrideSchema = z.object({
