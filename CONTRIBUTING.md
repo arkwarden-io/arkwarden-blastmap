@@ -31,7 +31,7 @@ feat(viewer): filter findings by component
 ci: pin actions to commit SHAs
 ```
 
-Types: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `style`, `ci`, `build`, `chore`, `revert`. A breaking change takes `!` and a `BREAKING CHANGE:` footer saying what users must change. Describe only what the diff changes.
+Types: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `style`, `ci`, `build`, `chore`, `revert`. Never mark a change as breaking, with `!` or a `BREAKING CHANGE:` footer: the title check refuses `!`. Say in the pull request what users must change, for the release and upgrade notes. Describe only what the diff changes.
 
 ## Setting up
 
