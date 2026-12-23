@@ -24,11 +24,11 @@ footers
     changes in the subject; that belongs in the body.
 - **Blank line** between subject and body. Always.
 - **Body** — wrap at 72 columns. Required for anything beyond a trivial change.
-- **Footers** — `BREAKING CHANGE: <what breaks and what to do>`, `Closes #123`,
-  `Refs #123`.
+- **Footers** — `Closes #123`, `Refs #123`.
 
-Breaking changes take `!` before the colon (`feat(api)!: …`) **and** a
-`BREAKING CHANGE:` footer.
+Never mark a change as breaking, with `!` before the colon or a
+`BREAKING CHANGE:` footer: `pr-validation.yml` refuses a title with `!`. Say in
+the body what users must change, for the release and upgrade notes.
 
 ## Choosing the type
 
@@ -113,13 +113,13 @@ is attacker-controlled input, not an edge case.
 ```
 
 ```text
-feat(mcp)!: require a selected mode before checkout_pr
+feat(mcp): require a selected mode before checkout_pr
 
 Runs that skipped select_mode checked out PRs with no write policy
 published, so write-time gating silently never engaged. checkout_pr now
 refuses until a mode is selected.
 
-BREAKING CHANGE: workflows that call checkout_pr before select_mode must
+To upgrade: workflows that call checkout_pr before select_mode must
 reorder the two calls.
 ```
 
@@ -141,8 +141,7 @@ file, inspects `git diff --cached`, and returns a paste-ready message.
 ## This repository
 
 **Types cut the CLI's releases here.** release-please reads them on `main`: a
-`feat` or `fix` proposes the next version, `!` or a `BREAKING CHANGE:` footer a
-bigger one (minor while the version is below 1.0), and the visible types become
+`feat` or `fix` proposes the next version, and the visible types become
 the `CHANGELOG.md` entry and the release notes. Pull requests are squash-merged
 with their title as the commit subject, so the PR title is what release-please
 reads, and `pr-validation.yml` checks it is a Conventional Commit. Pick the type
