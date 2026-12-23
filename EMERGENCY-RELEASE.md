@@ -6,8 +6,8 @@ how to report a vulnerability are in [SECURITY.md](SECURITY.md).
 1. **Keep it private.** Open a draft security advisory for the report in this repository (**Security → Advisories →
    New draft security advisory**), and request a CVE from it if one applies. Prepare the fix in the advisory's
    temporary private fork. Actions don't run there, so run the tests locally.
-2. **Fix PR.** When the fix is ready, open it against `main` as a `fix:` commit (`fix!:` if it changes behaviour
-   users rely on). A fix to the Action rebuilds and commits `action/dist` in the same PR (`npm run build:action`).
+2. **Fix PR.** When the fix is ready, open it against `main` as a `fix:` commit (never `fix!:`, which the
+   title check refuses; if it changes behaviour users rely on, say in the pull request what they must change). A fix to the Action rebuilds and commits `action/dist` in the same PR (`npm run build:action`).
    Every required check runs, as on any pull request; none is skipped. Merge it as soon as they pass, to keep the
    window between the public fix and the release short.
 3. **Dependency cooldowns don't hold a fix back.** The cooldowns in `.github/dependabot.yml` delay only
