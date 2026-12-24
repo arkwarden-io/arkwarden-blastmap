@@ -239,8 +239,7 @@ permission:
       # ...
       - uses: arkwarden-io/arkwarden-blastmap@<full commit SHA> # v0.2.9 x-release-please-version
         with:
-          architecture: blastmap.arch.json
-          sarif: sarif/*.sarif
+          # ... those of the map job above, plus:
           cloud-upload: auto
 ```
 

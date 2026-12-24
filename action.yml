@@ -190,8 +190,9 @@ outputs:
 runs:
   using: composite
   steps:
-    # The engine runs in-process from the committed bundle (no install, no network but the
-    # GitHub API). Inputs reach it through the environment, never through the script text.
+    # The engine runs in-process from the committed bundle (no install; no network but the
+    # GitHub API, and ArkWarden Cloud when cloud-upload is on). Inputs reach it through the
+    # environment, never through the script text.
     - id: blastmap
       shell: bash
       env:
