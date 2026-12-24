@@ -3,7 +3,8 @@
 ArkWarden Blastmap places security findings from scanners (SARIF) on an architecture map and traces how
 each one spreads. This repository is the engine, the viewer, the command line and the GitHub Action. It
 runs no hosted service. The engine, the viewer and the CLI make no network requests and need no
-credentials; the Action calls the GitHub API with the job's token. The maps it writes are often shared,
+credentials; the Action calls the GitHub API with the job's token, and sends the blast document to
+ArkWarden Cloud only when `cloud-upload` is turned on. The maps it writes are often shared,
 and they describe weaknesses in someone's system, so we take vulnerabilities in how it reads input,
 handles the token and publishes those maps seriously.
 

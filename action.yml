@@ -13,7 +13,7 @@ branding:
 #   contents: read        the checkout, and the base commit's architecture file on a pull request
 #   actions: read         base: artifact on a pull request (finding the base branch's run and downloading its artifact)
 #   pull-requests: write  the pull-request comment (a fork's pull request gets a read-only token; the comment is then skipped with a warning)
-#   id-token: write       the upload to ArkWarden Cloud (cloud-upload); without it, `auto` skips the upload with a notice and `true` fails
+#   id-token: write       only when cloud-upload is `auto` or `true` (off by default): the upload to ArkWarden Cloud
 #
 # On a PUBLIC repository anyone can read a pull-request comment and a run's job summary, and any
 # signed-in GitHub user can download its artifacts. The defaults therefore publish counts only
@@ -127,14 +127,15 @@ inputs:
     description: >-
       Send the blast document (the head's findings, as the `blastmap-document` artifact holds them) to
       ArkWarden Cloud, filed under the repository, commit and ref the job's GitHub OIDC token proves.
+      `false`, the default, sends nothing and needs no `id-token: write`.
       `auto` uploads when the job can request that token (`permissions: id-token: write`) and only
       warns when Cloud refuses, so a run is never failed by it: a pull request from a fork, which
       gets no token, is skipped with a notice. `true` fails the step when Cloud does not keep the
-      document, with Cloud's error text. `false` sends nothing. A private repository takes a place
+      document, with Cloud's error text. A private repository takes a place
       under the plan's private-repository limit; a public repository's document is free, and Cloud
       shows its findings to members only.
     required: false
-    default: auto
+    default: "false"
   cloud-url:
     description: >-
       The ArkWarden Cloud to send to. https only (http for localhost), and only arkwarden.io, a

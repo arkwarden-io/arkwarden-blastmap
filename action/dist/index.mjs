@@ -22729,7 +22729,7 @@ function readInputs(env) {
     planSummary: oneOf("plan-summary", input2(env, "plan-summary") ?? "comment", ["comment", "off"]),
     planDetail: oneOf("plan-detail", input2(env, "plan-detail") ?? "auto", ["auto", "full", "counts"]),
     githubToken: input2(env, "github-token"),
-    cloudUpload: oneOf("cloud-upload", input2(env, "cloud-upload") ?? "auto", ["auto", "true", "false"]),
+    cloudUpload: oneOf("cloud-upload", input2(env, "cloud-upload") ?? "false", ["auto", "true", "false"]),
     cloudUrl: input2(env, "cloud-url") ?? DEFAULT_CLOUD_URL,
     failOn: oneOf("fail-on", input2(env, "fail-on") ?? "none", ["none", "new-critical", "new-high"]),
     onMissingBase: oneOf("on-missing-base", input2(env, "on-missing-base") ?? "fail", ["warn", "fail", "treat-all-as-new"]),
