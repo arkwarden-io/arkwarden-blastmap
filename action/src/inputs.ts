@@ -105,7 +105,7 @@ export function readInputs(env: Readonly<Record<string, string | undefined>>): I
     planSummary: oneOf("plan-summary", input(env, "plan-summary") ?? "comment", ["comment", "off"] as const),
     planDetail: oneOf("plan-detail", input(env, "plan-detail") ?? "auto", ["auto", "full", "counts"] as const),
     githubToken: input(env, "github-token"),
-    cloudUpload: oneOf("cloud-upload", input(env, "cloud-upload") ?? "auto", ["auto", "true", "false"] as const),
+    cloudUpload: oneOf("cloud-upload", input(env, "cloud-upload") ?? "false", ["auto", "true", "false"] as const),
     cloudUrl: input(env, "cloud-url") ?? DEFAULT_CLOUD_URL,
     failOn: oneOf("fail-on", input(env, "fail-on") ?? "none", ["none", "new-critical", "new-high"] as const),
     onMissingBase: oneOf("on-missing-base", input(env, "on-missing-base") ?? "fail", ["warn", "fail", "treat-all-as-new"] as const),

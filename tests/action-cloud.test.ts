@@ -186,9 +186,11 @@ describe("the upload to ArkWarden Cloud (cloud.ts)", () => {
 });
 
 describe("the cloud inputs and the fork check", () => {
-  it("defaults to auto and https://arkwarden.io, and rejects another value", () => {
+  it("defaults to false and https://arkwarden.io, and rejects another value", () => {
     const base = { INPUT_ARCHITECTURE: "a.json", INPUT_SARIF: "*.sarif" };
-    assert.deepEqual([readInputs(base).cloudUpload, readInputs(base).cloudUrl], ["auto", "https://arkwarden.io"]);
+    assert.deepEqual([readInputs(base).cloudUpload, readInputs(base).cloudUrl], ["false", "https://arkwarden.io"]);
+    assert.match(readFileSync(new URL("../action.yml", import.meta.url), "utf8"), /\n {2}cloud-upload:\n(?: {4}.*\n)*? {4}default: "false"\n/);
+    assert.equal(readInputs({ ...base, INPUT_CLOUD_UPLOAD: "auto" }).cloudUpload, "auto");
     assert.equal(readInputs({ ...base, INPUT_CLOUD_UPLOAD: "false", INPUT_CLOUD_URL: "http://localhost:3000" }).cloudUrl, "http://localhost:3000");
     assert.throws(() => readInputs({ ...base, INPUT_CLOUD_UPLOAD: "yes" }), /cloud-upload must be "auto", "true", "false"/);
   });
@@ -229,6 +231,7 @@ async function runWithCloud(options: { event?: string; payload?: unknown; inputs
       INPUT_SARIF: "checkout-platform/sarif/*.sarif",
       INPUT_BASE: "none",
       INPUT_COMMENT: "off",
+      INPUT_CLOUD_UPLOAD: "auto",
       ...OIDC_ENV,
       ...options.env,
       ...options.inputs,
@@ -296,6 +299,13 @@ describe("the Action's run with the upload", () => {
     const r = await runWithCloud({ answer: () => new Error("socket hang up") });
     assert.equal(r.code, 0);
     assert.match(r.log, /::warning::the upload to ArkWarden Cloud failed: the upload to https:\/\/arkwarden\.io failed: socket hang up/);
+  });
+
+  it("sends nothing and asks for no token by default", async () => {
+    const r = await runWithCloud({ inputs: { INPUT_CLOUD_UPLOAD: "" } });
+    assert.equal(r.code, 0);
+    assert.equal(r.net.calls.length, 0);
+    assert.equal(r.value("cloud-status"), "skipped");
   });
 
   it("sends nothing with cloud-upload: false, and fails on a bad cloud-url only when it is used", async () => {

@@ -53,8 +53,9 @@ findings gate in the comment; [Other scanners](#other-scanners) feeds any SARIF
 in instead. It uses two jobs. `scan` runs `terraform init` and the scanners over
 the pull request's code, so it gets read access to the repository and nothing
 else. `map` takes Scan's SARIF as an artifact and runs no code from the pull
-request, so it alone holds the token permissions: the comment, the code-scanning
-upload and `id-token: write`, which sends the blast document to ArkWarden Cloud. Replace each
+request, so it alone holds the token permissions: the comment and the code-scanning
+upload. Nothing is sent to ArkWarden Cloud unless you ask for it: see
+[ArkWarden Cloud](#arkwarden-cloud). Replace each
 `<full commit SHA>` with the commit the release tag points at, shown on its release page.
 
 ```yaml
@@ -106,7 +107,6 @@ jobs:
       contents: read
       actions: read          # find and download the base branch's blast document
       pull-requests: write   # the sticky comment
-      id-token: write        # send the blast document to ArkWarden Cloud (cloud-upload)
       security-events: write # upload the SARIF to code scanning
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -212,7 +212,7 @@ document it saves as the base. Skips that a scanner applies before it writes SAR
 | `plan-detail` | `auto` | `full` lists each change, what it affects and what it opens; `counts` says how many were replaced, updated, created and deleted. `auto` is `full` on private and internal repositories and `counts` on public ones. |
 | `document-artifact` | `auto` | What the `blastmap-document` base artifact holds: `full` (every finding in full) or `redacted` (fingerprints and severities only). `auto` is `full` on private and internal repositories and `redacted` on public ones. |
 | `publish-map` | `auto` | `true`, `false`; `auto` uploads the HTML map as the `blastmap-map` artifact on private and internal repositories only. |
-| `cloud-upload` | `auto` | `true`, `false`; `auto` sends the blast document to ArkWarden Cloud when the job has `id-token: write`, and only warns when Cloud refuses it. `true` fails the step when Cloud does not keep it. See [ArkWarden Cloud](#arkwarden-cloud). |
+| `cloud-upload` | `false` | `false`, `auto`, `true`; `false` sends nothing. `auto` sends the blast document to ArkWarden Cloud when the job has `id-token: write`, and only warns when Cloud refuses it. `true` fails the step when Cloud does not keep it. See [ArkWarden Cloud](#arkwarden-cloud). |
 | `cloud-url` | `https://arkwarden.io` | The Cloud to send to: https (http for localhost), on arkwarden.io, a subdomain, localhost or a host in `API_ALLOWED_HOSTS`. |
 | `fail-on` | `none` | `new-critical` or `new-high` fails the step when the pull request introduces such a finding. With no base to compare with, `on-missing-base` decides. |
 | `on-missing-base` | `fail` | What `fail-on` does on a pull request with no base document (a first run, an expired artifact, no `actions: read`, a renamed workflow, `base: none`): `fail` fails the step with the reason, `treat-all-as-new` counts every open finding as new, `warn` warns and passes. Not used outside a pull request. |
@@ -227,20 +227,36 @@ counted), `compared`, `comment` and `details` (what was published),
 
 ### ArkWarden Cloud
 
-With `id-token: write` the Action sends the head's blast document (`blast.document/v2`,
+The upload is off by default. To turn it on, set the input and give the job the token
+permission:
+
+```yaml
+  map:
+    permissions:
+      # ... those of the map job above, plus:
+      id-token: write        # send the blast document to ArkWarden Cloud
+    steps:
+      # ...
+      - uses: arkwarden-io/arkwarden-blastmap@<full commit SHA> # v0.2.9 x-release-please-version
+        with:
+          # ... those of the map job above, plus:
+          cloud-upload: auto
+```
+
+The Action then sends the head's blast document (`blast.document/v2`,
 the findings of the checked-out commit, not the comparison) to
 [ArkWarden Cloud](https://arkwarden.io), gzip-compressed, to `POST /api/v1/ingest/blastmap`.
 Cloud reads the repository, the commit and the ref from the job's GitHub OIDC token, so a
 pull request's document is kept under its own ref and never replaces the default branch's.
-It uploads on every visibility and every event except a pull request from a fork, which
+It then uploads on every visibility and every event except a pull request from a fork, which
 gets no token and is skipped with a notice. A public repository's document is free; a
 private repository's takes a place under the plan's private-repository limit.
 
-- `cloud-upload: auto` (the default) never fails the step. A job without
+- `cloud-upload: auto` never fails the step. A job without
   `id-token: write` is skipped with a notice, and a refusal (a private repository over the
   plan's limit is a 402) is a warning with Cloud's own text.
 - `cloud-upload: true` fails the step on anything but a kept document, with that text.
-- `cloud-upload: false` sends nothing.
+- `cloud-upload: false` (the default) sends nothing and asks for no token.
 
 `cloud-status` is `created`, `replayed` (the same document again), `replaced` (a different
 one for that commit and ref), `refused`, `failed` or `skipped`; `cloud-document-id` is the id
