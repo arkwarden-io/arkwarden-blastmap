@@ -803,6 +803,7 @@ function select(id: string | null): void {
   state.selectedChange = null;
   state.explicitNone = id === null;
   update();
+  reveal(findings.find((f) => f.id === id)?.component);
 }
 
 function selectChange(i: number | null): void {
@@ -813,6 +814,18 @@ function selectChange(i: number | null): void {
   state.explicitNone = true;
   update();
   if (fromRow && i !== null) document.querySelector<HTMLElement>(`[data-change="${i}"]`)?.focus();
+  reveal(i === null ? null : changes[i]?.component);
+}
+
+/** On a narrow screen the map scrolls sideways: brings the picked component's card into view, the page staying where it is. */
+function reveal(id: string | null | undefined): void {
+  const card = id == null ? null : layers.nodes.querySelector(`[data-node-id="${CSS.escape(id)}"] rect.card`);
+  if (!card) return;
+  const wrap = $(".canvas-wrap");
+  const [c, w] = [card.getBoundingClientRect(), wrap.getBoundingClientRect()];
+  if (c.left >= w.left && c.right <= w.right) return;
+  const behavior = matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+  wrap.scrollBy({ left: c.left + c.width / 2 - (w.left + w.width / 2), behavior });
 }
 
 function update(): void {

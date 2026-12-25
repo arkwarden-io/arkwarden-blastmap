@@ -450,13 +450,20 @@ svg.map.panning { cursor: grabbing; }
     const many = roots.length > 1;
     const why = { "not-complete": "Terraform reported it as incomplete", deferred: "some changes are deferred to a later run", errored: "it stopped with an error" };
     const out = roots.filter((r) => r.incomplete?.length).map((r) => `Incomplete plan${many ? ` for ${r.label}` : ""}: ${(r.incomplete ?? []).map((i) => why[i]).join(", ")}. The changes here may not be all of them.`);
-    const cut = (document2.changes ?? []).filter((c) => c.truncated && !c.deposed).length;
-    if (cut) out.push(`Plan detail cut on ${cut} change${cut > 1 ? "s" : ""}: a rule that is not listed may open access.`);
+    const cut = (document2.changes ?? []).filter((c) => !c.deposed && (c.truncated || c.values?.some((v) => v.before_hidden || v.after_hidden))).length;
+    if (cut) out.push(`Plan detail cut or hidden on ${cut} change${cut > 1 ? "s" : ""}: a rule that is not shown may open access.`);
     return out;
   }
   function valueText(v) {
-    const one = (x) => x === void 0 ? "not set" : Array.isArray(x) ? x.map(String).join(", ") || "none" : String(x);
-    return `${one(v.before)} \u2192 ${v.unknown ? "known after apply" : one(v.after)}`;
+    const one = (x, hidden) => {
+      if (x !== void 0) return Array.isArray(x) ? x.map(String).join(", ") || "none" : String(x);
+      if (hidden === void 0) return "not set or not shown";
+      return hidden ? "hidden (sensitive or too long)" : "not set";
+    };
+    const before = one(v.before, v.before_hidden);
+    if (v.unknown) return `${before} \u2192 known after apply`;
+    if (v.before !== void 0 && JSON.stringify(v.before) === JSON.stringify(v.after)) return `${before} (unchanged)`;
+    return `${before} \u2192 ${one(v.after, v.after_hidden)}`;
   }
 
   // packages/viewer/src/layout.ts
@@ -1420,6 +1427,7 @@ ${bar}`;
     state.selectedChange = null;
     state.explicitNone = id === null;
     update();
+    reveal(findings.find((f) => f.id === id)?.component);
   }
   function selectChange(i) {
     const fromRow = document.activeElement?.hasAttribute("data-change");
@@ -1428,6 +1436,16 @@ ${bar}`;
     state.explicitNone = true;
     update();
     if (fromRow && i !== null) document.querySelector(`[data-change="${i}"]`)?.focus();
+    reveal(i === null ? null : changes[i]?.component);
+  }
+  function reveal(id) {
+    const card = id == null ? null : layers.nodes.querySelector(`[data-node-id="${CSS.escape(id)}"] rect.card`);
+    if (!card) return;
+    const wrap = $(".canvas-wrap");
+    const [c, w] = [card.getBoundingClientRect(), wrap.getBoundingClientRect()];
+    if (c.left >= w.left && c.right <= w.right) return;
+    const behavior = matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+    wrap.scrollBy({ left: c.left + c.width / 2 - (w.left + w.width / 2), behavior });
   }
   function update() {
     const visible = visibleFindings();

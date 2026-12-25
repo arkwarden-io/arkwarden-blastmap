@@ -174,12 +174,16 @@ export const MAX_PLAN_VALUES = 100;
 
 const planScalar = z.union([z.string().max(256), z.number(), z.boolean(), z.null()]);
 
+const hidden = () => z.boolean().optional();
+
 /** One allow-listed attribute of a planned change: its path (`ingress[0].cidr_blocks`) and the value before and after. A value Terraform marks sensitive is never here. */
 const planValueSchema = z.object({
   path: z.string().min(1).max(256),
   before: z.union([planScalar, z.array(planScalar).max(64)]).optional(),
   after: z.union([planScalar, z.array(planScalar).max(64)]).optional(),
   unknown: z.literal(true).optional().describe("The value is known only after apply; `after` is then absent."),
+  before_hidden: hidden().describe("Set when `before` is absent: true if the value was withheld (sensitive, too long or not a plain value), false if the attribute was not set. Missing in an older document, which does not say."),
+  after_hidden: hidden().describe("As `before_hidden`, for `after`; not set when `unknown` is."),
 });
 export type PlanValue = z.infer<typeof planValueSchema>;
 

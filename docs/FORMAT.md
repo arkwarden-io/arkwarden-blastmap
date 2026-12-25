@@ -213,7 +213,7 @@ them drops them, so the document stays `blast.document/v2`.
 | `changes[].replace_order` | For a `replace`: `delete-first` (downtime) or `create-first` (`create_before_destroy`). |
 | `changes[].reason` | Terraform's `action_reason`, such as `replace_because_cannot_update`. `forces_replacement` lists the attributes that force it. |
 | `changes[].changed` | The names of the attributes that change, never their values. |
-| `changes[].values[]` | `{ path, before?, after?, unknown? }` for a short allow-list of exposure attributes: CIDR blocks, ports, protocols, public-access and encryption flags. `unknown: true` is a value known only after apply. A value Terraform marks sensitive is never here. |
+| `changes[].values[]` | `{ path, before?, after?, unknown?, before_hidden?, after_hidden? }` for a short allow-list of exposure attributes: CIDR blocks, ports, protocols, public-access and encryption flags. `unknown: true` is a value known only after apply. A value Terraform marks sensitive is never here: a side with no value has `before_hidden` or `after_hidden`, `true` when it was withheld (sensitive, too long or not a plain value) and `false` when the attribute was not set. An older document has neither. |
 | `changes[].drift` | `true` for a change outside Terraform: the plan's `resource_drift`. |
 | `changes[].component` | The component the address binds to, through `components[].match.resources` (module paths and keys fold to the configured address; a resource no component lists falls back to its module call, `module.app`). `null` lists it as not on the map. |
 | `changes[].affected` | For a `delete` or `replace`: the components connected to the component, one hop either way. |

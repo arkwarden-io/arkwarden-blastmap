@@ -51,7 +51,39 @@ test("an incomplete plan and cut values are said, never passed over", () => {
 
 test("a value unknown until apply is not guessed", () => {
   assert.equal(valueText({ path: "acl", before: "private", unknown: true }), "private → known after apply");
-  assert.equal(valueText({ path: "cidr_blocks", after: ["0.0.0.0/0"] }), "not set → 0.0.0.0/0");
+  assert.equal(valueText({ path: "cidr_blocks", before_hidden: false, after: ["0.0.0.0/0"] }), "not set → 0.0.0.0/0");
+  assert.equal(valueText({ path: "publicly_accessible", before: false, after: false }), "false (unchanged)");
+});
+
+test("a withheld value is said to be hidden, an absent one not set, and an older document neither", () => {
+  const plan = planFixture("orders.plan.json");
+  plan.resource_drift = [];
+  const long = `canary-${"x".repeat(300)}`;
+  const masked = { publicly_accessible: true };
+  plan.resource_changes = [
+    {
+      address: "aws_db_instance.orders",
+      type: "aws_db_instance",
+      change: {
+        actions: ["update"],
+        before: { publicly_accessible: "canary-secret", acl: long, port: 1 },
+        after: { publicly_accessible: "canary-secret", acl: "private", port: 2, storage_encrypted: true },
+        after_unknown: {},
+        before_sensitive: masked,
+        after_sensitive: masked,
+      },
+    },
+  ];
+  const digest = digestPlan(redactPlan(plan));
+  assert.equal(JSON.stringify(digest).includes("canary"), false);
+  const text = Object.fromEntries((digest.changes[0]?.values ?? []).map((v) => [v.path, valueText(v)]));
+  const hidden = "hidden (sensitive or too long)";
+  assert.equal(text.publicly_accessible, `${hidden} → ${hidden}`);
+  assert.equal(text.acl, `${hidden} → private`);
+  assert.equal(text.storage_encrypted, "not set → true");
+  assert.equal(valueText({ path: "acl", after: "private" }), "not set or not shown → private");
+  const changes = digest.changes.map((c) => ({ root: "r", ...c }));
+  assert.match(planWarnings({ changes, plan: { roots: [{ label: "r" }] } })[0] ?? "", /^Plan detail cut or hidden on 1 change:/);
 });
 
 test("the map's page has the change list and its legend", () => {

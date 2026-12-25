@@ -36,6 +36,7 @@
       "forces_replacement": ["engine_version"],
       "values": [
         { "path": "publicly_accessible", "before": false, "after": true },
+        { "path": "acl", "before_hidden": true, "after_hidden": false },
         { "path": "ingress[0].cidr_blocks", "before": ["10.0.0.0/8"], "after": ["0.0.0.0/0", null, 22] },
         { "path": "port", "before": 5432, "unknown": true }
       ],

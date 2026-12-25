@@ -95,13 +95,21 @@ export function planWarnings(document: Pick<BlastDocument, "plan" | "changes">):
   const out = roots
     .filter((r) => r.incomplete?.length)
     .map((r) => `Incomplete plan${many ? ` for ${r.label}` : ""}: ${(r.incomplete ?? []).map((i) => why[i]).join(", ")}. The changes here may not be all of them.`);
-  const cut = (document.changes ?? []).filter((c) => c.truncated && !c.deposed).length;
-  if (cut) out.push(`Plan detail cut on ${cut} change${cut > 1 ? "s" : ""}: a rule that is not listed may open access.`);
+  const cut = (document.changes ?? []).filter((c) => !c.deposed && (c.truncated || c.values?.some((v) => v.before_hidden || v.after_hidden))).length;
+  if (cut) out.push(`Plan detail cut or hidden on ${cut} change${cut > 1 ? "s" : ""}: a rule that is not shown may open access.`);
   return out;
 }
 
 /** A value before and after, as the detail panel shows it. */
 export function valueText(v: NonNullable<PlanChange["values"]>[number]): string {
-  const one = (x: unknown) => (x === undefined ? "not set" : Array.isArray(x) ? x.map(String).join(", ") || "none" : String(x));
-  return `${one(v.before)} → ${v.unknown ? "known after apply" : one(v.after)}`;
+  const one = (x: unknown, hidden: boolean | undefined) => {
+    if (x !== undefined) return Array.isArray(x) ? x.map(String).join(", ") || "none" : String(x);
+    if (hidden === undefined) return "not set or not shown";
+    return hidden ? "hidden (sensitive or too long)" : "not set";
+  };
+  const before = one(v.before, v.before_hidden);
+  if (v.unknown) return `${before} → known after apply`;
+  // Only two values that are there can be called the same: two hidden ones may differ.
+  if (v.before !== undefined && JSON.stringify(v.before) === JSON.stringify(v.after)) return `${before} (unchanged)`;
+  return `${before} → ${one(v.after, v.after_hidden)}`;
 }
