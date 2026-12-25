@@ -58,6 +58,8 @@ function pairs(t: Map<string, string>): [string, string, Rgb, Rgb][] {
   for (const tone of TONES) for (const text of ["ink", "muted"]) add(text, `${tone} card`, v(text), mix(v(`${tone}-stroke`), 0.13, v("mask")));
   // Dark text on filled severity and change tags (badges, the row letter, the passport tag).
   for (const fill of [...SEVERITIES.map((s) => `sev-${s}`), "frontend-stroke", "backend-stroke"]) add("canvas", fill, v("canvas"), v(fill));
+  // A changing card, tinted by its action (`--act-*` points at a tone), and a change's tag in the list and passport.
+  for (const tone of ["backend", "cloud", "messagebus", "security"]) for (const text of ["ink", "muted"]) add(text, `changing ${tone} card`, v(text), mix(v(`${tone}-stroke`), 0.18, v("mask")));
   // A boundary's label on its chip.
   add("boundary label", "boundary chip", mix(v("cloud-stroke"), 0.8, v("ink")), mix(v("cloud-stroke"), 0.1, v("mask")));
   return out;

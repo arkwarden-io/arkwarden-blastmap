@@ -34,6 +34,12 @@
   --sev-medium: #facc15;
   --sev-low: #60a5fa;
 
+  /* What a plan does to a component: always beside its sign and word, never alone. */
+  --act-create: var(--backend-stroke);
+  --act-update: var(--cloud-stroke);
+  --act-replace: var(--messagebus-stroke);
+  --act-delete: var(--security-stroke);
+
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --r-precise: 0.2rem;
   --r-control: 0.5rem;
@@ -84,6 +90,8 @@ button { font: inherit; color: inherit; }
 /* Filter rail */
 .rail { display: flex; flex-direction: column; gap: 1.1rem; }
 .group { display: flex; flex-direction: column; gap: 0.5rem; }
+.group[hidden], .legend span[hidden] { display: none; }
+.split { display: flex; justify-content: space-between; }
 .chips { display: flex; flex-wrap: wrap; gap: 0.35rem; }
 .chip {
   display: inline-flex; align-items: center; gap: 0.4rem; cursor: pointer;
@@ -131,6 +139,28 @@ button { font: inherit; color: inherit; }
 }
 .empty { color: var(--subtle); padding: 0.5rem 0; }
 .subhead { margin-top: 0.4rem; }
+
+/* Planned changes */
+.act {
+  display: inline-block; font-size: 0.625rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  white-space: nowrap; padding: 0.05rem 0.35rem; border-radius: var(--r-precise); color: var(--ink);
+  border: 1px solid var(--a, var(--lane-stroke)); background: color-mix(in srgb, var(--a, var(--lane-stroke)) 18%, transparent);
+}
+.act.create { --a: var(--act-create); }
+.act.update { --a: var(--act-update); }
+.act.replace { --a: var(--act-replace); }
+.act.delete { --a: var(--act-delete); }
+.change {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 0.2rem; flex: none; text-align: left; cursor: pointer;
+  border: 1px solid transparent; background: transparent; border-radius: var(--r-control); padding: 0.45rem 0.5rem;
+  transition: background var(--t), border-color var(--t);
+}
+.change:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.change[aria-current="true"] { border-color: var(--frontend-stroke); background: color-mix(in srgb, var(--frontend-stroke) 9%, transparent); }
+.change .t { font-weight: 600; overflow-wrap: anywhere; }
+.change .m { color: var(--subtle); font-size: 0.6875rem; overflow-wrap: anywhere; }
+.warning { margin: 0; padding: 0.45rem 0.5rem; border: 1px dashed var(--act-update); border-radius: var(--r-control); }
+.warning + .warning { margin-top: 0.35rem; }
 
 /* Canvas */
 .stage { padding: 1rem; overflow: hidden; }
@@ -185,6 +215,21 @@ svg.map.panning { cursor: grabbing; }
 .badge:hover rect, .badge:focus-visible rect { stroke: var(--ink); }
 .badge:focus { outline: none; }
 
+.mark { transition: opacity var(--t); }
+.map.has-sel .mark.dim { opacity: 0.3; }
+.affected-ring { fill: none; stroke: var(--muted); stroke-width: 1.5px; stroke-dasharray: 11 4 2 4; }
+.affected-tag rect { fill: var(--mask); stroke: var(--muted); stroke-width: 1px; }
+.act-tag { cursor: pointer; }
+.act-tag:focus { outline: none; }
+.act-tag rect { stroke-width: 1.25px; }
+.act-tag.create rect { fill: var(--mask); stroke: var(--act-create); }
+.act-tag.update rect { fill: var(--mask); stroke: var(--act-update); }
+.act-tag.replace rect { fill: var(--mask); stroke: var(--act-replace); }
+.act-tag.delete rect { fill: var(--mask); stroke: var(--act-delete); }
+.act-tag:hover rect, .act-tag:focus-visible rect { stroke: var(--ink); stroke-width: 2px; }
+.act-tag text, .affected-tag text { font-size: 9px; font-weight: 700; letter-spacing: 0.04em; fill: var(--ink); }
+.act-tag .warn { fill: none; stroke: var(--ink); stroke-width: 1.2px; stroke-linejoin: round; stroke-linecap: round; }
+
 .legend { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; margin: 0.9rem 0.25rem 0; color: var(--muted); }
 .legend span { display: inline-flex; align-items: center; gap: 0.45rem; }
 .legend i { display: inline-block; }
@@ -194,6 +239,9 @@ svg.map.panning { cursor: grabbing; }
 .legend .ln.dot { border-top-style: dotted; }
 .legend .ring { width: 0.85rem; height: 0.85rem; border-radius: 3px; border: 2px solid var(--muted); box-shadow: 0 0 6px var(--muted); }
 .legend .ring.risk { border-style: dashed; box-shadow: none; }
+.legend .ring.affected { border: 2px dotted var(--muted); box-shadow: none; }
+.legend b.act { font-size: 0.5625rem; }
+.legend .plan-key:not([hidden]):has(b) { flex-wrap: wrap; }
 
 /* Passport (detail) */
 .passport { columns: 2 20rem; column-gap: 2.5rem; }
@@ -205,6 +253,9 @@ svg.map.panning { cursor: grabbing; }
 .kv { display: grid; grid-template-columns: 5.5rem 1fr; gap: 0.3rem 0.75rem; }
 .kv dt { color: var(--subtle); }
 .kv dd { margin: 0; overflow-wrap: anywhere; }
+.values { margin: 0; }
+.values dt { color: var(--subtle); overflow-wrap: anywhere; }
+.values dd { margin: 0 0 0.35rem; overflow-wrap: anywhere; }
 .loc { color: var(--frontend-stroke); }
 .note { color: var(--muted); margin: 0; }
 .chain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; }
@@ -299,8 +350,13 @@ svg.map.panning { cursor: grabbing; }
       <label class="toggle"><input type="checkbox" id="group"> Group by resource</label>
     </div>
     <input class="search" id="q" type="search" placeholder="Filter by rule, file, component…" aria-label="Filter findings">
+    <div class="group" id="g-plan" hidden>
+      <div class="label split"><span>Planned changes</span><span id="change-count"></span></div>
+      <div id="plan-warnings"></div>
+      <div class="list" id="changes"></div>
+    </div>
     <div class="group">
-      <div class="label" style="display:flex;justify-content:space-between"><span>Findings</span><span id="list-count"></span></div>
+      <div class="label split"><span>Findings</span><span id="list-count"></span></div>
       <div class="list" id="list"></div>
     </div>
   </aside>
@@ -326,6 +382,9 @@ svg.map.panning { cursor: grabbing; }
       <span><i class="ln dot"></i>Inferred</span>
       <span><i class="ring"></i>Where it starts</span>
       <span><i class="ring risk"></i>At risk</span>
+      <span class="plan-key" hidden><b class="act create">+ create</b><b class="act update">~ update</b><b class="act replace">-/+ replace</b><b class="act delete">- delete</b>Planned change</span>
+      <span class="plan-key" hidden><i class="ring affected"></i>Affected by the plan</span>
+      <span class="plan-key" hidden><svg width="12" height="11" viewBox="0 0 12 11" aria-hidden="true"><path d="M6 1l5 9H1z M6 4.5v2.5 M6 8v.5" fill="none" stroke="currentColor"/></svg>Changing, with an open high or critical finding</span>
     </div>
   </section>
   <aside class="panel passport" id="passport" aria-label="Finding detail" aria-live="polite"></aside>
@@ -334,6 +393,72 @@ svg.map.panning { cursor: grabbing; }
 <script>
 "use strict";
 (() => {
+  // packages/viewer/src/changes.ts
+  var LIVE_ACTIONS = ["delete", "replace", "update", "create"];
+  var ACTION_SIGN = { delete: "-", replace: "-/+", update: "~", create: "+" };
+  var liveAction = (c) => c.drift || c.deposed ? void 0 : LIVE_ACTIONS.includes(c.action) ? c.action : void 0;
+  function actionWord(c) {
+    if (c.drift) return c.action === "delete" ? "deleted outside Terraform" : "changed outside Terraform";
+    if (c.deposed) return "deposed object";
+    if (c.action === "no-op") return c.importing ? "import" : "move";
+    return c.action;
+  }
+  function componentMarks(changes2) {
+    const marks2 = /* @__PURE__ */ new Map();
+    const at = (id) => {
+      let mark = marks2.get(id);
+      if (!mark) {
+        mark = { count: 0, affected: false };
+        marks2.set(id, mark);
+      }
+      return mark;
+    };
+    for (const c of changes2) {
+      const action = liveAction(c);
+      if (!action) continue;
+      for (const id of [...c.affected ?? [], ...c.reaches?.assets ?? []]) if (id !== c.component) at(id).affected = true;
+      if (c.component == null) continue;
+      const mark = at(c.component);
+      mark.count++;
+      if (!mark.action || LIVE_ACTIONS.indexOf(action) < LIVE_ACTIONS.indexOf(mark.action)) mark.action = action;
+    }
+    return marks2;
+  }
+  var tagText = (action, count) => `${ACTION_SIGN[action]} ${action.toUpperCase()}${count > 1 ? ` +${count - 1}` : ""}`;
+  function changeSections(changes2, assets) {
+    const risk = (c) => {
+      const action = liveAction(c);
+      const destroys = action === "delete" || action === "replace";
+      if (destroys && c.component != null && assets.has(c.component)) return 0;
+      if (c.reaches) return 1;
+      return destroys ? 2 : action === "update" ? 3 : 4;
+    };
+    const text = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+    const at = (i) => changes2[i];
+    const byAddress = (a, b) => text(at(a).root, at(b).root) || text(at(a).address, at(b).address);
+    const all = changes2.map((_, i) => i);
+    const live2 = all.filter((i) => liveAction(at(i))).sort((a, b) => risk(at(a)) - risk(at(b)) || byAddress(a, b));
+    return {
+      planned: live2.filter((i) => at(i).component != null),
+      unmapped: live2.filter((i) => at(i).component == null),
+      drift: all.filter((i) => at(i).drift).sort(byAddress),
+      quiet: all.filter((i) => !at(i).drift && !liveAction(at(i))).sort(byAddress)
+    };
+  }
+  function planWarnings(document2) {
+    const roots = document2.plan?.roots ?? [];
+    const many = roots.length > 1;
+    const why = { "not-complete": "Terraform reported it as incomplete", deferred: "some changes are deferred to a later run", errored: "it stopped with an error" };
+    const out = roots.filter((r) => r.incomplete?.length).map((r) => `Incomplete plan${many ? ` for ${r.label}` : ""}: ${(r.incomplete ?? []).map((i) => why[i]).join(", ")}. The changes here may not be all of them.`);
+    const cut = (document2.changes ?? []).filter((c) => c.truncated && !c.deposed).length;
+    if (cut) out.push(`Plan detail cut on ${cut} change${cut > 1 ? "s" : ""}: a rule that is not listed may open access.`);
+    return out;
+  }
+  function valueText(v) {
+    const one = (x) => x === void 0 ? "not set" : Array.isArray(x) ? x.map(String).join(", ") || "none" : String(x);
+    return `${one(v.before)} \u2192 ${v.unknown ? "known after apply" : one(v.after)}`;
+  }
+
   // packages/viewer/src/layout.ts
   var SNAP = 12;
   var STUB = 12;
@@ -627,6 +752,11 @@ ${bar}`;
   var compare = data.compare ?? null;
   var live = (f) => f.change !== "fixed";
   var tools = [...new Set(findings.flatMap(toolsOf))].sort();
+  var changes = data.changes ?? [];
+  var marks = componentMarks(changes);
+  var sections = changeSections(changes, new Set(arch.components.filter((c) => c.asset).map((c) => c.id)));
+  var manyRoots = (data.plan?.roots.length ?? 0) > 1;
+  var weakSpots = (id) => id == null ? [] : findings.filter((f) => f.component === id && f.change !== "fixed" && !f.accepted && SEV_RANK[f.severity] <= SEV_RANK.high);
   var state = {
     sev: new Set(SEVERITIES),
     tools: new Set(tools),
@@ -636,7 +766,9 @@ ${bar}`;
     showAccepted: false,
     query: "",
     selected: null,
-    explicitNone: false,
+    // A plan is what the reader came for: start with its marks on the whole map, not one finding's trace.
+    selectedChange: null,
+    explicitNone: marks.size > 0,
     change: new Set(compare ? ["new", "fixed"] : CHANGES),
     grouped: false
   };
@@ -719,7 +851,7 @@ ${bar}`;
     });
   }
   var map = $("#map");
-  var LAYER_NAMES = ["boundaries", "edges", "faint", "hops", "rings", "nodes", "badges"];
+  var LAYER_NAMES = ["boundaries", "edges", "faint", "hops", "rings", "nodes", "badges", "marks"];
   var layers = Object.fromEntries(LAYER_NAMES.map((n) => [n, svg("g", { class: n })]));
   var extent = { x: 0, y: 0, w: 600, h: 160 };
   function buildMap() {
@@ -780,8 +912,9 @@ ${bar}`;
       const b = box(c);
       const tone = toneOf(c.type);
       const g = svg("g", { class: "node", "data-node-id": c.id, tabindex: 0, role: "button" });
-      const fill = `color-mix(in srgb, var(--${tone}-stroke) 13%, var(--mask))`;
-      const stroke = `color-mix(in srgb, var(--${tone}-stroke) 72%, var(--mask))`;
+      const action = marks.get(c.id)?.action;
+      const fill = action ? `color-mix(in srgb, var(--act-${action}) 18%, var(--mask))` : `color-mix(in srgb, var(--${tone}-stroke) 13%, var(--mask))`;
+      const stroke = action ? `var(--act-${action})` : `color-mix(in srgb, var(--${tone}-stroke) 72%, var(--mask))`;
       g.append(svg("rect", { class: "card", x: b.x, y: b.y, width: b.w, height: b.h, rx: 8, style: `fill:${fill};stroke:${stroke}` }));
       g.append(svg("rect", { x: b.x + 10, y: b.y + 11, width: 6, height: 6, rx: 1.5, style: `fill:var(--${tone}-stroke)` }));
       const kind = svg("text", { class: "kind", x: b.x + 21, y: b.y + 17 });
@@ -800,11 +933,51 @@ ${bar}`;
         }
       });
     }
+    drawMarks();
+  }
+  function pill(x, y, text, cls, warn = false) {
+    const g = svg("g", { class: cls });
+    const w = text.length * 5.9 + 12 + (warn ? 13 : 0);
+    g.append(svg("rect", { x, y, width: w, height: 16, rx: 4 }), svg("text", { x: x + 6, y: y + 11.5 }, text));
+    if (warn) g.append(svg("path", { class: "warn", d: `M${x + w - 11},${y + 3.5} l5,9 h-10 z m0,3.5 v2.5 m0,1.5 v0.5` }));
+    return g;
+  }
+  function drawMarks() {
+    for (const [id, mark] of marks) {
+      if (!byId.has(id)) continue;
+      const b = boxOf(id);
+      const g = svg("g", { class: "mark", "data-node-id": id });
+      if (mark.affected) {
+        g.append(svg("rect", { class: "affected-ring", x: b.x - 9, y: b.y - 9, width: b.w + 18, height: b.h + 18, rx: 15 }));
+        g.append(pill(b.x - 2, b.y - 17, "AFFECTED", "affected-tag"));
+      }
+      if (mark.action) {
+        const weak = weakSpots(id).length > 0;
+        const tag = pill(b.x + 8, b.y + b.h - 8, tagText(mark.action, mark.count), `act-tag ${mark.action}`, weak);
+        tag.setAttribute("tabindex", "0");
+        tag.setAttribute("role", "button");
+        tag.setAttribute("aria-label", `${name(id)}: planned ${mark.action}${mark.count > 1 ? `, ${mark.count} changes` : ""}${weak ? ", has an open high or critical finding" : ""}. Enter shows the change`);
+        const open = () => selectChange(sections.planned.find((i) => changes[i]?.component === id && changes[i]?.action === mark.action) ?? null);
+        tag.addEventListener("click", open);
+        tag.addEventListener("keydown", (ev) => {
+          if (ev instanceof KeyboardEvent && (ev.key === "Enter" || ev.key === " ")) {
+            ev.preventDefault();
+            open();
+          }
+        });
+        g.append(tag);
+      }
+      layers.marks.append(g);
+    }
   }
   var findingsOn = (id, visible) => visible.filter((f) => f.component === id && live(f));
   function selectOnCard(id) {
     const first = findingsOn(id, visibleFindings())[0];
     if (first) select(first.id);
+    else {
+      const change = sections.planned.find((i) => changes[i]?.component === id);
+      if (change !== void 0) selectChange(change);
+    }
   }
   function currentSelection(visible) {
     if (state.selected && visible.some((f) => f.id === state.selected)) return findings.find((f) => f.id === state.selected) ?? null;
@@ -856,11 +1029,14 @@ ${bar}`;
         layers.rings.append(tag);
       }
     }
-    map.classList.toggle("has-sel", Boolean(sel));
-    for (const n of layers.nodes.children) n.classList.toggle("dim", Boolean(sel) && !involved.has(n.getAttribute("data-node-id") ?? ""));
+    const change = state.selectedChange === null ? void 0 : changes[state.selectedChange];
+    if (change?.component != null) for (const id of [change.component, ...change.affected ?? [], ...change.reaches ? [change.reaches.entry, ...change.reaches.assets] : []]) involved.add(id);
+    const focused = Boolean(sel) || involved.size > 0;
+    map.classList.toggle("has-sel", focused);
+    for (const n of [...layers.nodes.children, ...layers.marks.children]) n.classList.toggle("dim", focused && !involved.has(n.getAttribute("data-node-id") ?? ""));
     for (const e of layers.edges.children) {
       const joined = involved.has(e.getAttribute("data-from") ?? "") && involved.has(e.getAttribute("data-to") ?? "");
-      e.classList.toggle("dim", Boolean(sel) && !joined);
+      e.classList.toggle("dim", focused && !joined);
     }
     const perNode = /* @__PURE__ */ new Map();
     for (const f of visible) {
@@ -873,7 +1049,9 @@ ${bar}`;
       const id = n.getAttribute("data-node-id");
       if (id === null) continue;
       const count = perNode.get(id)?.length ?? 0;
-      n.setAttribute("aria-label", `${name(id)}: ${count ? `${count} finding${count > 1 ? "s" : ""}, Enter selects the first` : "no findings shown"}`);
+      const mark = marks.get(id);
+      const planned = [mark?.action ? `planned ${mark.action}` : "", mark?.affected ? "affected by the plan" : ""].filter(Boolean).join(", ");
+      n.setAttribute("aria-label", `${name(id)}: ${planned ? `${planned}; ` : ""}${count ? `${count} finding${count > 1 ? "s" : ""}, Enter selects the first` : "no findings shown"}`);
     }
     for (const [id, list] of perNode) {
       const b = boxOf(id);
@@ -907,8 +1085,10 @@ ${bar}`;
       const hops = hopsOf(sel);
       const nodes = new Set(hops.flatMap((h) => [h.from, h.to]));
       receipt.append("Tracing ", el("b", {}, sel.id), ` \xB7 ${nodes.size || 1} components \xB7 ${hops.length} hops \xB7 `, el("b", {}, `${sel.impact.length}`), " at risk");
+    } else if (change) {
+      receipt.append("Showing ", el("b", {}, change.address), change.component == null ? " \xB7 not on the map" : ` \xB7 ${involved.size} component${involved.size === 1 ? "" : "s"}`);
     } else {
-      receipt.append(state.showAll ? "Every visible path, overlaid" : "Pick a finding to trace it");
+      receipt.append(state.showAll ? "Every visible path, overlaid" : changes.length ? "Pick a change or a finding" : "Pick a finding to trace it");
     }
   }
   function chip(label, pressed, color, count, onClick, extra) {
@@ -988,6 +1168,100 @@ ${bar}`;
     if (unmapped.length) list.append(el("div", { class: "label subhead" }, "Not on the map"), ...unmapped.map(row));
     $("#list-count").textContent = `${visible.length} of ${findings.length}`;
   }
+  function actionTag(c) {
+    const sign = c.drift || c.deposed ? void 0 : ACTION_SIGN[c.action];
+    return el("span", { class: `act ${sign ? c.action : "none"}` }, `${sign ? `${sign} ` : ""}${actionWord(c)}`);
+  }
+  function renderChanges() {
+    if (!data.plan) return;
+    $("#g-plan").hidden = false;
+    $("#plan-warnings").replaceChildren(...planWarnings(data).map((w) => el("p", { class: "warning" }, w)));
+    const list = $("#changes");
+    list.replaceChildren();
+    const row = (i) => {
+      const c = changes[i];
+      const r = el("button", {
+        class: "change",
+        type: "button",
+        "data-change": i,
+        "aria-current": String(state.selectedChange === i),
+        onclick: () => selectChange(state.selectedChange === i ? null : i)
+      });
+      const flags = [
+        c.component == null ? "" : name(c.component),
+        c.reaches ? "opens access" : "",
+        !c.drift && weakSpots(c.component).length ? "open high or critical finding here" : ""
+      ].filter(Boolean);
+      r.append(actionTag(c), el("span", { class: "t" }, c.address));
+      if (flags.length) r.append(el("span", { class: "m" }, flags.join(" \xB7 ")));
+      return r;
+    };
+    const add = (title, indexes) => {
+      if (!indexes.length) return;
+      if (title) list.append(el("div", { class: "label subhead" }, title));
+      if (!manyRoots) return list.append(...indexes.map(row));
+      for (const root of data.plan?.roots ?? []) {
+        const own = indexes.filter((i) => changes[i]?.root === root.label);
+        if (!own.length) continue;
+        const head = el("div", { class: "group-head" });
+        head.append(el("span", {}, root.label), el("span", { class: "n" }, String(own.length)));
+        list.append(head, ...own.map(row));
+      }
+    };
+    add("", sections.planned);
+    add("Not on the map", sections.unmapped);
+    add("Changed outside Terraform", sections.drift);
+    add("Changes nothing live", sections.quiet);
+    if (!changes.length) list.append(el("div", { class: "empty" }, "The plan changes nothing."));
+    $("#change-count").textContent = String(sections.planned.length + sections.unmapped.length);
+  }
+  function renderChangeDetail(p, c) {
+    const head = el("div");
+    const tagline = el("div", { class: "tagline" });
+    tagline.append(actionTag(c), el("span", { class: "label" }, "Planned change"));
+    if (c.drift) tagline.lastElementChild?.replaceChildren("Already happened");
+    head.append(tagline, el("h2", {}, c.address));
+    p.append(head);
+    const kv = el("dl", { class: "kv" });
+    const add = (k, v) => {
+      if (v) kv.append(el("dt", {}, k), el("dd", {}, v));
+    };
+    add("Component", c.component == null ? "Not on the map" : name(c.component));
+    add("Root", c.root);
+    add("Reason", c.reason?.replaceAll("_", " "));
+    add("Order", c.replace_order === "delete-first" ? "The old one is deleted first: expect downtime." : c.replace_order === "create-first" ? "The new one is created first." : void 0);
+    add("Moved from", c.previous_address);
+    add("Changes", c.changed?.join(", "));
+    add("Forced by", c.forces_replacement?.join(", "));
+    p.append(kv);
+    if (c.truncated) p.append(el("p", { class: "note" }, "The plan digest kept only part of this change's values."));
+    const block = (title, ...body) => {
+      const group = el("div", { class: "group" });
+      group.append(el("div", { class: "label" }, title), ...body);
+      p.append(group);
+    };
+    const names = (ids) => {
+      const rl = el("div", { class: "risk-list" });
+      for (const id of ids) rl.append(el("span", { style: "--c:var(--muted)" }, name(id)));
+      return rl;
+    };
+    if (c.values?.length) {
+      const dl = el("dl", { class: "values" });
+      for (const v of c.values) dl.append(el("dt", {}, v.path), el("dd", {}, valueText(v)));
+      block("Exposure settings", dl);
+    }
+    if (c.affected?.length) block("Connected, so affected", names(c.affected));
+    if (c.reaches) {
+      const onward = c.reaches.assets.filter((id) => id !== c.component);
+      block("Opens access", el("p", { class: "note" }, `${name(c.reaches.entry)} reaches it.${onward.length ? " It leads to:" : ""}`), ...onward.length ? [names(onward)] : []);
+    }
+    const weak = c.drift ? [] : weakSpots(c.component);
+    if (weak.length) {
+      const chips = el("div", { class: "chips" });
+      for (const f of weak.slice(0, 12)) chips.append(chip(`${f.id} ${SEV_LETTER[f.severity]}`, false, sevVar(f.severity), void 0, () => select(f.id)));
+      block("Open high or critical findings here", chips);
+    }
+  }
   function fixTask(f) {
     const hops = hopsOf(f);
     return fixTaskText({
@@ -1007,10 +1281,19 @@ ${bar}`;
   function renderPassport(sel) {
     const p = $("#passport");
     p.replaceChildren();
+    const change = state.selectedChange === null ? void 0 : changes[state.selectedChange];
+    if (change) {
+      renderChangeDetail(p, change);
+      return;
+    }
     if (!sel) {
       p.append(
-        el("div", { class: "label" }, "Finding"),
-        el("p", { class: "note" }, "Select a finding from the list or a badge on the map to see where it starts, how it spreads and what it puts at risk.")
+        el("div", { class: "label" }, changes.length ? "Detail" : "Finding"),
+        el(
+          "p",
+          { class: "note" },
+          changes.length ? "Select a planned change or a finding from the list, or a tag or badge on the map, to see what it touches." : "Select a finding from the list or a badge on the map to see where it starts, how it spreads and what it puts at risk."
+        )
       );
       return;
     }
@@ -1125,6 +1408,7 @@ ${bar}`;
         stat(visible.filter((f) => f.change === "new").length, "new", "var(--frontend-stroke)"),
         stat(visible.filter((f) => f.change === "fixed").length, "fixed", "var(--backend-stroke)")
       ] : [],
+      ...data.plan ? [stat(sections.planned.length + sections.unmapped.length, "planned changes")] : [],
       ...!state.showAccepted && accepted ? [stat(accepted, "accepted, hidden")] : [],
       stat(visible.filter((f) => live(f) && f.severity === "critical").length, "critical", sevVar("critical")),
       stat(visible.filter((f) => live(f) && f.exposed).length, "internet-exposed", "var(--security-stroke)"),
@@ -1133,13 +1417,23 @@ ${bar}`;
   }
   function select(id) {
     state.selected = id;
+    state.selectedChange = null;
     state.explicitNone = id === null;
     update();
+  }
+  function selectChange(i) {
+    const fromRow = document.activeElement?.hasAttribute("data-change");
+    state.selected = null;
+    state.selectedChange = i;
+    state.explicitNone = true;
+    update();
+    if (fromRow && i !== null) document.querySelector(`[data-change="${i}"]`)?.focus();
   }
   function update() {
     const visible = visibleFindings();
     const sel = currentSelection(visible);
     renderFilters();
+    renderChanges();
     renderSummary(visible);
     renderList(visible, sel);
     renderMap(visible, sel);
@@ -1251,6 +1545,7 @@ ${bar}`;
   });
   buildMap();
   bindZoom();
+  for (const key of document.querySelectorAll(".plan-key")) key.hidden = !data.plan;
   update();
 })();
 </script>

@@ -359,7 +359,7 @@ or replaced component marks the components connected to it as affected, and a ch
 access (a CIDR of `0.0.0.0/0`, a public flag, a public-access block turned off) records what the
 entry then reaches. The document stays `blast.document/v2`; the new fields are optional
 ([`changes[]` and `plan`](docs/FORMAT.md#changes-and-plan)). The engine's `renderPlanSummary` writes
-them as a plain-language summary, ordered by risk, with no model.
+them as a plain-language summary, ordered by risk, with no model. The map built from it tints each changing component by its action (with the sign `terraform plan` prints beside the word), outlines the affected ones and lists the changes beside the findings.
 
 ### Terraform plans in the Action
 

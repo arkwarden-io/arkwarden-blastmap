@@ -10,8 +10,9 @@
  * (`npm run viewer:gen`), so the constants it needs are its own.
  */
 
-import type { BlastDocument, Change, Component, Evidence, Finding, Severity } from "@arkwarden/blastmap-engine/format";
+import type { BlastDocument, Change, Component, Evidence, Finding, PlanChange, Severity } from "@arkwarden/blastmap-engine/format";
 
+import { ACTION_SIGN, actionWord, changeSections, componentMarks, type LiveAction, planWarnings, tagText, valueText } from "./changes.ts";
 import { bounds, midpoint, nestLevels, pathData, type Pt, type Rect, routeLinks } from "./layout.ts";
 import { estimateWidth, fixTaskText, toneLabel, toneOf, truncate, weakestEvidence } from "./text.ts";
 
@@ -52,6 +53,14 @@ const compare = data.compare ?? null;
 const live = (f: Finding) => f.change !== "fixed";
 const tools = [...new Set(findings.flatMap(toolsOf))].sort();
 
+const changes = data.changes ?? [];
+const marks = componentMarks(changes);
+const sections = changeSections(changes, new Set(arch.components.filter((c) => c.asset).map((c) => c.id)));
+const manyRoots = (data.plan?.roots.length ?? 0) > 1;
+/** The open high and critical findings on a component: a change there lands on a known weakness. */
+const weakSpots = (id: string | null | undefined) =>
+  id == null ? [] : findings.filter((f) => f.component === id && f.change !== "fixed" && !f.accepted && SEV_RANK[f.severity] <= SEV_RANK.high);
+
 const state = {
   sev: new Set<Severity>(SEVERITIES),
   tools: new Set(tools),
@@ -61,7 +70,9 @@ const state = {
   showAccepted: false,
   query: "",
   selected: null as string | null,
-  explicitNone: false,
+  // A plan is what the reader came for: start with its marks on the whole map, not one finding's trace.
+  selectedChange: null as number | null,
+  explicitNone: marks.size > 0,
   change: new Set<Change>(compare ? ["new", "fixed"] : CHANGES),
   grouped: false,
 };
@@ -163,7 +174,7 @@ function fit(node: SVGElement, text: string, max: number, perChar: number): void
 
 // ---------- static map ----------
 const map = $<SVGSVGElement>("#map");
-const LAYER_NAMES = ["boundaries", "edges", "faint", "hops", "rings", "nodes", "badges"] as const;
+const LAYER_NAMES = ["boundaries", "edges", "faint", "hops", "rings", "nodes", "badges", "marks"] as const;
 const layers = Object.fromEntries(LAYER_NAMES.map((n) => [n, svg("g", { class: n })])) as Record<(typeof LAYER_NAMES)[number], SVGElement>;
 /** The whole map, as the viewBox shows it at 100%; zoom and pan move a view inside it. */
 let extent: Rect = { x: 0, y: 0, w: 600, h: 160 };
@@ -230,8 +241,10 @@ function buildMap(): void {
     const b = box(c);
     const tone = toneOf(c.type);
     const g = svg("g", { class: "node", "data-node-id": c.id, tabindex: 0, role: "button" });
-    const fill = `color-mix(in srgb, var(--${tone}-stroke) 13%, var(--mask))`;
-    const stroke = `color-mix(in srgb, var(--${tone}-stroke) 72%, var(--mask))`;
+    const action = marks.get(c.id)?.action;
+    // A changing card is tinted by what happens to it; its tone stays in the small square and word.
+    const fill = action ? `color-mix(in srgb, var(--act-${action}) 18%, var(--mask))` : `color-mix(in srgb, var(--${tone}-stroke) 13%, var(--mask))`;
+    const stroke = action ? `var(--act-${action})` : `color-mix(in srgb, var(--${tone}-stroke) 72%, var(--mask))`;
     g.append(svg("rect", { class: "card", x: b.x, y: b.y, width: b.w, height: b.h, rx: 8, style: `fill:${fill};stroke:${stroke}` }));
     g.append(svg("rect", { x: b.x + 10, y: b.y + 11, width: 6, height: 6, rx: 1.5, style: `fill:var(--${tone}-stroke)` }));
     const kind = svg("text", { class: "kind", x: b.x + 21, y: b.y + 17 });
@@ -251,6 +264,46 @@ function buildMap(): void {
       }
     });
   }
+  drawMarks();
+}
+
+/** A pill of words on a card's edge; `warn` adds a drawn warning triangle. */
+function pill(x: number, y: number, text: string, cls: string, warn = false): SVGElement {
+  const g = svg("g", { class: cls });
+  const w = text.length * 5.9 + 12 + (warn ? 13 : 0);
+  g.append(svg("rect", { x, y, width: w, height: 16, rx: 4 }), svg("text", { x: x + 6, y: y + 11.5 }, text));
+  if (warn) g.append(svg("path", { class: "warn", d: `M${x + w - 11},${y + 3.5} l5,9 h-10 z m0,3.5 v2.5 m0,1.5 v0.5` }));
+  return g;
+}
+
+/** The plan's marks: a tag on every changing card, an outline and a tag on every affected one. */
+function drawMarks(): void {
+  for (const [id, mark] of marks) {
+    if (!byId.has(id)) continue;
+    const b = boxOf(id);
+    const g = svg("g", { class: "mark", "data-node-id": id });
+    if (mark.affected) {
+      g.append(svg("rect", { class: "affected-ring", x: b.x - 9, y: b.y - 9, width: b.w + 18, height: b.h + 18, rx: 15 }));
+      g.append(pill(b.x - 2, b.y - 17, "AFFECTED", "affected-tag"));
+    }
+    if (mark.action) {
+      const weak = weakSpots(id).length > 0;
+      const tag = pill(b.x + 8, b.y + b.h - 8, tagText(mark.action, mark.count), `act-tag ${mark.action}`, weak);
+      tag.setAttribute("tabindex", "0");
+      tag.setAttribute("role", "button");
+      tag.setAttribute("aria-label", `${name(id)}: planned ${mark.action}${mark.count > 1 ? `, ${mark.count} changes` : ""}${weak ? ", has an open high or critical finding" : ""}. Enter shows the change`);
+      const open = () => selectChange(sections.planned.find((i) => changes[i]?.component === id && changes[i]?.action === mark.action) ?? null);
+      tag.addEventListener("click", open);
+      tag.addEventListener("keydown", (ev) => {
+        if (ev instanceof KeyboardEvent && (ev.key === "Enter" || ev.key === " ")) {
+          ev.preventDefault();
+          open();
+        }
+      });
+      g.append(tag);
+    }
+    layers.marks.append(g);
+  }
 }
 
 /** The live findings shown on a card, in list order: what its badge counts. */
@@ -260,6 +313,10 @@ const findingsOn = (id: string, visible: ViewFinding[]) => visible.filter((f) =>
 function selectOnCard(id: string): void {
   const first = findingsOn(id, visibleFindings())[0];
   if (first) select(first.id);
+  else {
+    const change = sections.planned.find((i) => changes[i]?.component === id);
+    if (change !== undefined) selectChange(change);
+  }
 }
 
 // ---------- dynamic render ----------
@@ -317,11 +374,15 @@ function renderMap(visible: ViewFinding[], sel: ViewFinding | null): void {
     }
   }
 
-  map.classList.toggle("has-sel", Boolean(sel));
-  for (const n of layers.nodes.children) n.classList.toggle("dim", Boolean(sel) && !involved.has(n.getAttribute("data-node-id") ?? ""));
+  const change = state.selectedChange === null ? undefined : changes[state.selectedChange];
+  if (change?.component != null) for (const id of [change.component, ...(change.affected ?? []), ...(change.reaches ? [change.reaches.entry, ...change.reaches.assets] : [])]) involved.add(id);
+  const focused = Boolean(sel) || involved.size > 0;
+
+  map.classList.toggle("has-sel", focused);
+  for (const n of [...layers.nodes.children, ...layers.marks.children]) n.classList.toggle("dim", focused && !involved.has(n.getAttribute("data-node-id") ?? ""));
   for (const e of layers.edges.children) {
     const joined = involved.has(e.getAttribute("data-from") ?? "") && involved.has(e.getAttribute("data-to") ?? "");
-    e.classList.toggle("dim", Boolean(sel) && !joined);
+    e.classList.toggle("dim", focused && !joined);
   }
 
   // One badge per component: worst visible severity and the count.
@@ -336,7 +397,9 @@ function renderMap(visible: ViewFinding[], sel: ViewFinding | null): void {
     const id = n.getAttribute("data-node-id");
     if (id === null) continue;
     const count = perNode.get(id)?.length ?? 0;
-    n.setAttribute("aria-label", `${name(id)}: ${count ? `${count} finding${count > 1 ? "s" : ""}, Enter selects the first` : "no findings shown"}`);
+    const mark = marks.get(id);
+    const planned = [mark?.action ? `planned ${mark.action}` : "", mark?.affected ? "affected by the plan" : ""].filter(Boolean).join(", ");
+    n.setAttribute("aria-label", `${name(id)}: ${planned ? `${planned}; ` : ""}${count ? `${count} finding${count > 1 ? "s" : ""}, Enter selects the first` : "no findings shown"}`);
   }
   for (const [id, list] of perNode) {
     const b = boxOf(id);
@@ -371,8 +434,10 @@ function renderMap(visible: ViewFinding[], sel: ViewFinding | null): void {
     const hops = hopsOf(sel);
     const nodes = new Set(hops.flatMap((h) => [h.from, h.to]));
     receipt.append("Tracing ", el("b", {}, sel.id), ` · ${nodes.size || 1} components · ${hops.length} hops · `, el("b", {}, `${sel.impact.length}`), " at risk");
+  } else if (change) {
+    receipt.append("Showing ", el("b", {}, change.address), change.component == null ? " · not on the map" : ` · ${involved.size} component${involved.size === 1 ? "" : "s"}`);
   } else {
-    receipt.append(state.showAll ? "Every visible path, overlaid" : "Pick a finding to trace it");
+    receipt.append(state.showAll ? "Every visible path, overlaid" : changes.length ? "Pick a change or a finding" : "Pick a finding to trace it");
   }
 }
 
@@ -459,6 +524,107 @@ function renderList(visible: ViewFinding[], sel: ViewFinding | null): void {
   $("#list-count").textContent = `${visible.length} of ${findings.length}`;
 }
 
+/** The sign and word of a change, in a box of its action's colour. */
+function actionTag(c: PlanChange): HTMLElement {
+  const sign = c.drift || c.deposed ? undefined : ACTION_SIGN[c.action as LiveAction];
+  return el("span", { class: `act ${sign ? c.action : "none"}` }, `${sign ? `${sign} ` : ""}${actionWord(c)}`);
+}
+
+function renderChanges(): void {
+  if (!data.plan) return;
+  $("#g-plan").hidden = false;
+  $("#plan-warnings").replaceChildren(...planWarnings(data).map((w) => el("p", { class: "warning" }, w)));
+  const list = $("#changes");
+  list.replaceChildren();
+  const row = (i: number) => {
+    const c = changes[i] as PlanChange;
+    const r = el("button", {
+      class: "change",
+      type: "button",
+      "data-change": i,
+      "aria-current": String(state.selectedChange === i),
+      onclick: () => selectChange(state.selectedChange === i ? null : i),
+    });
+    const flags = [
+      c.component == null ? "" : name(c.component),
+      c.reaches ? "opens access" : "",
+      !c.drift && weakSpots(c.component).length ? "open high or critical finding here" : "",
+    ].filter(Boolean);
+    r.append(actionTag(c), el("span", { class: "t" }, c.address));
+    if (flags.length) r.append(el("span", { class: "m" }, flags.join(" · ")));
+    return r;
+  };
+  const add = (title: string, indexes: readonly number[]) => {
+    if (!indexes.length) return;
+    if (title) list.append(el("div", { class: "label subhead" }, title));
+    if (!manyRoots) return list.append(...indexes.map(row));
+    for (const root of data.plan?.roots ?? []) {
+      const own = indexes.filter((i) => changes[i]?.root === root.label);
+      if (!own.length) continue;
+      const head = el("div", { class: "group-head" });
+      head.append(el("span", {}, root.label), el("span", { class: "n" }, String(own.length)));
+      list.append(head, ...own.map(row));
+    }
+  };
+  add("", sections.planned);
+  add("Not on the map", sections.unmapped);
+  add("Changed outside Terraform", sections.drift);
+  add("Changes nothing live", sections.quiet);
+  if (!changes.length) list.append(el("div", { class: "empty" }, "The plan changes nothing."));
+  $("#change-count").textContent = String(sections.planned.length + sections.unmapped.length);
+}
+
+function renderChangeDetail(p: HTMLElement, c: PlanChange): void {
+  const head = el("div");
+  const tagline = el("div", { class: "tagline" });
+  tagline.append(actionTag(c), el("span", { class: "label" }, "Planned change"));
+  if (c.drift) tagline.lastElementChild?.replaceChildren("Already happened");
+  head.append(tagline, el("h2", {}, c.address));
+  p.append(head);
+
+  const kv = el("dl", { class: "kv" });
+  const add = (k: string, v: string | undefined) => {
+    if (v) kv.append(el("dt", {}, k), el("dd", {}, v));
+  };
+  add("Component", c.component == null ? "Not on the map" : name(c.component));
+  add("Root", c.root);
+  add("Reason", c.reason?.replaceAll("_", " "));
+  add("Order", c.replace_order === "delete-first" ? "The old one is deleted first: expect downtime." : c.replace_order === "create-first" ? "The new one is created first." : undefined);
+  add("Moved from", c.previous_address);
+  add("Changes", c.changed?.join(", "));
+  add("Forced by", c.forces_replacement?.join(", "));
+  p.append(kv);
+  if (c.truncated) p.append(el("p", { class: "note" }, "The plan digest kept only part of this change's values."));
+
+  const block = (title: string, ...body: HTMLElement[]) => {
+    const group = el("div", { class: "group" });
+    group.append(el("div", { class: "label" }, title), ...body);
+    p.append(group);
+  };
+  const names = (ids: readonly string[]) => {
+    const rl = el("div", { class: "risk-list" });
+    for (const id of ids) rl.append(el("span", { style: "--c:var(--muted)" }, name(id)));
+    return rl;
+  };
+  if (c.values?.length) {
+    // Attribute paths are too long for the narrow key column: each sits on its own line.
+    const dl = el("dl", { class: "values" });
+    for (const v of c.values) dl.append(el("dt", {}, v.path), el("dd", {}, valueText(v)));
+    block("Exposure settings", dl);
+  }
+  if (c.affected?.length) block("Connected, so affected", names(c.affected));
+  if (c.reaches) {
+    const onward = c.reaches.assets.filter((id) => id !== c.component);
+    block("Opens access", el("p", { class: "note" }, `${name(c.reaches.entry)} reaches it.${onward.length ? " It leads to:" : ""}`), ...(onward.length ? [names(onward)] : []));
+  }
+  const weak = c.drift ? [] : weakSpots(c.component);
+  if (weak.length) {
+    const chips = el("div", { class: "chips" });
+    for (const f of weak.slice(0, 12)) chips.append(chip(`${f.id} ${SEV_LETTER[f.severity]}`, false, sevVar(f.severity), undefined, () => select(f.id)));
+    block("Open high or critical findings here", chips);
+  }
+}
+
 function fixTask(f: Finding): string {
   const hops = hopsOf(f);
   return fixTaskText({
@@ -479,10 +645,21 @@ function fixTask(f: Finding): string {
 function renderPassport(sel: ViewFinding | null): void {
   const p = $("#passport");
   p.replaceChildren();
+  const change = state.selectedChange === null ? undefined : changes[state.selectedChange];
+  if (change) {
+    renderChangeDetail(p, change);
+    return;
+  }
   if (!sel) {
     p.append(
-      el("div", { class: "label" }, "Finding"),
-      el("p", { class: "note" }, "Select a finding from the list or a badge on the map to see where it starts, how it spreads and what it puts at risk."),
+      el("div", { class: "label" }, changes.length ? "Detail" : "Finding"),
+      el(
+        "p",
+        { class: "note" },
+        changes.length
+          ? "Select a planned change or a finding from the list, or a tag or badge on the map, to see what it touches."
+          : "Select a finding from the list or a badge on the map to see where it starts, how it spreads and what it puts at risk.",
+      ),
     );
     return;
   }
@@ -613,6 +790,7 @@ function renderSummary(visible: ViewFinding[]): void {
           stat(visible.filter((f) => f.change === "fixed").length, "fixed", "var(--backend-stroke)"),
         ]
       : []),
+    ...(data.plan ? [stat(sections.planned.length + sections.unmapped.length, "planned changes")] : []),
     ...(!state.showAccepted && accepted ? [stat(accepted, "accepted, hidden")] : []),
     stat(visible.filter((f) => live(f) && f.severity === "critical").length, "critical", sevVar("critical")),
     stat(visible.filter((f) => live(f) && f.exposed).length, "internet-exposed", "var(--security-stroke)"),
@@ -622,14 +800,26 @@ function renderSummary(visible: ViewFinding[]): void {
 
 function select(id: string | null): void {
   state.selected = id;
+  state.selectedChange = null;
   state.explicitNone = id === null;
   update();
+}
+
+function selectChange(i: number | null): void {
+  // Rebuilding the list drops the focused row; give it back.
+  const fromRow = document.activeElement?.hasAttribute("data-change");
+  state.selected = null;
+  state.selectedChange = i;
+  state.explicitNone = true;
+  update();
+  if (fromRow && i !== null) document.querySelector<HTMLElement>(`[data-change="${i}"]`)?.focus();
 }
 
 function update(): void {
   const visible = visibleFindings();
   const sel = currentSelection(visible);
   renderFilters();
+  renderChanges();
   renderSummary(visible);
   renderList(visible, sel);
   renderMap(visible, sel);
@@ -757,4 +947,5 @@ document.addEventListener("keydown", (ev) => {
 });
 buildMap();
 bindZoom();
+for (const key of document.querySelectorAll<HTMLElement>(".plan-key")) key.hidden = !data.plan;
 update();
