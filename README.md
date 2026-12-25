@@ -271,6 +271,9 @@ Any scanner that writes SARIF can feed the Action directly. Blastmap then
 cannot see the suppressions or skips a pull request adds (an inline skip
 comment, a changed scanner config): the scanner drops those findings before it
 writes SARIF, so the pull request looks as if it fixed them.
+The comment and the job summary name the ignore files the pull request changes
+(`.trivyignore`, `trivy.yaml`, `.checkov.yaml`, `.checkov.baseline`,
+`.semgrepignore`), so check those before counting a finding as fixed.
 
 ```yaml
       # Any scanner that writes SARIF. Let them exit 0 on findings: the Action decides.
@@ -282,7 +285,7 @@ writes SARIF, so the pull request looks as if it fixed them.
       - name: Trivy
         run: trivy fs --scanners vuln,misconfig --format sarif --output sarif/trivy.sarif .
       - name: Checkov
-        run: pipx run checkov -d infra --soft-fail -o sarif --output-file-path sarif/
+        run: pipx run checkov==3.4.14 -d infra --soft-fail -o sarif --output-file-path sarif/
 
       - uses: arkwarden-io/arkwarden-blastmap@<full commit SHA> # v0.2.9 x-release-please-version
         with:

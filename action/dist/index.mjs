@@ -22486,12 +22486,13 @@ function byActionsBot(comment) {
   const app = comment.performed_via_github_app;
   return comment.user?.type === "Bot" && comment.user.login === ACTIONS_BOT && (app == null || app.slug === "github-actions");
 }
-async function findOurs(github, issueNumber, marker) {
+async function findOurs(github, issueNumber, marker, self) {
   const marked = [];
   for (let page = 1; page <= MAX_PAGES; page++) {
     const path2 = `/repos/${github.repository}/issues/${issueNumber}/comments?per_page=${PAGE}&page=${page}`;
     const comments = await call(github, "GET", path2);
-    const ours = comments.find((c) => byActionsBot(c) && c.body?.includes(marker));
+    const byUs = (c) => self === void 0 ? byActionsBot(c) : c.user?.type === "Bot" && c.user.login === self;
+    const ours = comments.find((c) => byUs(c) && c.body?.includes(marker));
     if (ours) return ours;
     marked.push(...comments.filter((c) => c.body?.includes(marker) && c.user?.type === "User"));
     if (comments.length < PAGE) break;
@@ -22510,12 +22511,23 @@ async function upsertStickyComment(github, issueNumber, body, marker) {
 
 (truncated)
 ` : body;
+  const update = async (id2) => {
+    await call(github, "PATCH", `/repos/${github.repository}/issues/comments/${id2}`, { body: text2 });
+    return { action: "updated", id: id2 };
+  };
   const existing = await findOurs(github, issueNumber, marker);
-  if (existing) {
-    await call(github, "PATCH", `/repos/${github.repository}/issues/comments/${existing.id}`, { body: text2 });
-    return { action: "updated", id: existing.id };
-  }
+  if (existing) return update(existing.id);
   const created = await call(github, "POST", `/repos/${github.repository}/issues/${issueNumber}/comments`, { body: text2 });
+  try {
+    const self = created.user?.type === "Bot" ? created.user.login : void 0;
+    const oldest = await findOurs(github, issueNumber, marker, self);
+    if (oldest && oldest.id < created.id) {
+      const updated = await update(oldest.id);
+      await call(github, "DELETE", `/repos/${github.repository}/issues/comments/${created.id}`);
+      return updated;
+    }
+  } catch {
+  }
   return { action: "created", id: created.id };
 }
 
@@ -22561,6 +22573,29 @@ function isDefaultBranchPush(eventName, payload) {
   const ref = payload?.ref;
   const defaultBranch = payload?.repository?.default_branch;
   return typeof ref === "string" && typeof defaultBranch === "string" && defaultBranch !== "" && ref === `refs/heads/${defaultBranch}`;
+}
+
+// src/ignore-files.ts
+var IGNORE_FILE = /(^|\/)(\.trivyignore(\.ya?ml)?|trivy\.yaml|\.checkov\.(ya?ml|baseline)|\.semgrepignore)$/;
+var PAGE2 = 100;
+var MAX_PAGES2 = 30;
+var MAX_NAMED = 10;
+async function changedIgnoreFiles(github, pullNumber) {
+  const found = /* @__PURE__ */ new Set();
+  for (let page = 1; page <= MAX_PAGES2; page++) {
+    const files = await call(github, "GET", `/repos/${github.repository}/pulls/${pullNumber}/files?per_page=${PAGE2}&page=${page}`);
+    for (const file2 of files) {
+      for (const name of [file2.filename, file2.previous_filename]) {
+        if (typeof name === "string" && IGNORE_FILE.test(name)) found.add(name);
+      }
+    }
+    if (files.length < PAGE2) break;
+  }
+  return [...found].sort();
+}
+function ignoreFilesNote(files) {
+  const more = files.length > MAX_NAMED ? ` and ${files.length - MAX_NAMED} more` : "";
+  return `This pull request changes scanner ignore files: ${files.slice(0, MAX_NAMED).join(", ")}${more}. A finding shown as fixed may only be ignored now.`;
 }
 
 // src/inputs.ts
@@ -23291,6 +23326,17 @@ async function execute(host, workflow) {
       if (inputs.base.from === "file") throw new ActionError(`${inputs.base.path}: ${error62.message}`);
       workflow.warning("the base document is not a valid blast document; comparing nothing");
       base = { compared: false, detail: "The base document is not a valid blast document, so this is the pull request's findings alone." };
+    }
+  }
+  if (pr && github) {
+    try {
+      const ignoreFiles = await changedIgnoreFiles(github, pr.number);
+      if (ignoreFiles.length > 0) {
+        policyNotes.push(ignoreFilesNote(ignoreFiles));
+        workflow.log(ignoreFilesNote(ignoreFiles));
+      }
+    } catch (error62) {
+      workflow.warning(`could not list the pull request's files, so a change to a scanner ignore file is not reported: ${error62.message}`);
     }
   }
   if (policyNotes.length > 0) base = { ...base, notes: policyNotes };
