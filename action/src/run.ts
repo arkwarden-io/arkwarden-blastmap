@@ -17,6 +17,7 @@ import { type CloudResult, uploadDocument } from "./cloud.ts";
 import { stickyMarker, upsertStickyComment } from "./comment.ts";
 import { defaultBranchOf, isDefaultBranchPush, isForkPullRequest, pullRequestOf, readPayload, visibilityOf } from "./event.ts";
 import { type GitHub, GitHubApiError, REPOSITORY } from "./github.ts";
+import { changedIgnoreFiles, ignoreFilesNote } from "./ignore-files.ts";
 import { type Inputs, readInputs, resolveInside } from "./inputs.ts";
 import { loadPlans } from "./plan.ts";
 import { fetchBasePolicy, judgeWithBasePolicy } from "./policy.ts";
@@ -235,6 +236,18 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
       if (inputs.base.from === "file") throw new ActionError(`${inputs.base.path}: ${error.message}`);
       workflow.warning("the base document is not a valid blast document; comparing nothing");
       base = { compared: false, detail: "The base document is not a valid blast document, so this is the pull request's findings alone." };
+    }
+  }
+
+  if (pr && github) {
+    try {
+      const ignoreFiles = await changedIgnoreFiles(github, pr.number);
+      if (ignoreFiles.length > 0) {
+        policyNotes.push(ignoreFilesNote(ignoreFiles));
+        workflow.log(ignoreFilesNote(ignoreFiles));
+      }
+    } catch (error) {
+      workflow.warning(`could not list the pull request's files, so a change to a scanner ignore file is not reported: ${(error as Error).message}`);
     }
   }
 

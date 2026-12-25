@@ -170,6 +170,55 @@ describe("the sticky comment's ownership (comment.ts)", () => {
     assert.ok(calls.some((c) => c.method === "PATCH" && c.url.endsWith("/issues/comments/7")));
   });
 
+  /** A GitHub that keeps what it is sent, for several writers at once. */
+  function statefulApi(author: FakeComment["user"], existing: FakeComment[] = [], refuse?: string) {
+    const comments = [...existing];
+    let next = 1000;
+    const github: GitHub = {
+      ...commentApi([], null).github,
+      fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        if (method === refuse) return new Response("{}", { status: 403 });
+        if (method === "GET") return Response.json(comments);
+        const sent = init?.body ? (JSON.parse(String(init.body)) as { body: string }) : { body: "" };
+        if (method === "POST") {
+          const made = { id: next++, body: sent.body, user: author };
+          comments.push(made);
+          return Response.json(made, { status: 201 });
+        }
+        const at = comments.findIndex((c) => String(input).endsWith(`/${c.id}`));
+        if (method === "DELETE") {
+          comments.splice(at, 1);
+          return new Response(null, { status: 204 });
+        }
+        comments[at] = { ...(comments[at] as FakeComment), body: sent.body };
+        return Response.json(comments[at]);
+      }) as typeof fetch,
+    };
+    return { github, comments };
+  }
+
+  it("leaves one comment when two jobs on one map post at once", async () => {
+    const { github, comments } = statefulApi({ login: "github-actions[bot]", type: "Bot" });
+    const results = await Promise.all([1, 2].map((job) => upsertStickyComment(github, 7, `${body} ${job}`, marker)));
+    assert.deepEqual(results.map((r) => r.id), [1000, 1000]);
+    assert.deepEqual(comments.map((c) => c.body), [`${body} 2`]);
+  });
+
+  it("keeps one comment over many runs with another GitHub App's token, and leaves other bots' alone", async () => {
+    const other = comment(2, "review-bot[bot]", "Bot");
+    const { github, comments } = statefulApi({ login: "acme-ci[bot]", type: "Bot" }, [other]);
+    for (const run of [1, 2, 3]) await upsertStickyComment(github, 7, `${body} ${run}`, marker);
+    assert.deepEqual(comments.map((c) => [c.id, c.body]), [[2, other.body], [1000, `${body} 3`]]);
+  });
+
+  it("has the new report on the pull request even when the extra comment cannot be removed", async () => {
+    const own = comment(5, "acme-ci[bot]", "Bot");
+    const { github, comments } = statefulApi({ login: "acme-ci[bot]", type: "Bot" }, [own], "DELETE");
+    await upsertStickyComment(github, 7, body, marker);
+    assert.deepEqual(comments.map((c) => c.body), [body, body]);
+  });
+
   it("refuses a body without the marker, and truncates one GitHub would reject", async () => {
     const { github, calls } = commentApi([], null);
     await assert.rejects(upsertStickyComment(github, 7, "no marker", marker), /does not carry the marker/);
@@ -337,6 +386,8 @@ async function runExample(options: {
   baseArch?: string | null;
   /** What the base artifact's JSON file holds, in place of the example's base document. */
   baseArtifact?: string;
+  /** The files the pull request changes; without it the files API answers 404. */
+  pullFiles?: { filename: string; previous_filename?: string }[];
 }) {
   const workspace = freshDir();
   const examples = fileURLToPath(new URL("../examples/", import.meta.url));
@@ -360,6 +411,10 @@ async function runExample(options: {
     const url = String(input);
     const method = init?.method ?? "GET";
     calls.push(url);
+    if (options.pullFiles && url.includes("/pulls/7/files?")) {
+      const page = Number(new URL(url).searchParams.get("page"));
+      return Response.json(options.pullFiles.slice((page - 1) * 100, page * 100));
+    }
     if (url.includes("/actions/workflows/ci.yml/runs?")) {
       const runs = [{ id: 11, run_number: 4, event: "push", conclusion: "success", head_branch: "main", head_sha: options.runSha ?? "c".repeat(40), head_repository: { full_name: "acme/shop" } }];
       return Response.json({ workflow_runs: url.includes("head_sha=") && !url.includes(`head_sha=${options.runSha}`) ? [] : runs });
@@ -417,6 +472,27 @@ describe("the Action's run, other paths", () => {
     assert.equal(r.code, 0);
     assert.match(r.summary, /### New findings/);
     assert.match(r.posted[0] ?? "", /### New findings/);
+  });
+
+  it("names the scanner ignore files a pull request changes in the comment and the summary", async () => {
+    // Over one page, so the ignore files on the second are found too.
+    const pullFiles = [
+      ...Array.from({ length: 100 }, (_, i) => ({ filename: `src/f${i}.ts` })),
+      { filename: "infra/.trivyignore" },
+      { filename: "old.yaml", previous_filename: ".checkov.yaml" },
+      { filename: "docs/trivyignore.md" },
+    ];
+    for (const comment of ["full", "summary"]) {
+      const r = await runExample({ event: "pull_request", payload: PR("private"), runSha: "b".repeat(40), pullFiles, inputs: { INPUT_COMMENT: comment } });
+      assert.equal(r.code, 0);
+      for (const escaped of [r.summary, r.posted[0] ?? ""]) {
+        const text = escaped.replaceAll("\\", ""); // as md() escapes it
+        assert.match(text, /changes scanner ignore files: \.checkov\.yaml, infra\/\.trivyignore\./);
+        assert.ok(!text.includes("trivyignore.md"));
+      }
+    }
+    const none = await runExample({ event: "pull_request", payload: PR("private"), runSha: "b".repeat(40), pullFiles: [{ filename: "main.tf" }] });
+    assert.doesNotMatch(none.posted[0] ?? "", /ignore files/);
   });
 
   it("says when it compared with the latest run instead of the base commit", async () => {

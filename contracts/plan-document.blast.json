@@ -1,0 +1,67 @@
+{
+  "schema": "blast.document/v2",
+  "title": "contract: a plan on an architecture",
+  "architecture": {
+    "components": [
+      { "id": "internet", "label": "Internet", "pos": [0, 0], "size": [120, 60], "entry": true },
+      { "id": "db", "label": "Orders database", "pos": [200, 0], "size": [120, 60], "asset": true }
+    ],
+    "boundaries": [],
+    "connections": [{ "from": "internet", "to": "db" }]
+  },
+  "findings": [
+    {
+      "id": "F1",
+      "fingerprint": "contract-code-1",
+      "partialDigest": "0123456789abcdef",
+      "severity": "high",
+      "tool": "Semgrep",
+      "title": "A finding told apart by its partial digest",
+      "component": "db",
+      "paths": [],
+      "impact": []
+    }
+  ],
+  "changes": [
+    {
+      "root": "envs/prod",
+      "address": "module.data.aws_db_instance.orders[0]",
+      "previous_address": "aws_db_instance.orders",
+      "type": "aws_db_instance",
+      "action": "replace",
+      "replace_order": "delete-first",
+      "reason": "replace_because_cannot_update",
+      "importing": true,
+      "changed": ["engine_version", "publicly_accessible"],
+      "forces_replacement": ["engine_version"],
+      "values": [
+        { "path": "publicly_accessible", "before": false, "after": true },
+        { "path": "ingress[0].cidr_blocks", "before": ["10.0.0.0/8"], "after": ["0.0.0.0/0", null, 22] },
+        { "path": "port", "before": 5432, "unknown": true }
+      ],
+      "truncated": true,
+      "component": "db",
+      "affected": ["internet"],
+      "reaches": { "entry": "internet", "assets": ["db"] }
+    },
+    {
+      "root": "envs/prod",
+      "address": "aws_s3_bucket.logs",
+      "action": "delete",
+      "deposed": true,
+      "drift": true,
+      "component": null
+    }
+  ],
+  "plan": {
+    "roots": [
+      {
+        "label": "envs/prod",
+        "terraform_version": "1.17.3",
+        "incomplete": ["deferred"],
+        "deferred": [{ "address": "aws_iam_role.later", "action": "create", "reason": "deferred_prereq" }],
+        "unchanged": 4
+      }
+    ]
+  }
+}
