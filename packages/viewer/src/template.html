@@ -31,8 +31,13 @@
       <label class="toggle"><input type="checkbox" id="group"> Group by resource</label>
     </div>
     <input class="search" id="q" type="search" placeholder="Filter by rule, file, component…" aria-label="Filter findings">
+    <div class="group" id="g-plan" hidden>
+      <div class="label split"><span>Planned changes</span><span id="change-count"></span></div>
+      <div id="plan-warnings"></div>
+      <div class="list" id="changes"></div>
+    </div>
     <div class="group">
-      <div class="label" style="display:flex;justify-content:space-between"><span>Findings</span><span id="list-count"></span></div>
+      <div class="label split"><span>Findings</span><span id="list-count"></span></div>
       <div class="list" id="list"></div>
     </div>
   </aside>
@@ -58,6 +63,9 @@
       <span><i class="ln dot"></i>Inferred</span>
       <span><i class="ring"></i>Where it starts</span>
       <span><i class="ring risk"></i>At risk</span>
+      <span class="plan-key" hidden><b class="act create">+ create</b><b class="act update">~ update</b><b class="act replace">-/+ replace</b><b class="act delete">- delete</b>Planned change</span>
+      <span class="plan-key" hidden><i class="ring affected"></i>Affected by the plan</span>
+      <span class="plan-key" hidden><svg width="12" height="11" viewBox="0 0 12 11" aria-hidden="true"><path d="M6 1l5 9H1z M6 4.5v2.5 M6 8v.5" fill="none" stroke="currentColor"/></svg>Changing, with an open high or critical finding</span>
     </div>
   </section>
   <aside class="panel passport" id="passport" aria-label="Finding detail" aria-live="polite"></aside>

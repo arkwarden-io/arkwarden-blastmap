@@ -26,6 +26,12 @@
   --sev-medium: #facc15;
   --sev-low: #60a5fa;
 
+  /* What a plan does to a component: always beside its sign and word, never alone. */
+  --act-create: var(--backend-stroke);
+  --act-update: var(--cloud-stroke);
+  --act-replace: var(--messagebus-stroke);
+  --act-delete: var(--security-stroke);
+
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --r-precise: 0.2rem;
   --r-control: 0.5rem;
@@ -76,6 +82,8 @@ button { font: inherit; color: inherit; }
 /* Filter rail */
 .rail { display: flex; flex-direction: column; gap: 1.1rem; }
 .group { display: flex; flex-direction: column; gap: 0.5rem; }
+.group[hidden], .legend span[hidden] { display: none; }
+.split { display: flex; justify-content: space-between; }
 .chips { display: flex; flex-wrap: wrap; gap: 0.35rem; }
 .chip {
   display: inline-flex; align-items: center; gap: 0.4rem; cursor: pointer;
@@ -123,6 +131,28 @@ button { font: inherit; color: inherit; }
 }
 .empty { color: var(--subtle); padding: 0.5rem 0; }
 .subhead { margin-top: 0.4rem; }
+
+/* Planned changes */
+.act {
+  display: inline-block; font-size: 0.625rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  white-space: nowrap; padding: 0.05rem 0.35rem; border-radius: var(--r-precise); color: var(--ink);
+  border: 1px solid var(--a, var(--lane-stroke)); background: color-mix(in srgb, var(--a, var(--lane-stroke)) 18%, transparent);
+}
+.act.create { --a: var(--act-create); }
+.act.update { --a: var(--act-update); }
+.act.replace { --a: var(--act-replace); }
+.act.delete { --a: var(--act-delete); }
+.change {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 0.2rem; flex: none; text-align: left; cursor: pointer;
+  border: 1px solid transparent; background: transparent; border-radius: var(--r-control); padding: 0.45rem 0.5rem;
+  transition: background var(--t), border-color var(--t);
+}
+.change:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.change[aria-current="true"] { border-color: var(--frontend-stroke); background: color-mix(in srgb, var(--frontend-stroke) 9%, transparent); }
+.change .t { font-weight: 600; overflow-wrap: anywhere; }
+.change .m { color: var(--subtle); font-size: 0.6875rem; overflow-wrap: anywhere; }
+.warning { margin: 0; padding: 0.45rem 0.5rem; border: 1px dashed var(--act-update); border-radius: var(--r-control); }
+.warning + .warning { margin-top: 0.35rem; }
 
 /* Canvas */
 .stage { padding: 1rem; overflow: hidden; }
@@ -177,6 +207,21 @@ svg.map.panning { cursor: grabbing; }
 .badge:hover rect, .badge:focus-visible rect { stroke: var(--ink); }
 .badge:focus { outline: none; }
 
+.mark { transition: opacity var(--t); }
+.map.has-sel .mark.dim { opacity: 0.3; }
+.affected-ring { fill: none; stroke: var(--muted); stroke-width: 1.5px; stroke-dasharray: 11 4 2 4; }
+.affected-tag rect { fill: var(--mask); stroke: var(--muted); stroke-width: 1px; }
+.act-tag { cursor: pointer; }
+.act-tag:focus { outline: none; }
+.act-tag rect { stroke-width: 1.25px; }
+.act-tag.create rect { fill: var(--mask); stroke: var(--act-create); }
+.act-tag.update rect { fill: var(--mask); stroke: var(--act-update); }
+.act-tag.replace rect { fill: var(--mask); stroke: var(--act-replace); }
+.act-tag.delete rect { fill: var(--mask); stroke: var(--act-delete); }
+.act-tag:hover rect, .act-tag:focus-visible rect { stroke: var(--ink); stroke-width: 2px; }
+.act-tag text, .affected-tag text { font-size: 9px; font-weight: 700; letter-spacing: 0.04em; fill: var(--ink); }
+.act-tag .warn { fill: none; stroke: var(--ink); stroke-width: 1.2px; stroke-linejoin: round; stroke-linecap: round; }
+
 .legend { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; margin: 0.9rem 0.25rem 0; color: var(--muted); }
 .legend span { display: inline-flex; align-items: center; gap: 0.45rem; }
 .legend i { display: inline-block; }
@@ -186,6 +231,9 @@ svg.map.panning { cursor: grabbing; }
 .legend .ln.dot { border-top-style: dotted; }
 .legend .ring { width: 0.85rem; height: 0.85rem; border-radius: 3px; border: 2px solid var(--muted); box-shadow: 0 0 6px var(--muted); }
 .legend .ring.risk { border-style: dashed; box-shadow: none; }
+.legend .ring.affected { border: 2px dotted var(--muted); box-shadow: none; }
+.legend b.act { font-size: 0.5625rem; }
+.legend .plan-key:not([hidden]):has(b) { flex-wrap: wrap; }
 
 /* Passport (detail) */
 .passport { columns: 2 20rem; column-gap: 2.5rem; }
@@ -197,6 +245,9 @@ svg.map.panning { cursor: grabbing; }
 .kv { display: grid; grid-template-columns: 5.5rem 1fr; gap: 0.3rem 0.75rem; }
 .kv dt { color: var(--subtle); }
 .kv dd { margin: 0; overflow-wrap: anywhere; }
+.values { margin: 0; }
+.values dt { color: var(--subtle); overflow-wrap: anywhere; }
+.values dd { margin: 0 0 0.35rem; overflow-wrap: anywhere; }
 .loc { color: var(--frontend-stroke); }
 .note { color: var(--muted); margin: 0; }
 .chain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; }

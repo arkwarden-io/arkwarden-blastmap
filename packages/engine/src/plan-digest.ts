@@ -9,8 +9,9 @@
  * calls {@link digestPlan}, which keeps less again: each change's address, action, Terraform's
  * reason, the NAMES of the attributes that change, and the values of a short allow-list of
  * exposure attributes (CIDR blocks, ports, protocols, public-access and encryption flags). A
- * value Terraform marks sensitive is dropped even when its attribute is on the list, and a
- * value that is unknown until apply is flagged, never guessed.
+ * value Terraform marks sensitive is dropped even when its attribute is on the list, a side
+ * with no value says whether it was withheld or not set, and a value that is unknown until
+ * apply is flagged, never guessed.
  *
  * Fail closed: {@link digestPlan} throws a {@link DocumentError} for anything it cannot read
  * with certainty (an unredacted plan, an unknown action, an oversized address) and returns
@@ -193,12 +194,22 @@ function exposureValues(type: string, action: PlanAction, c: Obj): { values: Pla
     const afterHidden = maskedAt(c.after_sensitive, path);
     const beforeHidden = maskedAt(c.before_sensitive, path);
     const unknown = !afterHidden && flagged(at(c.after_unknown, path));
-    const before = beforeHidden || action === "create" ? undefined : keep(at(c.before, path));
-    const after = afterHidden || unknown ? undefined : keep(at(c.after, path));
-    if (before === undefined && after === undefined && !unknown) continue;
-    out.push({ path: text.slice(0, 256), ...(before === undefined ? {} : { before }), ...(after === undefined ? {} : { after }), ...(unknown ? { unknown: true as const } : {}) });
+    const rawBefore = action === "create" ? undefined : at(c.before, path);
+    const rawAfter = unknown ? undefined : at(c.after, path);
+    const before = beforeHidden ? undefined : keep(rawBefore);
+    const after = afterHidden ? undefined : keep(rawAfter);
+    // Withheld is not the same as absent: a side with no value says which it is, never the value.
+    const withheldBefore = before === undefined && action !== "create" && (beforeHidden || rawBefore !== undefined);
+    const withheldAfter = after === undefined && !unknown && (afterHidden || rawAfter !== undefined);
+    if (before === undefined && after === undefined && !unknown && !withheldBefore && !withheldAfter) continue;
+    out.push({
+      path: text.slice(0, 256),
+      ...(before === undefined ? { before_hidden: withheldBefore } : { before }),
+      ...(after !== undefined ? { after } : unknown ? { unknown: true as const } : { after_hidden: withheldAfter }),
+    });
   }
-  const changed = (v: PlanValue) => v.unknown === true || !same(v.before, v.after);
+  // A withheld value may have changed: redaction leaves nothing to compare, so it is listed.
+  const changed = (v: PlanValue) => v.unknown === true || v.before_hidden === true || v.after_hidden === true || !same(v.before, v.after);
   const list = (x: PlanValue["after"]) => (x === undefined ? [] : Array.isArray(x) ? x : [x]);
   const leaf = (path: string) => path.slice(path.lastIndexOf(".") + 1).replace(/\[\d+\]$/, "");
   const block = (path: string) => (path.includes(".") ? path.slice(0, path.lastIndexOf(".")) : "");

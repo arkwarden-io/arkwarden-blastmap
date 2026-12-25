@@ -45,7 +45,7 @@ describe("plan-digest: what survives", () => {
 
   it("drops a value Terraform marks sensitive even when its attribute is allow-listed", () => {
     const rule = byAddress(digest(), "aws_security_group_rule.ssh");
-    assert.equal(rule.values?.some((v) => v.path === "cidr_blocks"), false);
+    assert.deepEqual(rule.values?.find((v) => v.path === "cidr_blocks"), { path: "cidr_blocks", before_hidden: false, after_hidden: true });
     assert.ok(rule.values?.some((v) => v.path === "from_port"));
   });
 
@@ -57,12 +57,16 @@ describe("plan-digest: what survives", () => {
       after_sensitive: { publicly_accessible: true },
     });
     const c = digestPlan({ ...p, arkwarden_redacted: true }).changes[0]!;
-    assert.deepEqual(c.values, [{ path: "from_port", after: 22 }]);
+    assert.deepEqual(c.values, [
+      { path: "from_port", before_hidden: false, after: 22 },
+      { path: "publicly_accessible", before_hidden: false, after_hidden: true },
+    ]);
   });
 
   it("drops any value that is still a redaction marker, and long or odd values", () => {
     const p = single({ actions: ["create"], before: null, after: { cidr_blocks: ["(sensitive value)"], acl: "x".repeat(300), ports: [{ a: 1 }], protocol: "tcp" } });
-    assert.deepEqual(digestPlan({ ...p, arkwarden_redacted: true }).changes[0]!.values, [{ path: "protocol", after: "tcp" }]);
+    const withheld = (path: string) => ({ path, before_hidden: false, after_hidden: true });
+    assert.deepEqual(digestPlan({ ...p, arkwarden_redacted: true }).changes[0]!.values, [withheld("acl"), withheld("cidr_blocks"), withheld("ports"), { path: "protocol", before_hidden: false, after: "tcp" }]);
   });
 
   it("flags a value known only after apply and never guesses it", () => {
@@ -244,7 +248,7 @@ describe("plan-digest: values are matched by attribute path", () => {
     );
     // a nested name no list names for the type is dropped, though the same name is kept at the top level
     const nested = typed("aws_db_instance", { actions: ["create"], before: null, after: { publicly_accessible: true, other: [{ publicly_accessible: "s3cr3t", port: "s3cr3t" }] } });
-    assert.deepEqual(valuesOf(nested), [{ path: "publicly_accessible", after: true }]);
+    assert.deepEqual(valuesOf(nested), [{ path: "publicly_accessible", before_hidden: false, after: true }]);
   });
 
   it("holds an update to the path it lists: a free-form key does not ride on a changed rule", () => {

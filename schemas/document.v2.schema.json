@@ -586,6 +586,14 @@
                   "description": "The value is known only after apply; `after` is then absent.",
                   "type": "boolean",
                   "const": true
+                },
+                "before_hidden": {
+                  "description": "Set when `before` is absent: true if the value was withheld (sensitive, too long or not a plain value), false if the attribute was not set. Missing in an older document, which does not say.",
+                  "type": "boolean"
+                },
+                "after_hidden": {
+                  "description": "As `before_hidden`, for `after`; not set when `unknown` is.",
+                  "type": "boolean"
                 }
               },
               "required": [
