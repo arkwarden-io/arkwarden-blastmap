@@ -2,6 +2,7 @@
 
 Plot security findings on an architecture map, then trace how each one spreads:
 where it starts, which components it travels through, and what it puts at risk.
+[ArkWarden Diagram](https://github.com/arkwarden-io/arkwarden-diagram) draws; ArkWarden Blastmap explains impact.
 
 ![The checkout-platform example](docs/screenshot.png)
 
