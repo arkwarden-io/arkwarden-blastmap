@@ -88,9 +88,9 @@ jobs:
       - id: scan
         uses: arkwarden-io/arkwarden-scan@<full commit SHA> # the latest Scan release
         with:
-          # A failed gate fails a pull request's check. A push run must succeed:
-          # it saves the base document later pull requests compare with.
-          fail-on: ${{ github.event_name == 'pull_request' && 'fail' || 'never' }}
+          # A failed or inconclusive gate fails a pull request's check. A push run
+          # must succeed: it saves the base document later pull requests compare with.
+          fail-on: ${{ github.event_name == 'pull_request' && 'inconclusive' || 'never' }}
 
       # Also after a failed gate, as long as Scan wrote its SARIF.
       - if: ${{ !cancelled() && steps.scan.outputs.findings-sarif-path != '' }}
