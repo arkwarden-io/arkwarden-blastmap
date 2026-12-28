@@ -16,8 +16,8 @@ CodeQL and others), and the aggregated SARIF of ArkWarden and MegaLinter. It bin
 file path, Terraform resource or Kubernetes object, works out how the finding
 spreads across the connections, and writes one JSON document
 ([format](docs/FORMAT.md)). `arkwarden-blastmap build` draws that document as a
-single standalone HTML file. Everything runs offline and gives the same output for
-the same input.
+single standalone HTML file, dark by default with a button for a light theme.
+Everything runs offline and gives the same output for the same input.
 
 ## Try it
 
