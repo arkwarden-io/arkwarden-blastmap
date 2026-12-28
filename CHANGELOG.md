@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.2.10](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.2.9...v0.2.10) (2026-12-28)
+
+
+### Features
+
+* **action:** make the upload to ArkWarden Cloud opt-in ([#21](https://github.com/arkwarden-io/arkwarden-blastmap/issues/21)) ([bec71a6](https://github.com/arkwarden-io/arkwarden-blastmap/commit/bec71a631ed403f04018115de8ae99f7cd0f691974449b9e5e4cd55f1d7d2b7e))
+* **action:** name the scanner ignore files a pull request changes ([#23](https://github.com/arkwarden-io/arkwarden-blastmap/issues/23)) ([0b049d0](https://github.com/arkwarden-io/arkwarden-blastmap/commit/0b049d05ddcee2bec2c199dac84b8161f505154d6c0c732e84d5988de3c8b9da))
+* **viewer:** draw the page in black and white and add a light theme ([#30](https://github.com/arkwarden-io/arkwarden-blastmap/issues/30)) ([46953e3](https://github.com/arkwarden-io/arkwarden-blastmap/commit/46953e38ce1eb65c28cf48891bb49cb9252dd21eb543ac33b185546e5f42276d))
+* **viewer:** show a plan's changes on the map and in a list beside the findings ([#24](https://github.com/arkwarden-io/arkwarden-blastmap/issues/24)) ([c3631c8](https://github.com/arkwarden-io/arkwarden-blastmap/commit/c3631c8527eaf81e90daff3f568b6f0fb7c7f4875a72f008fba7bc7ffa6fd0fe))
+
+
+### Documentation
+
+* fail a pull request in the Blastmap workflow when Scan could not cover everything ([#25](https://github.com/arkwarden-io/arkwarden-blastmap/issues/25)) ([28df2df](https://github.com/arkwarden-io/arkwarden-blastmap/commit/28df2dfbaa142aacf897ad7c521a9d4db28a5520dda474706fa2f8d494da0f21))
+* show the black and white logo in the README and make the Marketplace badge black ([#29](https://github.com/arkwarden-io/arkwarden-blastmap/issues/29)) ([eb37c26](https://github.com/arkwarden-io/arkwarden-blastmap/commit/eb37c268aedccac7ed8f28a8c0be89e3287d303e87d0332c718ba82d638bb1ab))
+
 ## [0.2.9](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.2.8...v0.2.9) (2026-12-22)
 
 
