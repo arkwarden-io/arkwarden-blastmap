@@ -7,7 +7,7 @@ author: ArkWarden
 
 branding:
   icon: map
-  color: orange
+  color: black
 
 # Permissions the job needs:
 #   contents: read        the checkout, and the base commit's architecture file on a pull request
