@@ -470,7 +470,7 @@ function renderFilters(): void {
   $("#f-tool").replaceChildren(...tools.map((t) => chip(t, state.tools.has(t), null, counts((f) => toolsOf(f).includes(t)), () => toggle(state.tools, t))));
   if (compare) {
     $("#g-change").hidden = false;
-    const color: Record<Change, string> = { new: "var(--frontend-stroke)", fixed: "var(--backend-stroke)", unchanged: "var(--muted)" };
+    const color: Record<Change, string> = { new: "var(--accent)", fixed: "var(--backend-stroke)", unchanged: "var(--muted)" };
     $("#f-change").replaceChildren(
       ...CHANGES.map((c) => chip(capital(c), state.change.has(c), color[c], counts((f) => f.change === c), () => toggle(state.change, c))),
     );
@@ -786,7 +786,7 @@ function renderSummary(visible: ViewFinding[]): void {
     stat(visible.length, "shown"),
     ...(compare
       ? [
-          stat(visible.filter((f) => f.change === "new").length, "new", "var(--frontend-stroke)"),
+          stat(visible.filter((f) => f.change === "new").length, "new", "var(--accent)"),
           stat(visible.filter((f) => f.change === "fixed").length, "fixed", "var(--backend-stroke)"),
         ]
       : []),
@@ -924,6 +924,34 @@ function bindZoom(): void {
   );
 }
 
+// ---------- theme ----------
+// Dark unless the reader chose light before. The choice is kept where the browser lets a page keep one: a sandboxed
+// frame and some file:// pages refuse storage, and the button still works there.
+const THEME_KEY = "blastmap.theme";
+function setTheme(light: boolean): void {
+  if (light) document.documentElement.dataset.theme = "light";
+  else delete document.documentElement.dataset.theme;
+  $("#theme").textContent = light ? "Dark theme" : "Light theme";
+}
+function bindTheme(): void {
+  let saved: string | null = null;
+  try {
+    saved = localStorage.getItem(THEME_KEY);
+  } catch {
+    /* storage is refused */
+  }
+  setTheme(saved === "light");
+  $("#theme").addEventListener("click", () => {
+    const light = document.documentElement.dataset.theme !== "light";
+    setTheme(light);
+    try {
+      localStorage.setItem(THEME_KEY, light ? "light" : "dark");
+    } catch {
+      /* storage is refused */
+    }
+  });
+}
+
 // ---------- boot ----------
 const checkbox = (selector: string, set: (on: boolean) => void) =>
   $<HTMLInputElement>(selector).addEventListener("change", (ev) => {
@@ -958,6 +986,7 @@ document.addEventListener("keydown", (ev) => {
   else if (ev.key === "-" || ev.key === "_") zoomBy(0.8);
   else if (ev.key === "0") resetView();
 });
+bindTheme();
 buildMap();
 bindZoom();
 for (const key of document.querySelectorAll<HTMLElement>(".plan-key")) key.hidden = !data.plan;

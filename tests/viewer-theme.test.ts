@@ -8,7 +8,7 @@ import { test } from "node:test";
 
 /**
  * Contrast of the viewer's text against what it is drawn on, from the tokens in styles.css,
- * for the dark screen theme and the print theme. WCAG AA: 4.5:1 for text.
+ * for the dark theme, the light one and print. WCAG AA: 4.5:1 for text.
  */
 
 const css = readFileSync(join(import.meta.dirname, "..", "packages", "viewer", "src", "styles.css"), "utf8");
@@ -17,6 +17,7 @@ function tokens(block: string): Map<string, string> {
   return new Map([...block.matchAll(/--([a-z0-9-]+):\s*(#[0-9a-f]{6})\s*;/gi)].map((m) => [m[1], m[2].toLowerCase()]));
 }
 const screen = tokens(css.match(/^:root\s*\{([^}]*)\}/m)![1]);
+const light = new Map([...screen, ...tokens(css.match(/^:root\[data-theme="light"\]\s*\{([^}]*)\}/m)![1])]);
 const print = new Map([...screen, ...tokens(css.match(/@media print\s*\{\s*:root\s*\{([^}]*)\}/)![1])]);
 
 type Rgb = [number, number, number];
@@ -47,7 +48,7 @@ function pairs(t: Map<string, string>): [string, string, Rgb, Rgb][] {
   const out: [string, string, Rgb, Rgb][] = [];
   const add = (text: string, on: string, fg: Rgb, bg: Rgb) => out.push([text, on, fg, bg]);
   for (const surface of ["canvas", "mask"]) {
-    for (const text of ["ink", "muted", "subtle", "frontend-stroke", "backend-stroke", "security-stroke", ...SEVERITIES.map((s) => `sev-${s}`)]) {
+    for (const text of ["ink", "muted", "subtle", "accent", "backend-stroke", "security-stroke", ...SEVERITIES.map((s) => `sev-${s}`)]) {
       add(text, surface, v(text), v(surface));
     }
   }
@@ -57,16 +58,17 @@ function pairs(t: Map<string, string>): [string, string, Rgb, Rgb][] {
   // Card title, kind and sublabel on each tone's card fill.
   for (const tone of TONES) for (const text of ["ink", "muted"]) add(text, `${tone} card`, v(text), mix(v(`${tone}-stroke`), 0.13, v("mask")));
   // Dark text on filled severity and change tags (badges, the row letter, the passport tag).
-  for (const fill of [...SEVERITIES.map((s) => `sev-${s}`), "frontend-stroke", "backend-stroke"]) add("canvas", fill, v("canvas"), v(fill));
+  for (const fill of [...SEVERITIES.map((s) => `sev-${s}`), "accent", "backend-stroke"]) add("canvas", fill, v("canvas"), v(fill));
   // A changing card, tinted by its action (`--act-*` points at a tone), and a change's tag in the list and passport.
   for (const tone of ["backend", "cloud", "messagebus", "security"]) for (const text of ["ink", "muted"]) add(text, `changing ${tone} card`, v(text), mix(v(`${tone}-stroke`), 0.18, v("mask")));
   // A boundary's label on its chip.
-  add("boundary label", "boundary chip", mix(v("cloud-stroke"), 0.8, v("ink")), mix(v("cloud-stroke"), 0.1, v("mask")));
+  add("boundary label", "boundary chip", v("muted"), v("mask"));
   return out;
 }
 
 for (const [theme, t] of [
-  ["screen", screen],
+  ["dark", screen],
+  ["light", light],
   ["print", print],
 ] as const) {
   test(`every ${theme} text colour meets WCAG AA (4.5:1) on the surfaces it is drawn on`, () => {
@@ -79,7 +81,7 @@ for (const [theme, t] of [
 }
 
 test("text is never coloured with a token the contrast test does not check", () => {
-  const checked = new Set(["ink", "muted", "subtle", "canvas", "frontend-stroke", "backend-stroke", "security-stroke", ...SEVERITIES.map((s) => `sev-${s}`)]);
+  const checked = new Set(["ink", "muted", "subtle", "canvas", "accent", "backend-stroke", "security-stroke", ...SEVERITIES.map((s) => `sev-${s}`)]);
   const used = [...css.matchAll(/(?:^|[;{\s])color:\s*var\(--([a-z0-9-]+)/g)].map((m) => m[1]);
   assert.ok(used.length > 10);
   assert.deepEqual(
@@ -91,6 +93,19 @@ test("text is never coloured with a token the contrast test does not check", () 
 test("--dim stays decoration: no text is drawn in it", () => {
   assert.doesNotMatch(css, /(?:^|[;{\s])color:\s*var\(--dim\)/);
   assert.doesNotMatch(css, /text[^{]*\{[^}]*fill:\s*var\(--dim\)/);
+});
+
+test("print uses the light theme's values", () => {
+  assert.deepEqual(print, light);
+});
+
+test("the page and its controls are neutral: only a tone, a severity or a planned change has a hue", () => {
+  for (const [theme, t] of [["dark", screen], ["light", light]] as const) {
+    for (const name of ["canvas", "mask", "ink", "muted", "subtle", "dim", "border", "lane-stroke", "accent"]) {
+      const c = rgb(t.get(name)!);
+      assert.ok(Math.max(...c) - Math.min(...c) <= 12, `${theme} --${name} is a grey`);
+    }
+  }
 });
 
 test("the page declares its colour scheme", () => {
