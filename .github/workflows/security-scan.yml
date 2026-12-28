@@ -182,6 +182,9 @@ jobs:
 
       # Only the root lockfile: examples/checkout-platform/api/package-lock.json is part
       # of the deliberately vulnerable example (see SCOPE above).
+      #
+      # Dev dependencies count: they build the bundles that ship and run in CI, and Trivy
+      # leaves them out unless asked.
       - name: Scan the merge base's lockfile
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -189,15 +192,18 @@ jobs:
           set -euo pipefail
           mkdir -p /tmp/dep-base
           git show "${BASE_SHA}:package-lock.json" > /tmp/dep-base/package-lock.json
-          trivy fs /tmp/dep-base --scanners vuln --format json \
+          trivy fs /tmp/dep-base --scanners vuln --include-dev-deps --format json \
             --skip-db-update --exit-code 0 --output /tmp/base.json
       - name: Scan this branch's lockfile
         run: |
           set -euo pipefail
           mkdir -p /tmp/dep-head
           cp package-lock.json /tmp/dep-head/package-lock.json
-          trivy fs /tmp/dep-head --scanners vuln --format json \
+          trivy fs /tmp/dep-head --scanners vuln --include-dev-deps --list-all-pkgs --format json \
             --skip-db-update --exit-code 0 --output /tmp/head.json
+          # A scan that read no package would pass the gate below without checking anything.
+          jq -e '[.Results[]?.Packages[]?] | length > 0' /tmp/head.json > /dev/null \
+            || { echo "::error::Trivy read no package from package-lock.json"; exit 1; }
       # Fails only on a HIGH/CRITICAL this branch introduces AND for which an upstream fix
       # exists. Unfixable introductions are reported without blocking: a gate you can only
       # satisfy with an ignore entry is one people learn to route around. Unit-tested in
@@ -259,7 +265,7 @@ jobs:
         # package-lock.json manifest, not the installed node_modules tree.
         run: |
           trivy fs . \
-            --scanners vuln,secret \
+            --scanners vuln,secret --include-dev-deps \
             --skip-dirs '**/node_modules/**' \
             --skip-dirs examples \
             --skip-dirs rules \
@@ -271,7 +277,7 @@ jobs:
         # report pass just downloaded, so both passes judge the same data.
         run: |
           trivy fs . \
-            --scanners vuln,secret \
+            --scanners vuln,secret --include-dev-deps \
             --skip-dirs '**/node_modules/**' \
             --skip-dirs examples \
             --skip-dirs rules \
