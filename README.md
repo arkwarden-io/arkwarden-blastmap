@@ -42,7 +42,7 @@ Or download the bundle from a [release](https://github.com/arkwarden-io/arkwarde
 and check it before you run it:
 
 ```sh
-gh release download v0.2.10 -R arkwarden-io/arkwarden-blastmap -p arkwarden-blastmap.mjs -p SHA256SUMS # x-release-please-version
+gh release download v0.2.11 -R arkwarden-io/arkwarden-blastmap -p arkwarden-blastmap.mjs -p SHA256SUMS # x-release-please-version
 sha256sum --check SHA256SUMS
 gh attestation verify arkwarden-blastmap.mjs -R arkwarden-io/arkwarden-blastmap
 node arkwarden-blastmap.mjs --version
@@ -153,7 +153,7 @@ jobs:
         with:
           sarif_file: ${{ github.event.repository.private && 'sarif' || steps.public-scan.outputs.findings-sarif-path }}
 
-      - uses: arkwarden-io/arkwarden-blastmap@<full commit SHA> # v0.2.10 x-release-please-version
+      - uses: arkwarden-io/arkwarden-blastmap@<full commit SHA> # v0.2.11 x-release-please-version
         with:
           architecture: blastmap.arch.json
           sarif: ${{ github.event.repository.private && 'sarif/*.sarif' || steps.public-scan.outputs.findings-sarif-path }}
@@ -272,7 +272,7 @@ permission:
       id-token: write        # send the blast document to ArkWarden Cloud
     steps:
       # ...
-      - uses: arkwarden-io/arkwarden-blastmap@<full commit SHA> # v0.2.10 x-release-please-version
+      - uses: arkwarden-io/arkwarden-blastmap@<full commit SHA> # v0.2.11 x-release-please-version
         with:
           # ... those of the map job above, plus:
           cloud-upload: auto
@@ -326,7 +326,7 @@ The comment and the job summary name the ignore files the pull request changes
       - name: Checkov
         run: pipx run checkov==3.4.14 -d infra --soft-fail -o sarif --output-file-path sarif/
 
-      - uses: arkwarden-io/arkwarden-blastmap@<full commit SHA> # v0.2.10 x-release-please-version
+      - uses: arkwarden-io/arkwarden-blastmap@<full commit SHA> # v0.2.11 x-release-please-version
         with:
           architecture: blastmap.arch.json
           sarif: sarif/*.sarif
@@ -443,7 +443,7 @@ repository's digest.
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.2.10 -R arkwarden-io/arkwarden-blastmap -p arkwarden-blastmap.mjs -p SHA256SUMS --dir "$RUNNER_TEMP/bm" # x-release-please-version
+          gh release download v0.2.11 -R arkwarden-io/arkwarden-blastmap -p arkwarden-blastmap.mjs -p SHA256SUMS --dir "$RUNNER_TEMP/bm" # x-release-please-version
           (cd "$RUNNER_TEMP/bm" && sha256sum --check SHA256SUMS)
           mkdir -p digest && node "$RUNNER_TEMP/bm/arkwarden-blastmap.mjs" plan-digest "$RUNNER_TEMP/plan.json" -o digest/plan.digest.json --root envs/prod
       # Only the digest leaves this job: addresses, actions, attribute names and a short allow-list of values.
@@ -466,7 +466,7 @@ repository's digest.
         with:
           name: plan-digest
           path: plans/prod
-      - uses: arkwarden-io/arkwarden-blastmap@<full commit SHA> # v0.2.10 x-release-please-version
+      - uses: arkwarden-io/arkwarden-blastmap@<full commit SHA> # v0.2.11 x-release-please-version
         with:
           architecture: blastmap.arch.json
           sarif: ${{ github.event.repository.private && 'sarif/*.sarif' || steps.public-scan.outputs.findings-sarif-path }}
