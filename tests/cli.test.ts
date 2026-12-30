@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { closeSync, cpSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -147,5 +148,37 @@ describe("blastmap reports failures with an exit status", () => {
     assert.match(err, /^warning: Archify field cards is not used by blastmap and was dropped\n/m);
     assert.match(err, /^warning: Archify field connections\[\]\.via is not used by blastmap and was dropped \(1 of 4\)\n/m);
     assert.equal(JSON.parse(read("archify.blast.json")).title, "Invoice service");
+  });
+});
+
+describe("the CLI's output file", () => {
+  it("does not write through a symlink, at the default name or at -o", { skip: process.platform === "win32" }, async () => {
+    const target = join(scratch, "outside-target");
+    writeFileSync(target, "untouched");
+    const output = join(scratch, "checkout-platform.blast.json");
+    rmSync(output, { force: true });
+    symlinkSync(target, output);
+    const byDefault = await cli("import", "checkout-platform.arch.json", ...sarif("sarif"));
+    assert.equal(byDefault.code, 1);
+    assert.match(byDefault.err, /cannot write checkout-platform\.blast\.json: it is a symbolic link/);
+    assert.equal(read("outside-target"), "untouched");
+
+    symlinkSync(join(scratch, "never-made"), join(scratch, "dangling.json"));
+    const named = await cli("import", "checkout-platform.arch.json", ...sarif("sarif"), "-o", "dangling.json");
+    assert.equal(named.code, 1);
+    assert.equal(existsSync(join(scratch, "never-made")), false);
+    rmSync(output, { force: true });
+  });
+
+  it("still writes to /dev/stdout, itself a link on Linux", { skip: process.platform === "win32" }, () => {
+    const io = new URL("../packages/cli/src/io.ts", import.meta.url).href;
+    const script = `import { processIo, writeText } from ${JSON.stringify(io)}; writeText(processIo(), "/dev/stdout", "marker");`;
+    const fd = openSync(join(scratch, "redirected"), "w");
+    try {
+      execFileSync(process.execPath, ["--input-type=module", "-e", script], { stdio: ["ignore", fd, "pipe"] });
+    } finally {
+      closeSync(fd);
+    }
+    assert.equal(read("redirected"), "marker");
   });
 });
