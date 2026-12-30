@@ -92,7 +92,7 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
     const basePolicy = github
       ? await fetchBasePolicy(github, toPosix(relative(repositoryRoot(root, archPath), archPath)), pr.baseSha ?? pr.baseRef)
       : { found: false as const, missing: false, reason: "there is no github-token, or GITHUB_REPOSITORY is not set, to read the base's architecture file" };
-    const judged = judgeWithBasePolicy(headArch, basePolicy);
+    const judged = judgeWithBasePolicy(headArch, basePolicy, inputs.source !== undefined);
     arch = judged.arch;
     if (basePolicy.found) acceptLayout = basePolicy.layout;
     for (const note of judged.notes) {
@@ -120,7 +120,7 @@ async function execute(host: Host, workflow: Workflow): Promise<number> {
   const plans = loadPlans(root, inputs.plan);
 
   // The checkout the scanners read, to find the resource block a result falls in: the
-  // input, else the architecture file's own `source`, relative to that file.
+  // input, else the architecture file's own `source` (on a pull request the base's), relative to that file.
   const declared = typeof arch === "object" && arch !== null && "source" in arch && typeof arch.source === "string" ? arch.source : undefined;
   const sourceText = inputs.source ?? (declared === undefined ? undefined : join(relative(root, dirname(archPath)), declared));
   const readSource = sourceText === undefined ? undefined : safeSourceReader(root, resolveInside(root, sourceText, "source"));

@@ -14,7 +14,7 @@ import type { BlastDocument, Change, Component, Evidence, Finding, PlanChange, S
 
 import { ACTION_SIGN, actionWord, changeSections, componentMarks, type LiveAction, planWarnings, tagText, valueText } from "./changes.ts";
 import { bounds, midpoint, nestLevels, pathData, type Pt, type Rect, routeLinks } from "./layout.ts";
-import { estimateWidth, fixTaskText, toneLabel, toneOf, truncate, weakestEvidence } from "./text.ts";
+import { estimateWidth, fixTaskText, plainText, toneLabel, toneOf, truncate, weakestEvidence } from "./text.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const SEVERITIES: readonly Severity[] = ["critical", "high", "medium", "low"];
@@ -96,7 +96,7 @@ function svg(tag: string, attrs: Record<string, string | number> = {}, text?: st
 }
 const sevVar = (s: Severity) => `var(--sev-${s})`;
 const name = (id: string | null | undefined) => (id == null ? "" : (byId.get(id)?.label ?? id));
-const locText = (f: Finding) => (f.location ? `${f.location.file}${f.location.line ? `:${f.location.line}` : ""}` : "");
+const locText = (f: Finding) => (f.location ? plainText(`${f.location.file}${f.location.line ? `:${f.location.line}` : ""}`) : "");
 const onMap = (f: Finding): f is Finding & { component: string } => f.component != null && byId.has(f.component);
 
 function isVisible(f: ViewFinding): boolean {

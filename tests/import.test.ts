@@ -440,3 +440,9 @@ test("a host can refuse the scanner's own suppression of a finding, leaving it o
   const none = importSarif(arch, logs, { vouchSuppression: () => false });
   assert.deepEqual(state(none), [["CKV_AWS_20", false], ["CKV_AWS_21", false], ["CKV_AWS_22", false], ["CKV_AWS_99", true]]);
 });
+
+test("a SARIF path cannot put a line break or a direction control into a location", () => {
+  const uri = "main.tf%0Aecho%20marker%E2%80%A8%E2%80%AE%00";
+  const [finding] = readSarif({ version: "2.1.0", runs: [{ results: [{ ruleId: "r", locations: [{ physicalLocation: { artifactLocation: { uri }, region: { startLine: 3 } } }] }] }] });
+  assert.equal(finding?.location?.file, "main.tf%0Aecho marker%E2%80%A8%E2%80%AE%00");
+});

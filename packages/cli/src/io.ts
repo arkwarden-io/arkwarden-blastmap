@@ -1,7 +1,7 @@
 // Copyright 2026 Gabriel Ignat
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { writeFileSync } from "node:fs";
+import { closeSync, constants, lstatSync, openSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import type { SourceReader } from "@arkwarden/blastmap-engine/bind";
@@ -52,10 +52,24 @@ export function readJson(io: Io, path: string, options: { quiet?: boolean } = {}
   }
 }
 
+/**
+ * Writes a command's output file. A symlink at that name is refused: a checkout can hold
+ * one that points anywhere, and writing would overwrite its target. The process's own
+ * output streams are the exception: they are links on Linux, and no checkout holds them.
+ */
 export function writeText(io: Io, path: string, text: string): void {
+  const file = resolve(io.cwd, path);
+  const stream = /^\/dev\/(stdout|stderr|fd\/[12])$/.test(file);
   try {
-    writeFileSync(resolve(io.cwd, path), text);
+    if (!stream && lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) throw new CommandError(`cannot write ${path}: it is a symbolic link`);
+    const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (stream ? 0 : (constants.O_NOFOLLOW ?? 0)));
+    try {
+      writeFileSync(fd, text);
+    } finally {
+      closeSync(fd);
+    }
   } catch (cause) {
+    if (cause instanceof CommandError) throw cause;
     throw new CommandError(`cannot write ${path}: ${(cause as NodeJS.ErrnoException).code ?? "error"}`);
   }
 }

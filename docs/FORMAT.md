@@ -254,7 +254,7 @@ An architecture file is a document without `findings`, plus the extras below. It
 
 | Field | Meaning |
 | --- | --- |
-| `source` | The scanned checkout, relative to the architecture file. Used to read Terraform and Kubernetes files; a path outside it is never read. `--source` overrides it. |
+| `source` | The scanned checkout, relative to the architecture file. Used to read Terraform and Kubernetes files; a path outside it is never read. `--source` overrides it. On a pull request the Action takes it from the base commit's copy. |
 | `components[].match.paths` | Globs (`**`, `*`, `?`) for files that belong to the component, such as `api/**`. |
 | `components[].match.resources` | Terraform addresses, such as `aws_s3_bucket.invoices`, or Kubernetes objects as `Kind/name`, such as `Deployment/api`. |
 | `accept[]` | Baseline: `{ rule: "<glob>", component?, reason }`. A match sets `accepted` on the finding. |
