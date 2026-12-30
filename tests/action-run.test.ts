@@ -1022,6 +1022,39 @@ describe("the pull request's own policy (policy.ts)", () => {
     assert.match(r.summary, /\d+ accepted risk\(s\) are not counted/);
   });
 
+  /** The example's Terraform copied under `decoy/`, with the file's `source` pointed at it. */
+  const movedSource = () => {
+    const copy = readFileSync(fileURLToPath(new URL("../examples/checkout-platform/terraform/main.tf", import.meta.url)), "utf8");
+    return {
+      "checkout-platform.arch.json": JSON.stringify({ ...parsed, source: "decoy" }),
+      "decoy/terraform/main.tf": `resource "decoy" "all" {\n${copy}\n}\n`,
+    };
+  };
+  it("reads the Terraform from the base's source, not one the pull request declares", async () => {
+    const plain = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha });
+    const moved = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, files: movedSource() });
+    assert.deepEqual(savedDocument(moved.output).findings, savedDocument(plain.output).findings);
+    assert.match(moved.log, /::warning::Source not applied: this pull request's architecture file declares a different source/);
+    assert.match(moved.summary, /Source not applied/);
+    assert.match(moved.posted[0] ?? "", /Source not applied/);
+    assert.doesNotMatch(plain.summary, /Source not applied/);
+  });
+
+  it("uses no declared source when the base has no architecture file", async () => {
+    const r = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, files: movedSource(), baseArch: null });
+    assert.equal(
+      (savedDocument(r.output).findings as { resource?: string }[]).some((f) => f.resource?.startsWith("decoy.")),
+      false,
+    );
+    assert.match(r.summary, /Source not applied/);
+  });
+
+  it("lets the source input choose, whatever either file declares", async () => {
+    const r = await runExample({ event: "pull_request", payload: PR("private", sha), runSha: sha, files: movedSource(), inputs: { INPUT_SOURCE: "decoy" } });
+    assert.ok((savedDocument(r.output).findings as { resource?: string }[]).some((f) => f.resource?.startsWith("decoy.")));
+    assert.doesNotMatch(r.summary, /Source not applied/);
+  });
+
   it("does not read the base on a push, where the head is the merged state", async () => {
     const r = await runExample({ event: "push", payload: { ref: "refs/heads/main", repository: { visibility: "private", default_branch: "main" } } });
     assert.equal(r.code, 0);

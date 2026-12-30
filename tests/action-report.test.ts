@@ -47,7 +47,9 @@ describe("the Action's markdown escaping", () => {
     assert.doesNotMatch(out, /[<>|@\n]/);
     assert.doesNotMatch(out, /(?<!\\)[[\]()`!]/);
     assert.ok(out.includes("&#60;img"));
-    assert.ok(out.includes("&#64;admin"));
+    assert.ok(out.includes("&#64;&#8203;admin"));
+    // A zero-width space follows every "@": GitHub reads the entity back before it looks for mentions.
+    assert.equal(md("@a @org/team"), "&#64;&#8203;a &#64;&#8203;org/team");
   });
 
   it("cuts long text", () => {

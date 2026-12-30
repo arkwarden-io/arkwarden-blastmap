@@ -192,6 +192,11 @@ architecture file (a new file, or no `github-token`), no `accept` or `severity`
 entry of the pull request is applied. A push to the default branch uses its own
 file.
 
+**So does `source`.** On a pull request the resource names are read from the tree the
+base file's `source` names. When the base has none, or cannot be read, the file's
+`source` is not used. The summary and the comment say so when this differs from the
+pull request's file. The `source` input wins over both.
+
 **Suppressions in the SARIF come from the base too.** A scanner such as ArkWarden
 Scan writes an inline skip (`#checkov:skip`, `#trivy:ignore`) as a *suppression* on a
 result it still reports, and the pull request writes the code that carries it. On a
@@ -210,7 +215,7 @@ document it saves as the base. Skips that a scanner applies before it writes SAR
 | --- | --- | --- |
 | `architecture` | (required) | The architecture file, relative to the workspace. On a pull request its `accept` and `severity` are read from the base commit's copy instead. |
 | `sarif` | (required) | SARIF files, one path or glob (`*`, `?`, `**`) per line, relative to the workspace or absolute inside it (such as Scan's `findings-sarif-path`). Symlinks are never followed. A result found in more than one file counts once, as its most severe open copy. Match only files your scanners wrote: a pattern that reaches a path a pull request can commit to lets the pull request add results of its own. The run fails when the patterns reach more than 200,000 files and folders, rather than search part of the tree, and when they match more than 500 files or 128 MiB of SARIF together. |
-| `source` | the file's `source` | The scanned checkout, to find the Terraform or Kubernetes block a result falls in. |
+| `source` | the file's `source` | The scanned checkout, to find the Terraform or Kubernetes block a result falls in. On a pull request the file's `source` is read from the base commit's copy. |
 | `base` | `artifact` | `artifact`, `none`, or the path of a base blast document. |
 | `comment` | `auto` | `full`, `summary`, `off`; `auto` is `full` on private and internal repositories, `summary` on public ones. |
 | `plan` | (empty) | Terraform plan digests written by `arkwarden-blastmap plan-digest`, one path or glob per line, one digest per Terraform root. What each plan changes is added to the job summary and the comment: see [Terraform plans in the Action](#terraform-plans-in-the-action). A pattern that matches nothing, or a digest that is not valid, fails the step. Empty turns it off. |

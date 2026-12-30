@@ -236,6 +236,9 @@ function scoreOf(value: string | number | undefined): number | undefined {
   return score !== undefined && Number.isFinite(score) ? score : undefined;
 }
 
+/** Control, line-separator, bidirectional and hidden characters: none may reach a path that is shown or copied. */
+const UNSAFE_IN_PATH = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}\u200B\u2060\uFEFF\u{E0000}-\u{E007F}]/gu;
+
 /**
  * A path or `file:` URI with forward slashes and no scheme: `file:///C:/x` and `C:\\x` both
  * read `c:/x` (a drive letter is lower-cased), `file:///home/x` reads `/home/x`.
@@ -328,7 +331,8 @@ function locationOf(physical: z.infer<typeof physicalLocation> | undefined, base
   if (!uri) return null;
   const baseId = physical.artifactLocation?.uriBaseId;
   const base = baseId !== undefined && baseIds && Object.hasOwn(baseIds, baseId) ? baseIds[baseId]?.uri : undefined;
-  const file = normalizeUri(uri, base);
+  // Left percent-encoded rather than removed, so the path cannot turn into another file's.
+  const file = normalizeUri(uri, base)?.replace(UNSAFE_IN_PATH, (c) => encodeURIComponent(c));
   if (file === undefined || file === "") return null;
   if (file.length > MAX_LINE) {
     tooLong.paths++;
