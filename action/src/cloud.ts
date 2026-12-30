@@ -1,6 +1,7 @@
 // Copyright 2026 Gabriel Ignat
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { setTimeout } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
 
 import { REQUEST_TIMEOUT_MS } from "./github.ts";
@@ -14,8 +15,11 @@ import type { Workflow } from "./workflow.ts";
  * commit and the ref from that token, so the request names none of them.
  *
  * The token is a bearer credential: it is masked the moment it is read, is never logged and never
- * leaves in anything but the Authorization header of the one request, which does not follow a
- * redirect and goes only to a host Cloud's domain or the workflow pinned.
+ * leaves in anything but the Authorization header of the upload requests, which do not follow a
+ * redirect and go only to a host Cloud's domain or the workflow pinned.
+ *
+ * A busy Cloud (503) or a rate limit (429) is retried a few times, after the wait it asks for. The 429 of a full
+ * organisation (`blastmap_quota`) is not: waiting does not change it.
  */
 
 /** The audience the token is requested for; Cloud accepts the same value it is started with (`GITHUB_OIDC_AUDIENCE`). */
@@ -30,6 +34,11 @@ const MAX_DOCUMENT_BYTES = 8_000_000;
 
 /** How much of a server's error text is shown. */
 const MAX_MESSAGE_CHARS = 500;
+
+/** Retries of a 503 or 429, the wait when Cloud names none, and the longest wait taken. */
+const MAX_RETRIES = 2;
+const DEFAULT_RETRY_MS = 5_000;
+const MAX_RETRY_MS = 30_000;
 
 export type CloudMode = "auto" | "true" | "false";
 
@@ -50,6 +59,8 @@ export type CloudResult =
 export type CloudHost = {
   env: Readonly<Record<string, string | undefined>>;
   fetch: typeof fetch;
+  /** How the wait before a retry is spent; a timer unless a test says otherwise. */
+  sleep?: (ms: number) => Promise<unknown>;
 };
 
 export type CloudRequest = {
@@ -140,6 +151,24 @@ async function refusalMessage(response: Response): Promise<string> {
   return `HTTP ${response.status}`;
 }
 
+/** The wait before a 503 or 429 is retried (`retryAfterMs` in the body, else `Retry-After` in seconds), or null when a retry cannot help. */
+async function retryDelayMs(response: Response): Promise<number | null> {
+  let asked: unknown;
+  try {
+    const body = (await response.clone().json()) as { code?: unknown; retryAfterMs?: unknown };
+    // The organisation holds the most documents it may: no rate limit, so no wait helps.
+    if (response.status === 429 && body.code === "blastmap_quota") return null;
+    asked = body.retryAfterMs;
+  } catch {
+    // Not JSON: the header may still say.
+  }
+  if (typeof asked !== "number" || !(asked >= 0)) {
+    const seconds = response.headers.get("retry-after")?.trim();
+    asked = seconds && /^\d+$/.test(seconds) ? Number(seconds) * 1000 : DEFAULT_RETRY_MS;
+  }
+  return Math.min(asked as number, MAX_RETRY_MS);
+}
+
 /**
  * Send one blast document to Cloud. Never throws: every way it can go wrong is a result, so
  * the caller decides whether that fails the step (`cloud-upload: true`) or only warns (`auto`).
@@ -163,23 +192,30 @@ export async function uploadDocument(host: CloudHost, workflow: Workflow, reques
     return request.mode === "auto" ? { outcome: "skipped", reason: token.reason } : { outcome: "failed", message: token.reason };
   }
 
+  const sleep = host.sleep ?? setTimeout;
   let response: Response;
-  try {
-    response = await host.fetch(target.url, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${token.token}`,
-        "content-type": "application/json",
-        "content-encoding": "gzip",
-        accept: "application/json",
-        "user-agent": "arkwarden-blastmap-action",
-      },
-      body,
-      redirect: "error",
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS * 2),
-    });
-  } catch (error) {
-    return { outcome: "failed", message: `the upload to ${new URL(target.url).origin} failed: ${(error as Error).message.replaceAll(token.token, "***")}` };
+  for (let retries = 0; ; retries++) {
+    try {
+      response = await host.fetch(target.url, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token.token}`,
+          "content-type": "application/json",
+          "content-encoding": "gzip",
+          accept: "application/json",
+          "user-agent": "arkwarden-blastmap-action",
+        },
+        body,
+        redirect: "error",
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS * 2),
+      });
+    } catch (error) {
+      return { outcome: "failed", message: `the upload to ${new URL(target.url).origin} failed: ${(error as Error).message.replaceAll(token.token, "***")}` };
+    }
+    if ((response.status !== 503 && response.status !== 429) || retries === MAX_RETRIES) break;
+    const wait = await retryDelayMs(response);
+    if (wait === null) break;
+    await sleep(wait);
   }
 
   if (response.status !== 200 && response.status !== 201) {

@@ -181,4 +181,16 @@ describe("the CLI's output file", () => {
     }
     assert.equal(read("redirected"), "marker");
   });
+
+  it("writes to any /dev/fd number, which is what process substitution passes", { skip: process.platform === "win32" }, () => {
+    const io = new URL("../packages/cli/src/io.ts", import.meta.url).href;
+    const script = `import { processIo, writeText } from ${JSON.stringify(io)}; writeText(processIo(), "/dev/fd/3", "marker");`;
+    const fd = openSync(join(scratch, "substituted"), "w");
+    try {
+      execFileSync(process.execPath, ["--input-type=module", "-e", script], { stdio: ["ignore", "ignore", "pipe", fd] });
+    } finally {
+      closeSync(fd);
+    }
+    assert.equal(read("substituted"), "marker");
+  });
 });

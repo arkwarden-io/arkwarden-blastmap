@@ -55,11 +55,12 @@ export function readJson(io: Io, path: string, options: { quiet?: boolean } = {}
 /**
  * Writes a command's output file. A symlink at that name is refused: a checkout can hold
  * one that points anywhere, and writing would overwrite its target. The process's own
- * output streams are the exception: they are links on Linux, and no checkout holds them.
+ * output streams and open descriptors (`/dev/fd/<n>`, as process substitution passes) are
+ * the exception: they are links on Linux, and no checkout holds them.
  */
 export function writeText(io: Io, path: string, text: string): void {
   const file = resolve(io.cwd, path);
-  const stream = /^\/dev\/(stdout|stderr|fd\/[12])$/.test(file);
+  const stream = /^\/dev\/(stdout|stderr|fd\/\d+)$/.test(file);
   try {
     if (!stream && lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) throw new CommandError(`cannot write ${path}: it is a symbolic link`);
     const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (stream ? 0 : (constants.O_NOFOLLOW ?? 0)));
