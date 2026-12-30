@@ -22455,6 +22455,7 @@ function compareWithBaseline(baselineValue, head, labels) {
 }
 
 // src/cloud.ts
+import { setTimeout } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
 var DEFAULT_AUDIENCE = "arkwarden-api";
 var DEFAULT_CLOUD_URL = "https://arkwarden.io";
@@ -22463,6 +22464,9 @@ var CLOUD_DOMAIN = "arkwarden.io";
 var MAX_REQUEST_BYTES = 2e6;
 var MAX_DOCUMENT_BYTES2 = 8e6;
 var MAX_MESSAGE_CHARS = 500;
+var MAX_RETRIES = 2;
+var DEFAULT_RETRY_MS = 5e3;
+var MAX_RETRY_MS = 3e4;
 var trim = (text2) => text2.length > MAX_MESSAGE_CHARS ? `${text2.slice(0, MAX_MESSAGE_CHARS)}...` : text2;
 var isLocal = (url2) => url2.hostname === "localhost" || url2.hostname === "127.0.0.1";
 function isAllowedHost(url2, env) {
@@ -22528,6 +22532,20 @@ async function refusalMessage(response) {
   }
   return `HTTP ${response.status}`;
 }
+async function retryDelayMs(response) {
+  let asked;
+  try {
+    const body = await response.clone().json();
+    if (response.status === 429 && body.code === "blastmap_quota") return null;
+    asked = body.retryAfterMs;
+  } catch {
+  }
+  if (typeof asked !== "number" || !(asked >= 0)) {
+    const seconds = response.headers.get("retry-after")?.trim();
+    asked = seconds && /^\d+$/.test(seconds) ? Number(seconds) * 1e3 : DEFAULT_RETRY_MS;
+  }
+  return Math.min(asked, MAX_RETRY_MS);
+}
 async function uploadDocument(host, workflow, request) {
   const target = ingestUrl(request.url, host.env);
   if (!target.ok) return { outcome: "failed", message: target.reason };
@@ -22543,23 +22561,30 @@ async function uploadDocument(host, workflow, request) {
   if (!token.ok) {
     return request.mode === "auto" ? { outcome: "skipped", reason: token.reason } : { outcome: "failed", message: token.reason };
   }
+  const sleep = host.sleep ?? setTimeout;
   let response;
-  try {
-    response = await host.fetch(target.url, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${token.token}`,
-        "content-type": "application/json",
-        "content-encoding": "gzip",
-        accept: "application/json",
-        "user-agent": "arkwarden-blastmap-action"
-      },
-      body,
-      redirect: "error",
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS * 2)
-    });
-  } catch (error62) {
-    return { outcome: "failed", message: `the upload to ${new URL(target.url).origin} failed: ${error62.message.replaceAll(token.token, "***")}` };
+  for (let retries = 0; ; retries++) {
+    try {
+      response = await host.fetch(target.url, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token.token}`,
+          "content-type": "application/json",
+          "content-encoding": "gzip",
+          accept: "application/json",
+          "user-agent": "arkwarden-blastmap-action"
+        },
+        body,
+        redirect: "error",
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS * 2)
+      });
+    } catch (error62) {
+      return { outcome: "failed", message: `the upload to ${new URL(target.url).origin} failed: ${error62.message.replaceAll(token.token, "***")}` };
+    }
+    if (response.status !== 503 && response.status !== 429 || retries === MAX_RETRIES) break;
+    const wait = await retryDelayMs(response);
+    if (wait === null) break;
+    await sleep(wait);
   }
   if (response.status !== 200 && response.status !== 201) {
     return { outcome: "refused", status: response.status, message: await refusalMessage(response) };

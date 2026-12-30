@@ -293,6 +293,10 @@ private repository's takes a place under the plan's private-repository limit.
 - `cloud-upload: true` fails the step on anything but a kept document, with that text.
 - `cloud-upload: false` (the default) sends nothing and asks for no token.
 
+When Cloud is busy (503) or rate limits the upload (429), the Action tries up to two more
+times. It waits as long as Cloud asks, at most 30 seconds each time. A 429
+with the code `blastmap_quota` (the organisation holds the most documents it may) is not retried.
+
 `cloud-status` is `created`, `replayed` (the same document again), `replaced` (a different
 one for that commit and ref), `refused`, `failed` or `skipped`; `cloud-document-id` is the id
 Cloud kept it under, empty when it did not. The token is requested for the audience

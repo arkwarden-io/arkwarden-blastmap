@@ -115,6 +115,45 @@ describe("the upload to ArkWarden Cloud (cloud.ts)", () => {
     assert.deepEqual(await uploadDocument(b.host, b.workflow, { mode: "auto", url: DEFAULT_CLOUD_URL, document: DOCUMENT }), { outcome: "refused", status: 502, message: "HTTP 502" });
   });
 
+  it("retries a 503 and a 429 after the wait Cloud asks for, capped", async () => {
+    const answers = [
+      Response.json({ error: "busy", retryAfterMs: 5000 }, { status: 503, headers: { "retry-after": "9" } }),
+      new Response("slow down", { status: 429, headers: { "retry-after": "3600" } }),
+      created(),
+    ];
+    const net = fakeNetwork(() => answers.shift() as Response);
+    const { host, workflow } = harness(OIDC_ENV, net.fetch);
+    const waits: number[] = [];
+    const sleep = async (ms: number) => void waits.push(ms);
+    const result = await uploadDocument({ ...host, sleep }, workflow, { mode: "true", url: DEFAULT_CLOUD_URL, document: DOCUMENT });
+    assert.equal(result.outcome, "created");
+    assert.equal(net.ingest().length, 3);
+    assert.deepEqual(waits, [5000, 30_000]);
+  });
+
+  it("gives up after two retries and reports Cloud's refusal", async () => {
+    const net = fakeNetwork(() => Response.json({ error: "busy" }, { status: 503 }));
+    const { host, workflow } = harness(OIDC_ENV, net.fetch);
+    const waits: number[] = [];
+    const sleep = async (ms: number) => void waits.push(ms);
+    const result = await uploadDocument({ ...host, sleep }, workflow, { mode: "true", url: DEFAULT_CLOUD_URL, document: DOCUMENT });
+    assert.deepEqual(result, { outcome: "refused", status: 503, message: "busy" });
+    assert.equal(net.ingest().length, 3);
+    assert.deepEqual(waits, [5000, 5000]);
+  });
+
+  it("does not retry the 429 of a full organisation: waiting cannot change it", async () => {
+    const message = "This organisation already holds the most blast documents it may.";
+    const net = fakeNetwork(() => Response.json({ error: message, code: "blastmap_quota" }, { status: 429 }));
+    const { host, workflow } = harness(OIDC_ENV, net.fetch);
+    const waits: number[] = [];
+    const sleep = async (ms: number) => void waits.push(ms);
+    const result = await uploadDocument({ ...host, sleep }, workflow, { mode: "true", url: DEFAULT_CLOUD_URL, document: DOCUMENT });
+    assert.deepEqual(result, { outcome: "refused", status: 429, message });
+    assert.equal(net.ingest().length, 1);
+    assert.deepEqual(waits, []);
+  });
+
   it("cuts a long error text short", async () => {
     const net = fakeNetwork(() => Response.json({ error: "x".repeat(5000) }, { status: 400 }));
     const { host, workflow } = harness(OIDC_ENV, net.fetch);
