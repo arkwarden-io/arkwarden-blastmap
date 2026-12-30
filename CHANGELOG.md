@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.2.11](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.2.10...v0.2.11) (2026-12-30)
+
+
+### Bug Fixes
+
+* read the source folder from the base branch and refuse output through links ([#33](https://github.com/arkwarden-io/arkwarden-blastmap/issues/33)) ([a23716c](https://github.com/arkwarden-io/arkwarden-blastmap/commit/a23716c3a7ada869c0703cbf8bead9f73b0d6c11a9bde55b2541a86532a60712))
+* retry uploads when Cloud is busy and write to any open descriptor ([#34](https://github.com/arkwarden-io/arkwarden-blastmap/issues/34)) ([65951fa](https://github.com/arkwarden-io/arkwarden-blastmap/commit/65951fa503024941930e9736220ef28d8b1eee6e63d8585c4c67d6f0a43755f5))
+
+
+### Documentation
+
+* keep the full SARIF out of public artifacts in the Scan recipe ([#32](https://github.com/arkwarden-io/arkwarden-blastmap/issues/32)) ([515aecd](https://github.com/arkwarden-io/arkwarden-blastmap/commit/515aecd3b040d0590cc34c3585626c58c1cb816debb021c8e38389884fcc607c))
+
+
+### Build & Dependencies
+
+* **deps-dev:** bump the npm-minor-patch group with 5 updates ([#26](https://github.com/arkwarden-io/arkwarden-blastmap/issues/26)) ([15e4de7](https://github.com/arkwarden-io/arkwarden-blastmap/commit/15e4de7ffae6973414c10ab3f591db0e422c1b565d0f237df4455079b5f68db7))
+* **deps-dev:** move minimatch to 11.0.31, past its security advisory ([#35](https://github.com/arkwarden-io/arkwarden-blastmap/issues/35)) ([668d4f1](https://github.com/arkwarden-io/arkwarden-blastmap/commit/668d4f14dfd9f89b6a09b14836bfb2661faee2e11c65ec00cb1c403e3c2671a9))
+
 ## [0.2.10](https://github.com/arkwarden-io/arkwarden-blastmap/compare/v0.2.9...v0.2.10) (2026-12-28)
 
 
