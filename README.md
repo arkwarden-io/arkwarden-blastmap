@@ -58,9 +58,15 @@ the pull request up to date. The recipe below scans with
 findings gate in the comment; [Other scanners](#other-scanners) feeds any SARIF
 in instead. It uses two jobs. `scan` runs `terraform init` and the scanners over
 the pull request's code, so it gets read access to the repository and nothing
-else. `map` takes Scan's SARIF as an artifact and runs no code from the pull
-request, so it alone holds the token permissions: the comment and the code-scanning
-upload. Nothing is sent to ArkWarden Cloud unless you ask for it: see
+else. `map` runs no code from the pull request, so it alone holds the token
+permissions: the comment and the code-scanning upload. On a private or internal
+repository `map` takes Scan's SARIF as an artifact. The SARIF holds every
+finding and any signed-in GitHub user can download a public repository's
+artifacts, so there none is uploaded: `map` scans again with
+`trust-tree: false`, which runs no Terraform, so it can find fewer findings than
+the gate judged. The second scan also does not read the repository's
+`.checkov.yaml`, `trivy.yaml` or `.trivyignore`, so findings they skip appear
+again and can count for `fail-on`. Nothing is sent to ArkWarden Cloud unless you ask for it: see
 [ArkWarden Cloud](#arkwarden-cloud). Replace each
 `<full commit SHA>` with the commit the release tag points at, shown on its release page.
 
@@ -77,6 +83,7 @@ permissions: {}
 jobs:
   scan:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     outputs:
@@ -96,9 +103,13 @@ jobs:
           # A failed or inconclusive gate fails a pull request's check. A push run
           # must succeed: it saves the base document later pull requests compare with.
           fail-on: ${{ github.event_name == 'pull_request' && 'inconclusive' || 'never' }}
+          # On a public repository anyone can read the job summary, and a push
+          # run would name every finding there.
+          details: ${{ (github.event.repository.private || github.event_name == 'pull_request') && 'auto' || 'counts' }}
 
-      # Also after a failed gate, as long as Scan wrote its SARIF.
-      - if: ${{ !cancelled() && steps.scan.outputs.findings-sarif-path != '' }}
+      # Also after a failed gate, as long as Scan wrote its SARIF. Never on a
+      # public repository: anyone signed in could download every finding.
+      - if: ${{ !cancelled() && github.event.repository.private && steps.scan.outputs.findings-sarif-path != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scan-sarif
@@ -109,6 +120,7 @@ jobs:
     needs: scan
     if: ${{ !cancelled() && needs.scan.outputs.sarif == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       actions: read          # find and download the base branch's blast document
@@ -117,22 +129,34 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0 # full history, so the second scan can read the pull request's base
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - if: ${{ github.event.repository.private }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: scan-sarif
           path: sarif
+
+      # A public repository has no SARIF artifact: scan the files again,
+      # without running any Terraform.
+      - id: public-scan
+        if: ${{ !github.event.repository.private }}
+        uses: arkwarden-io/arkwarden-scan@<full commit SHA> # the latest Scan release
+        with:
+          trust-tree: false
+          details: counts
+          fail-on: never # the scan job's verdict is the gate
 
       # A fork's pull request has a read-only token, which cannot upload.
       - if: ${{ !github.event.pull_request.head.repo.fork }}
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          sarif_file: sarif
+          sarif_file: ${{ github.event.repository.private && 'sarif' || steps.public-scan.outputs.findings-sarif-path }}
 
       - uses: arkwarden-io/arkwarden-blastmap@<full commit SHA> # v0.2.10 x-release-please-version
         with:
           architecture: blastmap.arch.json
-          sarif: sarif/*.sarif
+          sarif: ${{ github.event.repository.private && 'sarif/*.sarif' || steps.public-scan.outputs.findings-sarif-path }}
           gate: ${{ needs.scan.outputs.gate }}
           fail-on: new-high
 ```
@@ -305,8 +329,9 @@ The comment and the job summary name the ignore files the pull request changes
           fail-on: new-high
 ```
 
-These steps replace the scan, the upload and the Blastmap step of the recipe
-above; the rest of the job stays as it is (without `security-events: write`).
+These steps replace the Scan, upload, download, code-scanning and Blastmap steps
+of the recipe above, in one job without `security-events: write`, `needs` or
+`if`. On a public repository, do not upload the SARIF as an artifact.
 
 ### Public repositories
 
@@ -332,6 +357,12 @@ default the Action publishes counts only there:
   then kept 7 days, and any signed-in GitHub user can download it), or
   `base: none` to save nothing (pull requests are then not compared). A fixed
   finding appears in a comparison by its severity alone.
+
+That is what the Action itself publishes. In the recipe with Scan above, no
+findings file is uploaded on a public repository. Scan's job summary and
+annotations on a pull request still name the findings that pull request
+introduces; a run on the default branch only counts them. A workflow you write
+yourself must not upload SARIF as an artifact there.
 
 A pull request from a fork gets a read-only token, so its comment is skipped
 with a warning and the job summary still has the result. The Action refuses to
@@ -383,10 +414,13 @@ that is not valid, fails the step with an error that names the path and quotes n
 plan job that did not upload never reads as "no changes".
 
 The plan carries secrets, so use two jobs: the plan job has the cloud credentials and uploads only the
-digest; the map job has none and downloads it.
+digest; the map job has none and downloads it. The plan job runs on private and
+internal repositories only: anyone signed in could download a public
+repository's digest.
 
 ```yaml
   plan:
+    if: ${{ github.event.repository.private }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -417,17 +451,23 @@ digest; the map job has none and downloads it.
 
   map:
     needs: [scan, plan]   # the scan job of the recipe above
+    # Keep this line: `plan` is skipped on a public repository, and without it
+    # `map` is skipped too, with no comment and no gate.
+    if: ${{ !cancelled() && needs.scan.outputs.sarif == 'true' }}
+    runs-on: ubuntu-latest
     # ... the permissions and steps of the map job above, plus:
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - if: ${{ needs.plan.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: plan-digest
           path: plans/prod
       - uses: arkwarden-io/arkwarden-blastmap@<full commit SHA> # v0.2.10 x-release-please-version
         with:
           architecture: blastmap.arch.json
-          sarif: sarif/*.sarif
-          plan: plans/*/plan.digest.json
+          sarif: ${{ github.event.repository.private && 'sarif/*.sarif' || steps.public-scan.outputs.findings-sarif-path }}
+          # Empty when no plan ran (a public repository, a failed plan job).
+          plan: ${{ needs.plan.result == 'success' && 'plans/*/plan.digest.json' || '' }}
 ```
 
 `plan-digest` arrived in v0.2.4: keep the CLI download and the Action pin on the same
